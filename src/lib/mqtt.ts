@@ -49,33 +49,24 @@ export class MQTTClientClass extends BaseClass {
         });
 
         this.client.on('message', (topic, message) => {
+            const raw = message.toString();
             let value: any;
-            let type = '';
             try {
-                value = JSON.parse(message.toString());
-                if (typeof value == 'string') {
+                value = JSON.parse(raw);
+                if (typeof value === 'string') {
                     throw new Error('nope');
                 }
-                type = typeof value;
             } catch {
-                value = message.toString();
-                if (isNaN(value)) {
-                    if (value == 'ON' || value == 'OFF') {
-                        type = 'boolean';
-                        value = value == 'ON';
-                    } else {
-                        type = 'string';
-                    }
-                } else if (value == '') {
-                    type = 'string';
+                if (raw === 'ON' || raw === 'OFF') {
+                    value = raw === 'ON';
+                } else if (raw.trim() === '' || isNaN(Number(raw))) {
+                    // Number() (not parseFloat) so strings like "192.168.1.5" or "4.0.1" stay strings
+                    value = raw;
                 } else {
-                    // eslint-disable-next-line
-                    type = 'number';
-                    value = parseFloat(value);
+                    value = parseFloat(raw);
                 }
             }
-            //this.log.debug(`${topic}: ${type} - ${typeof value == 'object' ? JSON.stringify(value) : value}`);
-            this.adapter.handleMessage(topic, value).catch(() => {});
+            this.adapter.handleMessage(topic, value).catch(e => this.log.error(`handleMessage: ${e}`));
         });
     }
     async publish(topic: string, message: string, opt: IClientPublishOptions): Promise<void> {
@@ -105,7 +96,7 @@ export class MQTTServerClass extends BaseClass {
             pw: Readonly<Buffer | undefined>,
             callback: any,
         ) => {
-            const confirm = username === un && password == pw!.toString();
+            const confirm = username === un && pw !== undefined && password === pw.toString();
             if (!confirm) {
                 this.log.warn(`Login denied client: ${client.id}. User name or password wrong!`);
             } else {

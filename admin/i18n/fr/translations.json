@@ -1,7 +1,5 @@
 {
     "espresense adapter settings": "Paramètres d'adaptateur pour espresense",
-    "option1": "Option 1",
-    "option2": "Option 2",
     "MQTTUseServer": "Démarrer son propre serveur mqtt",
     "MQTTUseServerHint": "Entrez le nom d'utilisateur, le mot de passe et le port saisis ici dans ESPresence. Entrez l'adresse IP de l'iobroker en tant que serveur mqtt. Le port doit être libre sur l'iobroker.",
     "MQTTServerIp": "Adresse IP du serveur mqtt externe",
@@ -73,7 +71,6 @@
     "devices.close": "Fermer",
     "settings.config.channel": "configuration",
     "settings.config.id": "Reference de l'appareil",
-    "settings.config.name": "Nom familier",
     "deviceHeader": "Dispositifs",
     "selectDevice": "Sélection d'appareil pour ajouter/supprimer",
     "addDevice": "Ajouter un appareil",
@@ -87,7 +84,6 @@
     "settings.global": "Paramètres globaux",
     "name": "Nom",
     "devices.convert": "Facteur de conversion",
-    "devices.convert.desc": "Entrez ici la distance réelle en mètres jusqu'à l'ESP et l'adaptateur calculera le facteur.",
     "devices.distanceConverted": "Distance convertie",
     "MQTTHandleInterval": "Période pendant laquelle les messages Mqtt entrants sont collectés - réduit la charge du système. (en secondes min. 3)",
     "devices.devices.friendlyName": "Nom de la chambre amicale",

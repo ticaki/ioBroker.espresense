@@ -138,11 +138,11 @@ class Library extends BaseClass {
         }
         if (objectDefinition.type !== "state" || expandTree) {
           let a = 0;
-          for (const k in data) {
+          for (const item of data) {
             const defChannel = this.getChannelObject(objectDefinition);
             const dp = `${prefix}${`00${a++}`.slice(-2)}`;
             await this.writedp(dp, null, defChannel);
-            await this.writeFromJson(dp, `${objNode}`, def, data[k], expandTree);
+            await this.writeFromJson(dp, `${objNode}`, def, item, expandTree);
           }
         } else {
           this.writeFromJson(prefix, objNode, def, JSON.stringify(data) || "[]", expandTree).catch(() => {
@@ -171,7 +171,7 @@ class Library extends BaseClass {
    * Get the ioBroker.Object out of stateDefinition
    *
    * @param key is the deep linking key to the definition
-   * @param def
+   * @param def the definition tree to look up the object in
    * @param data  is the definition dataset
    * @returns ioBroker.ChannelObject | ioBroker.DeviceObject | ioBroker.StateObject
    */
@@ -235,8 +235,7 @@ class Library extends BaseClass {
   /**
    * Get a channel/device definition from property _channel out of a getObjectDefFromJson() result or a default definition.
    *
-   * @param def the data coming from getObjectDefFromJson()
-   * @param definition
+   * @param definition the data coming from getObjectDefFromJson()
    * @returns ioBroker.ChannelObject | ioBroker.DeviceObject or a default channel obj
    */
   getChannelObject(definition = null) {
@@ -319,8 +318,8 @@ class Library extends BaseClass {
     if (dp && dp.split(".").length <= 2) {
       return true;
     }
-    for (const a in this.forbiddenDirs) {
-      if (dp.search(new RegExp(this.forbiddenDirs[a], "g")) != -1) {
+    for (const pattern of this.forbiddenDirs) {
+      if (dp.search(new RegExp(pattern, "g")) != -1) {
         return false;
       }
     }
@@ -357,9 +356,9 @@ class Library extends BaseClass {
     del = del.filter((item, pos, arr) => {
       return arr.indexOf(item) == pos;
     });
-    for (const a in del) {
-      await this.adapter.delObjectAsync(del[a], { recursive: true });
-      this.log.debug(`Clean up tree delete: ${del[a]}`);
+    for (const path of del) {
+      await this.adapter.delObjectAsync(path, { recursive: true });
+      this.log.debug(`Clean up tree delete: ${path}`);
     }
   }
   /**
@@ -422,10 +421,8 @@ class Library extends BaseClass {
   }
   setdb(dp, type, val = void 0, stateType = void 0, ack = true, ts = Date.now(), obj = void 0, init = false) {
     if (typeof type == "object") {
-      type = type;
       this.stateDataBase[dp] = type;
     } else {
-      type = type;
       this.stateDataBase[dp] = {
         type,
         stateTyp: stateType !== void 0 ? stateType : this.stateDataBase[dp] !== void 0 && this.stateDataBase[dp].stateTyp !== void 0 ? this.stateDataBase[dp].stateTyp : void 0,
@@ -506,7 +503,7 @@ class Library extends BaseClass {
    *
    * @param prefix String with which states begin that are reset.
    * @param offset Time in ms since last update.
-   * @param del
+   * @param del If true, stale states are deleted instead of reset to a default value.
    * @returns void
    */
   async garbageColleting(prefix, offset = 2e3, del = false) {

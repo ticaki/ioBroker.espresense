@@ -139,15 +139,3 @@ function normalize(v: Point): Point {
     const mag = Math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
     return [v[0] / mag, v[1] / mag, v[2] / mag];
 }
-
-// Example
-const p1: Point = [0, 0, 0],
-    d1 = 5;
-const p2: Point = [10, 0, 0],
-    d2 = 5;
-const p3: Point = [5, 5, 0],
-    d3 = 5;
-const p4: Point = [5, 2, 5],
-    d4 = 5;
-
-console.log(trilaterate4(p1, d1, p2, d2, p3, d3, p4, d4));

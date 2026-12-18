@@ -50,6 +50,8 @@ class Espresense extends utils.Adapter {
   delayedMessages = {};
   roomDB = {};
   calculateDelayTimeout = {};
+  mqttHandleIntervalMs = 0;
+  unseenTimeMs = 0;
   constructor(options = {}) {
     super({
       ...options,
@@ -94,37 +96,33 @@ class Espresense extends utils.Adapter {
     this.namedDevices = {};
     let testIt = this.config.MQTTServerIp;
     if ((testIt == "" || typeof testIt != "string") && !this.config.MQTTUseServer) {
-      this.log.error(`Invalid configuration mqtt server ip has unexpeted value: ${testIt}`);
+      this.log.error(`Invalid configuration mqtt server ip has unexpected value: ${testIt}`);
       return;
     }
     testIt = this.config.MQTTServerPort;
     if (typeof testIt != "number" || testIt <= 1023) {
-      this.log.error(`Invalid configuration mqtt server port has unexpeted value: ${testIt}`);
+      this.log.error(`Invalid configuration mqtt server port has unexpected value: ${testIt}`);
       return;
     }
     testIt = this.config.MQTTPassword;
     if (typeof testIt != "string") {
-      this.log.error(`Invalid configuration mqtt server password has unexpeted value type ${typeof testIt}`);
+      this.log.error(`Invalid configuration mqtt server password has unexpected value type ${typeof testIt}`);
       return;
     }
     testIt = this.config.MQTTHandleInterval;
     if (typeof testIt != "number") {
-      this.log.error(`Invalid configuration mqtt handle interval has unexpeted value type ${typeof testIt}`);
+      this.log.error(`Invalid configuration mqtt handle interval has unexpected value type ${typeof testIt}`);
       return;
     }
-    this.config.MQTTHandleInterval *= 1e3;
-    if (this.config.MQTTHandleInterval > 2 ** 32 / 2 - 1) {
-      this.config.MQTTHandleInterval = 2 ** 32 / 2 - 1;
-    }
+    const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+    this.mqttHandleIntervalMs = Math.min(Math.max(0, testIt) * 1e3, MAX_TIMEOUT_MS);
     testIt = this.config.MQTTUsername;
     if (typeof testIt != "string") {
-      this.log.error(`Invalid configuration mqtt username has unexpeted value typ: ${typeof testIt}`);
+      this.log.error(`Invalid configuration mqtt username has unexpected value type: ${typeof testIt}`);
       return;
     }
     testIt = this.config.unseenTime;
-    if (isNaN(testIt) || testIt == "" || testIt < 5) {
-      this.config.unseenTime = 20;
-    }
+    const unseenTimeSec = typeof testIt === "number" && !isNaN(testIt) && testIt >= 5 ? testIt : 20;
     testIt = this.config.selectedDevices;
     if (typeof testIt != "object" || !Array.isArray(testIt)) {
       this.config.selectedDevices = [];
@@ -142,7 +140,7 @@ class Espresense extends utils.Adapter {
         }
       }
     }
-    this.config.unseenTime *= 1e3;
+    this.unseenTimeMs = unseenTimeSec * 1e3;
     if ((this.config.selectedDevices || []).length > 0) {
       await this.library.cleanUpTree(
         this.config.selectedDevices.map((a) => `devices.${this.library.cleandp(a.id, false, true)}`),
@@ -208,15 +206,15 @@ class Espresense extends utils.Adapter {
         Object.entries(this.delayedMessages).filter(([_, v]) => v != void 0)
       );
       await (0, import_library.sleep)(100);
-      await this.library.garbageColleting("devices.", this.config.unseenTime);
+      await this.library.garbageColleting("devices.", this.unseenTimeMs);
       this.doDelayedMessage();
-    }, this.config.MQTTHandleInterval);
+    }, this.mqttHandleIntervalMs);
   }
   async handleMessage(topic, message, delayed = true) {
     if (!topic || message == void 0) {
       return;
     }
-    if (delayed && this.config.MQTTHandleInterval > 0) {
+    if (delayed && this.mqttHandleIntervalMs > 0) {
       this.delayedMessages[topic] = message;
       return;
     }
@@ -245,8 +243,7 @@ class Espresense extends utils.Adapter {
       this.namedDevices[message.id] = index != -1 ? this.config.selectedDevices[index].name : this.namedDevices[message.id];
       temp.common.name = this.namedDevices[message.id];
       this.deviceDB[device] = { name: this.namedDevices[device] || device, lc: Date.now() };
-      this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB).catch(() => {
-      });
+      this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB).catch((e) => this.log.warn(`Persisting deviceDB failed: ${e}`));
       if (this.config.selectedDevices.length > 0) {
         if (index == -1) {
           return;
@@ -427,7 +424,7 @@ class Espresense extends utils.Adapter {
   /**
    * Is called when adapter shuts down - callback has to be called under any circumstances!
    *
-   * @param callback
+   * @param callback Invoked once teardown is complete; ioBroker waits for it before killing the process.
    */
   onUnload(callback) {
     try {
@@ -467,8 +464,8 @@ class Espresense extends utils.Adapter {
   /**
    * Is called if a subscribed state changes
    *
-   * @param id
-   * @param state
+   * @param id Fully qualified state id including the adapter namespace.
+   * @param state The new state object, or null/undefined when the state has been deleted.
    */
   async onStateChange(id, state) {
     if (state && !state.ack) {
@@ -533,7 +530,7 @@ class Espresense extends utils.Adapter {
    * Some message was sent to this instance over message box. Used by email, pushover, text2speech, ...
    * Using this method requires "common.messagebox" property to be set to true in io-package.json
    *
-   * @param obj
+   * @param obj The ioBroker message envelope; .command selects the handler, .message holds the payload.
    */
   onMessage(obj) {
     if (typeof obj === "object" && obj.message) {

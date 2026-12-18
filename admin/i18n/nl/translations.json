@@ -1,7 +1,5 @@
 {
     "espresense adapter settings": "Adapterinstellingen voor espresense",
-    "option1": "Optie 1",
-    "option2": "Optie 2",
     "MQTTUseServer": "Start een eigen mqtt-server",
     "MQTTUseServerHint": "Voer de gebruikersnaam, het wachtwoord en de poort in die hier in ESPresence zijn ingevoerd. Voer daar het IP-adres van de iobroker in als mqtt-server. Poort moet vrij zijn op de iobroker.",
     "MQTTServerIp": "Server-IP van externe mqtt-server",
@@ -73,7 +71,6 @@
     "devices.close": "Dichtbij",
     "settings.config.channel": "configuratie",
     "settings.config.id": "Apparaat ID",
-    "settings.config.name": "Vriendelijke naam",
     "deviceHeader": "Apparaten",
     "selectDevice": "Apparaatselectie voor toevoegen/verwijderen",
     "addDevice": "Voeg toestel toe",
@@ -87,7 +84,6 @@
     "settings.global": "Algemene instellingen",
     "name": "Naam",
     "devices.convert": "Conversiefactor",
-    "devices.convert.desc": "Vul hier de werkelijke afstand in meters tot de ESP in en de adapter berekent de factor.",
     "devices.distanceConverted": "Omgerekende afstand",
     "MQTTHandleInterval": "Periode gedurende welke inkomende Mqtt-berichten worden verzameld - vermindert de systeembelasting. (in seconden min. 3)",
     "devices.devices.friendlyName": "Vriendelijke kamernaam",

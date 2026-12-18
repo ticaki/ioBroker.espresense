@@ -2,11 +2,14 @@
 {
     // To update the compilation target, install a different version of @tsconfig/node... and reference it here
     // https://github.com/tsconfig/bases#node-18-tsconfigjson
-    "extends": "@tsconfig/node20/tsconfig.json",
+    "extends": "@tsconfig/node22/tsconfig.json",
     "compilerOptions": {
         // do not compile anything, this file is just to configure type checking
         // the compilation is configured in tsconfig.build.json
         "noEmit": true,
+
+        // @tsconfig/node22 restricts "types" to ["node"]; add mocha for the test globals (describe/it)
+        "types": ["node", "mocha"],
 
         // Use CommonJS module format and classic node resolution for ESM-only dependencies (e.g. aedes 1.x)
         "module": "CommonJS",

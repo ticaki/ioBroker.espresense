@@ -131,14 +131,14 @@ export class Library extends BaseClass {
                 }
                 if (objectDefinition.type !== 'state' || expandTree) {
                     let a = 0;
-                    for (const k in data) {
+                    for (const item of data) {
                         const defChannel = this.getChannelObject(objectDefinition);
 
                         const dp = `${prefix}${`00${a++}`.slice(-2)}`;
                         // create folder
                         await this.writedp(dp, null, defChannel);
 
-                        await this.writeFromJson(dp, `${objNode}`, def, data[k], expandTree);
+                        await this.writeFromJson(dp, `${objNode}`, def, item, expandTree);
                     }
                 } else {
                     this.writeFromJson(prefix, objNode, def, JSON.stringify(data) || '[]', expandTree).catch(() => {});
@@ -170,7 +170,7 @@ export class Library extends BaseClass {
      * Get the ioBroker.Object out of stateDefinition
      *
      * @param key is the deep linking key to the definition
-     * @param def
+     * @param def the definition tree to look up the object in
      * @param data  is the definition dataset
      * @returns ioBroker.ChannelObject | ioBroker.DeviceObject | ioBroker.StateObject
      */
@@ -238,8 +238,7 @@ export class Library extends BaseClass {
     /**
      * Get a channel/device definition from property _channel out of a getObjectDefFromJson() result or a default definition.
      *
-     * @param def the data coming from getObjectDefFromJson()
-     * @param definition
+     * @param definition the data coming from getObjectDefFromJson()
      * @returns ioBroker.ChannelObject | ioBroker.DeviceObject or a default channel obj
      */
     getChannelObject(
@@ -336,8 +335,8 @@ export class Library extends BaseClass {
         if (dp && dp.split('.').length <= 2) {
             return true;
         }
-        for (const a in this.forbiddenDirs) {
-            if (dp.search(new RegExp(this.forbiddenDirs[a], 'g')) != -1) {
+        for (const pattern of this.forbiddenDirs) {
+            if (dp.search(new RegExp(pattern, 'g')) != -1) {
                 return false;
             }
         }
@@ -376,9 +375,9 @@ export class Library extends BaseClass {
         del = del.filter((item, pos, arr) => {
             return arr.indexOf(item) == pos;
         });
-        for (const a in del) {
-            await this.adapter.delObjectAsync(del[a], { recursive: true });
-            this.log.debug(`Clean up tree delete: ${del[a]}`);
+        for (const path of del) {
+            await this.adapter.delObjectAsync(path, { recursive: true });
+            this.log.debug(`Clean up tree delete: ${path}`);
         }
     }
 
@@ -459,12 +458,10 @@ export class Library extends BaseClass {
         init: boolean = false,
     ): LibraryStateVal {
         if (typeof type == 'object') {
-            type = type as LibraryStateVal;
             this.stateDataBase[dp] = type;
         } else {
-            type = type as ioBroker.ObjectType;
             this.stateDataBase[dp] = {
-                type: type,
+                type: type as ioBroker.ObjectType,
                 stateTyp:
                     stateType !== undefined
                         ? stateType
@@ -559,7 +556,7 @@ export class Library extends BaseClass {
      *
      * @param prefix String with which states begin that are reset.
      * @param offset Time in ms since last update.
-     * @param del
+     * @param del If true, stale states are deleted instead of reset to a default value.
      * @returns void
      */
     async garbageColleting(prefix: string, offset: number = 2000, del = false): Promise<void> {

@@ -74,32 +74,23 @@ class MQTTClientClass extends import_library.BaseClass {
       this.log.info(`Connection is closed.`);
     });
     this.client.on("message", (topic, message) => {
+      const raw = message.toString();
       let value;
-      let type = "";
       try {
-        value = JSON.parse(message.toString());
-        if (typeof value == "string") {
+        value = JSON.parse(raw);
+        if (typeof value === "string") {
           throw new Error("nope");
         }
-        type = typeof value;
       } catch {
-        value = message.toString();
-        if (isNaN(value)) {
-          if (value == "ON" || value == "OFF") {
-            type = "boolean";
-            value = value == "ON";
-          } else {
-            type = "string";
-          }
-        } else if (value == "") {
-          type = "string";
+        if (raw === "ON" || raw === "OFF") {
+          value = raw === "ON";
+        } else if (raw.trim() === "" || isNaN(Number(raw))) {
+          value = raw;
         } else {
-          type = "number";
-          value = parseFloat(value);
+          value = parseFloat(raw);
         }
       }
-      this.adapter.handleMessage(topic, value).catch(() => {
-      });
+      this.adapter.handleMessage(topic, value).catch((e) => this.log.error(`handleMessage: ${e}`));
     });
   }
   async publish(topic, message, opt) {
@@ -121,7 +112,7 @@ class MQTTServerClass extends import_library.BaseClass {
     this.aedes = new import_aedes.Aedes({ persistence });
     this.server = (0, import_node_net.createServer)(this.aedes.handle);
     this.aedes.authenticate = (client, un, pw, callback) => {
-      const confirm = username === un && password == pw.toString();
+      const confirm = username === un && pw !== void 0 && password === pw.toString();
       if (!confirm) {
         this.log.warn(`Login denied client: ${client.id}. User name or password wrong!`);
       } else {
