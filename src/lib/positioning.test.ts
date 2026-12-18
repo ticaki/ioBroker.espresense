@@ -74,6 +74,40 @@ describe('positioning => PositionFilter', () => {
     });
 });
 
+describe('positioning => PositionFilter move detection', () => {
+    it('jumps to a sustained move after two consistent readings', () => {
+        const f = new PositionFilter();
+        let t = 0;
+        for (let i = 0; i < 10; i++) {
+            f.update([3.7, 0, 0], 2, (t += 5000)); // inconsistent fit (rmse 2 m) while lying on a node
+        }
+        const first = f.update([1.9, 0.8, 0], 0.1, (t += 5000));
+        expect(first[0]).to.be.greaterThan(2.2); // first far reading is only partly trusted
+        const second = f.update([2.0, 1.1, 0], 0.1, (t += 5000));
+        expect(second[0]).to.be.closeTo(1.95, 0.05);
+        expect(second[1]).to.be.closeTo(0.95, 0.05);
+    });
+
+    it('does not jump for two far readings in different places (noise)', () => {
+        const f = new PositionFilter();
+        let t = 0;
+        for (let i = 0; i < 10; i++) {
+            f.update([1, 1, 0], 0.5, (t += 1000));
+        }
+        f.update([4, 1, 0], 0.5, (t += 1000));
+        const out = f.update([1, 4, 0], 0.5, (t += 1000));
+        expect(Math.hypot(out[0] - 1, out[1] - 1)).to.be.lessThan(2);
+    });
+
+    it('caps the measurement noise so a bad fit does not freeze the filter', () => {
+        const f = new PositionFilter();
+        let t = 0;
+        f.update([0, 0, 0], 10, t);
+        const out = f.update([0.8, 0, 0], 10, (t += 5000)); // below move threshold, normal update
+        expect(out[0]).to.be.greaterThan(0.3);
+    });
+});
+
 describe('positioning => median', () => {
     it('works for odd and even counts', () => {
         expect(median([3, 1, 2])).to.equal(2);

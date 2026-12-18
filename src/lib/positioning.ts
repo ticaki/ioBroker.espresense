@@ -25,6 +25,10 @@ export type PositionResult = {
 
 const MIN_DISTANCE = 0.3;
 
+function distance3(a: Vec3, b: Vec3): number {
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
 function norm(v: Vec3): number {
     return Math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2);
 }
@@ -185,14 +189,20 @@ export class PositionFilter {
     private x: Vec3 | null = null;
     private p: Vec3 = [0, 0, 0];
     private lastTs = 0;
+    /** Raw position of the previous update if it was far away from the estimate (possible move). */
+    private pendingMove: { z: Vec3; away: number } | null = null;
 
     /**
      * @param processNoise variance growth in m^2 per second (how fast a device may move)
      * @param minMeasurementNoise lower bound of the measurement variance in m^2
+     * @param maxMeasurementNoise upper bound of the measurement variance in m^2 (an inconsistent fit must not freeze the filter)
+     * @param moveThreshold metres: two consecutive raw positions this far from the estimate and close to each other are a real move
      */
     constructor(
         private processNoise = 0.1,
         private minMeasurementNoise = 1,
+        private maxMeasurementNoise = 2.25,
+        private moveThreshold = 1,
     ) {}
 
     /**
@@ -204,21 +214,39 @@ export class PositionFilter {
      * @returns the filtered position
      */
     update(z: Vec3, rmse: number, ts: number = Date.now()): Vec3 {
-        const r = Math.max(rmse * rmse, this.minMeasurementNoise);
+        const r = Math.min(
+            Math.max(Number.isFinite(rmse) ? rmse * rmse : this.maxMeasurementNoise, this.minMeasurementNoise),
+            this.maxMeasurementNoise,
+        );
         if (this.x === null || ts - this.lastTs > 5 * 60_000) {
-            this.x = [...z];
-            this.p = [r, r, r];
-            this.lastTs = ts;
-            return [...this.x];
+            return this.reset(z, r, ts);
         }
         const dt = Math.max(0, (ts - this.lastTs) / 1000);
         this.lastTs = ts;
+
+        // Move detection: BLE noise rarely puts two consecutive fixes at the same far-away spot,
+        // a person walking does. Jump instead of slowly following.
+        const away = distance3(z, this.x);
+        if (this.pendingMove && distance3(z, this.pendingMove.z) < Math.max(this.pendingMove.away / 2, 0.75)) {
+            const p = this.pendingMove.z;
+            return this.reset([(z[0] + p[0]) / 2, (z[1] + p[1]) / 2, (z[2] + p[2]) / 2], r, ts);
+        }
+        this.pendingMove = away > this.moveThreshold ? { z: [...z], away } : null;
+
         for (let k = 0; k < 3; k++) {
             const pPred = this.p[k] + this.processNoise * dt;
             const gain = pPred / (pPred + r);
             this.x[k] = this.x[k] + gain * (z[k] - this.x[k]);
             this.p[k] = (1 - gain) * pPred;
         }
+        return [...this.x];
+    }
+
+    private reset(z: Vec3, r: number, ts: number): Vec3 {
+        this.x = [...z];
+        this.p = [r, r, r];
+        this.lastTs = ts;
+        this.pendingMove = null;
         return [...this.x];
     }
 
