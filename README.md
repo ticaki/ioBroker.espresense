@@ -165,7 +165,8 @@ counts as "home". With an **entry room** the adapter tracks presence like this (
   away; it comes back via the entry room anyway.
 
 Leaving sets `home = false` and `presenceEvent = left`. The door contact counts as **open** for `true`, `1` and the
-strings `open`, `on`, `true`, `1` (case-insensitive); every other value counts as **closed**.
+strings `open`, `on`, `true`, `1` (case-insensitive); every other value counts as **closed**. Only a real change of
+the contact counts: the same value reported again does not restart the window.
 
 Only devices that are **selected in the device table** or have an **ESPresense alias** (an entry below
 `settings.*`, e.g. an enrolled phone) take part — random BLE devices of the neighbourhood get no presence of their own.
@@ -310,7 +311,7 @@ replaced.
 
 | State | Type | Unit | Writable | Description |
 |---|---|---|---|---|
-| `status` | string | | yes | Node status (`online` / `offline`) |
+| `status` | string | | – | Node status (`online` / `offline`) |
 | `restart` | boolean (button) | | yes | Restart the node |
 | `positionsArray` | array (JSON) | m | yes | Node coordinates `[x,y,z]` for the position calculation (adapter only) |
 | `max_distance_ioBroker` | number | m | yes | Range limit inside the adapter for room assignment and `presense`; `-1` = off (adapter only) |
@@ -345,8 +346,9 @@ If the alias/settings of a device are removed in ESPresense (empty retained mess
 
 ### `global.*`
 
-All writable node settings (`absorption`, `rx_offset_rssi`, `ref_rssi`, `max_distance`, ...). Writing a value sends
-it to **all** nodes. See also the *retained* option.
+All writable node settings (`absorption`, `rx_offset_rssi`, `ref_rssi`, `max_distance`, `restart`, ...). Writing a value
+sends it to **all** nodes. Node-local values (`positionsArray`, `max_distance_ioBroker`, `status`) have no global
+state. See also the *retained* option.
 
 ## Troubleshooting / FAQ
 

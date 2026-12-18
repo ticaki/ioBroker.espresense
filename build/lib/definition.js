@@ -318,7 +318,7 @@ const statesObjects = {
         type: "string",
         role: "text",
         read: true,
-        write: true
+        write: false
       },
       native: {}
     },
@@ -370,7 +370,7 @@ const statesObjects = {
         name: "room.tx_ref_rssi",
         type: "number",
         role: "value",
-        unit: "db",
+        unit: "dBm",
         read: true,
         write: true
       },
@@ -384,7 +384,7 @@ const statesObjects = {
         desc: "ESPresense v4 only, v5 uses rx_offset_rssi",
         type: "number",
         role: "value",
-        unit: "db",
+        unit: "dB",
         read: true,
         write: false
       },
@@ -765,7 +765,7 @@ const statesObjects = {
           name: "room.telemetry.rssi",
           type: "number",
           role: "value",
-          unit: "db",
+          unit: "dBm",
           read: true,
           write: false
         },
@@ -1000,7 +1000,7 @@ const statesObjects = {
         name: "devices.rssi@1m",
         type: "number",
         role: "value",
-        unit: "db",
+        unit: "dBm",
         read: true,
         write: false
       },
@@ -1050,7 +1050,7 @@ const statesObjects = {
         name: "devices.rssi",
         type: "number",
         role: "value",
-        unit: "db",
+        unit: "dBm",
         read: true,
         write: false
       },

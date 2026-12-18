@@ -99,9 +99,15 @@ class Espresense extends utils.Adapter {
     await this.library.writedp("rooms", void 0, import_definition.genericStateObjects.rooms);
     await this.library.writedp("settings", void 0, import_definition.genericStateObjects.settings);
     await this.library.writedp("global", void 0, import_definition.genericStateObjects.global);
+    const notGlobal = ["max_distance_ioBroker", "positionsArray", "status"];
+    for (const id of notGlobal) {
+      if (this.library.readdb(`global.${id}`)) {
+        await this.library.deleteTree(`global.${id}`);
+      }
+    }
     for (const id in import_definition.statesObjects.rooms) {
       const obj = import_definition.statesObjects.rooms[id];
-      if (obj && obj.common && obj.common.write === true && id !== "max_distance_ioBroker") {
+      if (obj && obj.common && obj.common.write === true && !notGlobal.includes(id)) {
         const val = this.library.readdb(`global.${id}`);
         if (val == void 0) {
           const val2 = obj.common.type == "string" ? "" : obj.common.type == "number" ? -1 : obj.common.type == "boolean" ? false : null;
@@ -382,11 +388,6 @@ class Espresense extends utils.Adapter {
           }
           data[parts.join(".")] = message;
           await this.library.writeFromJson(`${typ}.${device}`, typ, import_definition.statesObjects, data);
-          await this.library.writedp(
-            `${typ}.${device}.max_distance_ioBroker`,
-            void 0,
-            import_definition.statesObjects.rooms.max_distance_ioBroker
-          );
         }
         break;
       case "devices": {
@@ -714,6 +715,9 @@ class Espresense extends utils.Adapter {
    */
   async onStateChange(id, state) {
     if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
+      if (state.lc !== void 0 && state.lc !== state.ts) {
+        return;
+      }
       const v = state.val;
       const open = v === true || v === 1 || typeof v === "string" && ["open", "true", "1", "on"].includes(v.toLowerCase());
       if (!open) {
@@ -752,7 +756,7 @@ class Espresense extends utils.Adapter {
               true
             );
           }
-        } else if (id.endsWith(".distanceIoBroker") && id.startsWith("rooms.")) {
+        } else if (id.endsWith(".max_distance_ioBroker") && id.startsWith("rooms.")) {
           await this.library.writedp(id, state.val, import_definition.statesObjects.rooms.max_distance_ioBroker, true);
         } else if (id.startsWith("settings.") && id.endsWith(".config.rssi_at_1m")) {
           const cleanId = id.slice("settings.".length, -".config.rssi_at_1m".length);

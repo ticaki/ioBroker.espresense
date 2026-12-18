@@ -87,10 +87,17 @@ export class Espresense extends utils.Adapter {
         await this.library.writedp('rooms', undefined, genericStateObjects.rooms);
         await this.library.writedp('settings', undefined, genericStateObjects.settings);
         await this.library.writedp('global', undefined, genericStateObjects.global);
+        // node-local values that make no sense as a command to all nodes
+        const notGlobal = ['max_distance_ioBroker', 'positionsArray', 'status'];
+        for (const id of notGlobal) {
+            if (this.library.readdb(`global.${id}`)) {
+                await this.library.deleteTree(`global.${id}`);
+            }
+        }
         for (const id in statesObjects.rooms) {
             //@ts-expect-error id is keyof
             const obj = statesObjects.rooms[id];
-            if (obj && obj.common && obj.common.write === true && id !== 'max_distance_ioBroker') {
+            if (obj && obj.common && obj.common.write === true && !notGlobal.includes(id)) {
                 const val = this.library.readdb(`global.${id}`);
                 if (val == undefined) {
                     const val: any =
@@ -412,11 +419,6 @@ export class Espresense extends utils.Adapter {
 
                     data[parts.join('.')] = message;
                     await this.library.writeFromJson(`${typ}.${device}`, typ, statesObjects, data);
-                    await this.library.writedp(
-                        `${typ}.${device}.max_distance_ioBroker`,
-                        undefined,
-                        statesObjects.rooms.max_distance_ioBroker,
-                    );
                 }
                 break;
 
@@ -781,6 +783,9 @@ export class Espresense extends utils.Adapter {
      */
     private async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
         if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
+            if (state.lc !== undefined && state.lc !== state.ts) {
+                return; // same value reported again, the door did not move
+            }
             // door contact: true/1/'open' = open, everything else = closed
             const v = state.val;
             const open =
@@ -831,7 +836,7 @@ export class Espresense extends utils.Adapter {
                             true,
                         );
                     }
-                } else if (id.endsWith('.distanceIoBroker') && id.startsWith('rooms.')) {
+                } else if (id.endsWith('.max_distance_ioBroker') && id.startsWith('rooms.')) {
                     await this.library.writedp(id, state.val, statesObjects.rooms.max_distance_ioBroker, true);
                 } else if (id.startsWith('settings.') && id.endsWith('.config.rssi_at_1m')) {
                     const cleanId = id.slice('settings.'.length, -'.config.rssi_at_1m'.length);

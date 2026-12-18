@@ -157,7 +157,7 @@
     "MQTTUsername": "",
     "MQTTPassword": "",
     "MQTTUseServer": false,
-    "unseenTime": 30,
+    "unseenTime": 20,
     "selectedDevices": [],
     "MQTTHandleInterval": 10,
     "roomHysteresis": 20,
