@@ -6,7 +6,7 @@
 // you need to create an adapter
 import * as utils from '@iobroker/adapter-core';
 import type { LibraryStateVal } from './lib/library.js';
-import { Library, sleep } from './lib/library.js';
+import { Library } from './lib/library.js';
 import { MQTTClientClass, MQTTServerClass } from './lib/mqtt.js';
 import { genericStateObjects, statesObjects } from './lib/definition.js';
 import 'source-map-support/register';
@@ -284,7 +284,7 @@ export class Espresense extends utils.Adapter {
             this.delayedMessages = Object.fromEntries(
                 Object.entries(this.delayedMessages).filter(([_, v]) => v != undefined),
             );
-            await sleep(100);
+            await this.delay(100);
             await this.library.garbageColleting('devices.', this.unseenTimeMs);
             this.doDelayedMessage();
         }, this.mqttHandleIntervalMs);

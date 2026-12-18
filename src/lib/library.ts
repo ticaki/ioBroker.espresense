@@ -676,7 +676,7 @@ export class Library extends BaseClass {
         const result: { [key: string]: string } = {};
         for (const l of language) {
             try {
-                const i = await import(`../../admin/i18n/${l}/translations.json`);
+                const i = await import(`../../admin/i18n/${l}.json`);
                 if (i[key] !== undefined) {
                     result[l as string] = i[key];
                 }
@@ -696,7 +696,7 @@ export class Library extends BaseClass {
         }
         if (force || this.language != language) {
             try {
-                this.translation = await import(`../../admin/i18n/${language}/translations.json`);
+                this.translation = await import(`../../admin/i18n/${language}.json`);
                 this.language = language;
                 return true;
             } catch {
@@ -747,7 +747,4 @@ export class Library extends BaseClass {
             return this.getTranslation(x);
         })}`;
     }
-}
-export async function sleep(time: number): Promise<void> {
-    return new Promise(resolve => setTimeout(resolve, time));
 }

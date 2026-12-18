@@ -36,8 +36,7 @@ var __privateSet = (obj, member, value, setter) => (__accessCheck(obj, member, "
 var library_exports = {};
 __export(library_exports, {
   BaseClass: () => BaseClass,
-  Library: () => Library,
-  sleep: () => sleep
+  Library: () => Library
 });
 module.exports = __toCommonJS(library_exports);
 var import_node_fs = __toESM(require("node:fs"));
@@ -615,7 +614,7 @@ class Library extends BaseClass {
     const result = {};
     for (const l of language) {
       try {
-        const i = await Promise.resolve().then(() => __toESM(require(`../../admin/i18n/${l}/translations.json`)));
+        const i = await Promise.resolve().then(() => __toESM(require(`../../admin/i18n/${l}.json`)));
         if (i[key] !== void 0) {
           result[l] = i[key];
         }
@@ -634,7 +633,7 @@ class Library extends BaseClass {
     }
     if (force || this.language != language) {
       try {
-        this.translation = await Promise.resolve().then(() => __toESM(require(`../../admin/i18n/${language}/translations.json`)));
+        this.translation = await Promise.resolve().then(() => __toESM(require(`../../admin/i18n/${language}.json`)));
         this.language = language;
         return true;
       } catch {
@@ -685,13 +684,9 @@ class Library extends BaseClass {
     })}`;
   }
 }
-async function sleep(time) {
-  return new Promise((resolve) => setTimeout(resolve, time));
-}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   BaseClass,
-  Library,
-  sleep
+  Library
 });
 //# sourceMappingURL=library.js.map

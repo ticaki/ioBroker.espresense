@@ -269,7 +269,7 @@ class Espresense extends utils.Adapter {
       this.delayedMessages = Object.fromEntries(
         Object.entries(this.delayedMessages).filter(([_, v]) => v != void 0)
       );
-      await (0, import_library.sleep)(100);
+      await this.delay(100);
       await this.library.garbageColleting("devices.", this.unseenTimeMs);
       this.doDelayedMessage();
     }, this.mqttHandleIntervalMs);
