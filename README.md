@@ -45,7 +45,9 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 ## Requirements
 
 - Node.js >= 22, js-controller >= 6.0.11, admin >= 7.6.20
-- At least one ESP32 node running the [ESPresense firmware](https://espresense.com/firmware/) (tested with v5.0.1).
+- At least one ESP32 node running the [ESPresense firmware](https://espresense.com/firmware/) **v5 or newer** (tested with
+  v5.0.1). Older nodes still report data, but settings, calibration and inputs/outputs follow the v5 API; the adapter logs
+  a warning for nodes with an older firmware.
   For room detection, one node per room is the usual setup; for a position you need at least 3 nodes.
 - An MQTT broker: the one built into this adapter or an existing one (Mosquitto, the ioBroker MQTT adapter, ...).
 
@@ -413,7 +415,11 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
-- (copilot) Adapter requires node.js >= 22 now
+- (ticaki) **BREAKING**: Node.js >= 22 and admin >= 7.6.20 are required
+- (ticaki) **BREAKING**: ESPresense firmware v5 is required (calibration model, settings, inputs/outputs/LEDs); the adapter warns about older nodes
+- (ticaki) **BREAKING**: `positionQuality` is now the residual of the position fit in metres (0 = perfect) instead of an internal value (default -100); the position is calculated from 3+ nodes with smoothing, values and behaviour differ from before
+- (ticaki) **BREAKING**: removed `global.positionsArray`, `global.status`, `settings.<id>.max_distance_ioBroker`; `rooms.<node>.status` is read-only
+- (ticaki) **BREAKING**: retained `espresense/rooms/*/<key>/set` messages are no longer cleared on adapter start (clearing restarted and reset all nodes); remove old retained commands with an MQTT tool if needed
 - (ticaki) Dependencies updated, @iobroker/testing 6 (fixes #228), node.js 26 added to test matrix (fixes #222)
 - (ticaki) Removed obsolete pull_request_target workflow (fixes #225), npm release via trusted publishing (fixes #133)
 - (ticaki) Lint fixes and small code cleanups (MQTT payload parsing, config handling)
@@ -424,6 +430,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Per-device rssi@1m (settings.<id>.config.rssi_at_1m) and calibration button devices.<id>.<room>.calibrate2m
 - (ticaki) Fixed crash when a device alias is removed in ESPresense (empty settings payload) (fixes #166)
 - (ticaki) Fixed: every adapter start restarted all ESPresense nodes and reset their settings (empty retained `*/…/set` cleanup removed)
+- (ticaki) Floorplan / calibration tab in the instance settings: drag nodes, compare plan and measured node distances, device positions and distance circles
 - (ticaki) Position filter follows real moves immediately; node tuning profiles (report rate / RSSI smoothing) in the instance settings
 - (ticaki) Complete ESPresense v5 MQTT API: all settings (skip_*, rssi_window_ms, requery_ms, count_*), name, update, enroll/cancelEnroll, input_<n>, output_<n>, led_<n> control, energy meter and sensors; commands are never retained
 

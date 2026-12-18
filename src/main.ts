@@ -58,6 +58,7 @@ export class Espresense extends utils.Adapter {
     private effectiveRooms: { [device: string]: string } = {};
     private presences: { [device: string]: Presence } = {};
     private presenceOptions = defaultPresenceOptions;
+    private firmwareWarned: Set<string> = new Set();
     private roomInterval: ioBroker.Interval | undefined = undefined;
 
     public constructor(options: Partial<utils.AdapterOptions> = {}) {
@@ -363,6 +364,9 @@ export class Espresense extends utils.Adapter {
         switch (typ) {
             case 'rooms':
                 {
+                    if (String(parts[0]) === 'telemetry' && message && typeof message.ver === 'string') {
+                        this.checkFirmware(device, message.ver);
+                    }
                     // ignore set commands
                     let path = `${typ}.${device}`;
                     if (device == '*') {
@@ -596,6 +600,23 @@ export class Espresense extends utils.Adapter {
                 delete this.presences[device];
             }
         }
+    }
+
+    /**
+     * ESPresense firmware v5 is required (settings, calibration model, inputs/outputs). Warn once per node.
+     *
+     * @param node room (node) id
+     * @param version firmware version from the telemetry, e.g. "v5.0.1"
+     */
+    private checkFirmware(node: string, version: string): void {
+        const major = parseInt(version.replace(/^v/i, ''), 10);
+        if (!Number.isFinite(major) || major >= 5 || this.firmwareWarned.has(node)) {
+            return;
+        }
+        this.firmwareWarned.add(node);
+        this.log.warn(
+            `ESPresense node ${node} runs firmware ${version}. This adapter requires ESPresense v5 or newer: calibration, settings and inputs/outputs may not work. Please update the node.`,
+        );
     }
 
     /**

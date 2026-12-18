@@ -74,6 +74,7 @@ class Espresense extends utils.Adapter {
   effectiveRooms = {};
   presences = {};
   presenceOptions = import_presence.defaultPresenceOptions;
+  firmwareWarned = /* @__PURE__ */ new Set();
   roomInterval = void 0;
   constructor(options = {}) {
     super({
@@ -334,6 +335,9 @@ class Espresense extends utils.Adapter {
     switch (typ) {
       case "rooms":
         {
+          if (String(parts[0]) === "telemetry" && message && typeof message.ver === "string") {
+            this.checkFirmware(device, message.ver);
+          }
           let path = `${typ}.${device}`;
           if (device == "*") {
             path = "global";
@@ -539,6 +543,22 @@ class Espresense extends utils.Adapter {
         delete this.presences[device];
       }
     }
+  }
+  /**
+   * ESPresense firmware v5 is required (settings, calibration model, inputs/outputs). Warn once per node.
+   *
+   * @param node room (node) id
+   * @param version firmware version from the telemetry, e.g. "v5.0.1"
+   */
+  checkFirmware(node, version) {
+    const major = parseInt(version.replace(/^v/i, ""), 10);
+    if (!Number.isFinite(major) || major >= 5 || this.firmwareWarned.has(node)) {
+      return;
+    }
+    this.firmwareWarned.add(node);
+    this.log.warn(
+      `ESPresense node ${node} runs firmware ${version}. This adapter requires ESPresense v5 or newer: calibration, settings and inputs/outputs may not work. Please update the node.`
+    );
   }
   /**
    * Send the configured report rate / smoothing profile to all nodes (retained on the `*` room,
