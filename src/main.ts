@@ -312,6 +312,23 @@ export class Espresense extends utils.Adapter {
         }
         const rawDevice = device;
         device = this.library.cleandp(device, false, true);
+        if (typ === 'settings' && (message === null || typeof message !== 'object' || Array.isArray(message))) {
+            // Empty retained payload: the alias / device config was removed in ESPresense (issue #166).
+            // Writing it would create a broken settings.<id>.config state, so remove the tree instead.
+            if (device && device !== '*') {
+                delete this.settingsConfigs[device];
+                for (const alias of Object.keys(this.settingsKeyByAlias)) {
+                    if (this.settingsKeyByAlias[alias] === rawDevice) {
+                        delete this.settingsKeyByAlias[alias];
+                    }
+                }
+                if (this.library.readdb(`settings.${device}`)) {
+                    this.log.info(`ESPresense settings for ${rawDevice} were removed, deleting settings.${device}`);
+                    await this.library.deleteTree(`settings.${device}`);
+                }
+            }
+            return;
+        }
         if (typ !== 'rooms' && device != '*') {
             await this.library.writedp(`${typ}.${device}`, undefined, {
                 ...temp,

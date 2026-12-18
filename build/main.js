@@ -291,6 +291,21 @@ class Espresense extends utils.Adapter {
     }
     const rawDevice = device;
     device = this.library.cleandp(device, false, true);
+    if (typ === "settings" && (message === null || typeof message !== "object" || Array.isArray(message))) {
+      if (device && device !== "*") {
+        delete this.settingsConfigs[device];
+        for (const alias of Object.keys(this.settingsKeyByAlias)) {
+          if (this.settingsKeyByAlias[alias] === rawDevice) {
+            delete this.settingsKeyByAlias[alias];
+          }
+        }
+        if (this.library.readdb(`settings.${device}`)) {
+          this.log.info(`ESPresense settings for ${rawDevice} were removed, deleting settings.${device}`);
+          await this.library.deleteTree(`settings.${device}`);
+        }
+      }
+      return;
+    }
     if (typ !== "rooms" && device != "*") {
       await this.library.writedp(`${typ}.${device}`, void 0, {
         ...temp,
