@@ -126,6 +126,83 @@
             "lg": 6,
             "xl": 6
         },
+        "presenceHeader": {
+            "newLine": true,
+            "type": "header",
+            "text": "presenceHeader",
+            "size": 2
+        },
+        "presenceInfo": {
+            "type": "staticText",
+            "text": "presenceInfo",
+            "newLine": true,
+            "xs": 12,
+            "sm": 12,
+            "md": 12,
+            "lg": 12,
+            "xl": 12
+        },
+        "entryRoom": {
+            "type": "text",
+            "label": "entryRoom",
+            "help": "entryRoomHelp",
+            "newLine": true,
+            "xs": 12,
+            "sm": 12,
+            "md": 6,
+            "lg": 6,
+            "xl": 6
+        },
+        "doorSensorId": {
+            "type": "objectId",
+            "label": "doorSensorId",
+            "help": "doorSensorIdHelp",
+            "xs": 12,
+            "sm": 12,
+            "md": 6,
+            "lg": 6,
+            "xl": 6
+        },
+        "presenceLeaveTimeout": {
+            "type": "number",
+            "default": 15,
+            "min": 1,
+            "max": 1440,
+            "label": "presenceLeaveTimeout",
+            "help": "presenceLeaveTimeoutHelp",
+            "newLine": true,
+            "xs": 12,
+            "sm": 12,
+            "md": 4,
+            "lg": 4,
+            "xl": 4
+        },
+        "presenceDoorWindow": {
+            "type": "number",
+            "default": 120,
+            "min": 10,
+            "max": 3600,
+            "label": "presenceDoorWindow",
+            "help": "presenceDoorWindowHelp",
+            "xs": 12,
+            "sm": 12,
+            "md": 4,
+            "lg": 4,
+            "xl": 4
+        },
+        "presenceFallback": {
+            "type": "number",
+            "default": 10,
+            "min": 1,
+            "max": 1440,
+            "label": "presenceFallback",
+            "help": "presenceFallbackHelp",
+            "xs": 12,
+            "sm": 12,
+            "md": 4,
+            "lg": 4,
+            "xl": 4
+        },
         "devices": {
             "newLine": true,
             "type": "header",
@@ -189,7 +266,7 @@
                 {
                     "type": "text",
                     "attr": "id",
-                    "width": "50% ",
+                    "width": "35% ",
                     "title": "id",
                     "filter": false,
                     "sort": false,
@@ -198,8 +275,17 @@
                 {
                     "type": "text",
                     "attr": "name",
-                    "width": "50% ",
+                    "width": "35% ",
                     "title": "name",
+                    "filter": false,
+                    "sort": false,
+                    "readOnly": false
+                },
+                {
+                    "type": "text",
+                    "attr": "entryRoom",
+                    "width": "30% ",
+                    "title": "entryRoom",
                     "filter": false,
                     "sort": false,
                     "readOnly": false

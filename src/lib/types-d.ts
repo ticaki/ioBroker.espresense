@@ -9,6 +9,7 @@ export type room = {
     rx_offset_rssi: number;
     ref_rssi: number;
     forget_ms: number;
+    update_error: string;
     include: string;
     query: string;
     exclude: string;

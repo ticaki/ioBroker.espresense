@@ -97,5 +97,20 @@
     "device.room": "Raum",
     "device.roomDistance": "Entfernung zum Raum-Board",
     "room.devices": "Geräte in diesem Raum",
-    "room.occupancy": "Anzahl Geräte in diesem Raum"
+    "room.occupancy": "Anzahl Geräte in diesem Raum",
+    "presenceHeader": "Nach Hause kommen",
+    "presenceInfo": "Ist ein Eingangsraum gesetzt, wird ein abwesendes Gerät erst 'zu Hause', wenn es in diesem Raum erkannt wird (z. B. Board an der Haustür). Messungen anderer Räume werden während der Abwesenheit ignoriert. Leer lassen für die normale Raum-Anwesenheit.",
+    "entryRoom": "Eingangsraum (Board-Name)",
+    "entryRoomHelp": "Standard für alle Geräte, kann pro Gerät in der Gerätetabelle überschrieben werden",
+    "doorSensorId": "Türkontakt (optional)",
+    "doorSensorIdHelp": "State des Haustür-Kontakts. Meldet er geschlossen (false/0), werden Geräte, die danach nicht mehr drinnen gesehen werden, als abwesend markiert",
+    "presenceLeaveTimeout": "Abwesend wenn drinnen nicht gesehen (Minuten)",
+    "presenceLeaveTimeoutHelp": "Gerät drinnen verschwunden (z. B. Handy im Standby): nach dieser Zeit als abwesend markieren",
+    "presenceDoorWindow": "Tür-Prüffenster (Sekunden)",
+    "presenceDoorWindowHelp": "Nach dem Schließen der Tür: Zeit, in der das Gerät wieder drinnen auftauchen muss, um zu Hause zu bleiben",
+    "presenceFallback": "Zu Hause ohne Eingangserkennung nach (Minuten)",
+    "presenceFallbackHelp": "Rückfallebene: Gerät so lange ununterbrochen drinnen gesehen gilt als zu Hause, auch wenn das Eingangs-Board es verpasst hat",
+    "device.home": "Zu Hause",
+    "device.presenceEvent": "Letztes Anwesenheitsereignis",
+    "room.update_error": "Letzter Fehler beim Firmware-Update"
 }

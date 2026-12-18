@@ -11,10 +11,15 @@ declare global {
             MQTTUseServer: boolean;
             unseenTime: number;
             MQTTHandleInterval: number;
-            selectedDevices: { name: string; id: string }[];
+            selectedDevices: { name: string; id: string; entryRoom?: string }[];
             retainGlobal: boolean;
             roomHysteresis: number;
             roomMinDwell: number;
+            entryRoom: string;
+            doorSensorId: string;
+            presenceLeaveTimeout: number;
+            presenceDoorWindow: number;
+            presenceFallback: number;
         }
     }
 }

@@ -161,7 +161,12 @@
     "selectedDevices": [],
     "MQTTHandleInterval": 10,
     "roomHysteresis": 20,
-    "roomMinDwell": 5
+    "roomMinDwell": 5,
+    "entryRoom": "",
+    "doorSensorId": "",
+    "presenceLeaveTimeout": 15,
+    "presenceDoorWindow": 120,
+    "presenceFallback": 10
   },
   "objects": [],
   "instanceObjects": [

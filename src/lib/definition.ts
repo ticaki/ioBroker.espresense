@@ -39,6 +39,8 @@ export const genericStateObjects: {
     roomDistance: ioBroker.StateObject;
     roomDevices: ioBroker.StateObject;
     roomOccupancy: ioBroker.StateObject;
+    home: ioBroker.StateObject;
+    presenceEvent: ioBroker.StateObject;
 } = {
     default: {
         _id: 'No_definition',
@@ -165,6 +167,30 @@ export const genericStateObjects: {
             write: false,
         },
         native: {},
+    },
+    home: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.home',
+            type: 'boolean',
+            role: 'indicator',
+            read: true,
+            write: false,
+        },
+        native: { noReset: true },
+    },
+    presenceEvent: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.presenceEvent',
+            type: 'string',
+            role: 'text',
+            read: true,
+            write: false,
+        },
+        native: { noReset: true },
     },
     devices: {
         _id: '',
@@ -408,6 +434,18 @@ export const statesObjects: statesObjectsType = {
                 write: true,
                 min: -100,
                 max: 100,
+            },
+            native: {},
+        },
+        update_error: {
+            _id: '',
+            type: 'state',
+            common: {
+                name: 'room.update_error',
+                type: 'string',
+                role: 'text',
+                read: true,
+                write: false,
             },
             native: {},
         },

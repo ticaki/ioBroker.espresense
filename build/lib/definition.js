@@ -159,6 +159,30 @@ const genericStateObjects = {
     },
     native: {}
   },
+  home: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.home",
+      type: "boolean",
+      role: "indicator",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  presenceEvent: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.presenceEvent",
+      type: "string",
+      role: "text",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
   devices: {
     _id: "",
     type: "folder",
@@ -393,6 +417,18 @@ const statesObjects = {
         write: true,
         min: -100,
         max: 100
+      },
+      native: {}
+    },
+    update_error: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.update_error",
+        type: "string",
+        role: "text",
+        read: true,
+        write: false
       },
       native: {}
     },

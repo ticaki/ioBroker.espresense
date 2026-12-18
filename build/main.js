@@ -38,6 +38,7 @@ var import_definition = require("./lib/definition.js");
 var import_register = require("source-map-support/register");
 var import_positioning = require("./lib/positioning.js");
 var import_room_assignment = require("./lib/room-assignment.js");
+var import_presence = require("./lib/presence.js");
 class Espresense extends utils.Adapter {
   library;
   unload = false;
@@ -69,6 +70,10 @@ class Espresense extends utils.Adapter {
   roomReadings = {};
   roomOptions = import_room_assignment.defaultRoomAssignmentOptions;
   lastRoomDistance = {};
+  /** Room shown in devices.<id>.room (NOT_HOME while away with coming-home active). */
+  effectiveRooms = {};
+  presences = {};
+  presenceOptions = import_presence.defaultPresenceOptions;
   roomInterval = void 0;
   constructor(options = {}) {
     super({
@@ -112,6 +117,9 @@ class Espresense extends utils.Adapter {
     await this.subscribeStatesAsync("rooms.*");
     await this.subscribeStatesAsync("global.*");
     await this.subscribeStatesAsync("settings.*");
+    if (this.config.doorSensorId) {
+      await this.subscribeForeignStatesAsync(this.config.doorSensorId);
+    }
     this.namedDevices = {};
     let testIt = this.config.MQTTServerIp;
     if ((testIt == "" || typeof testIt != "string") && !this.config.MQTTUseServer) {
@@ -162,6 +170,12 @@ class Espresense extends utils.Adapter {
     this.unseenTimeMs = unseenTimeSec * 1e3;
     const hysteresis = Number(this.config.roomHysteresis);
     const dwell = Number(this.config.roomMinDwell);
+    const minutes = (v, def) => Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) * 6e4 : def;
+    this.presenceOptions = {
+      leaveTimeoutMs: minutes(this.config.presenceLeaveTimeout, import_presence.defaultPresenceOptions.leaveTimeoutMs),
+      doorWindowMs: minutes(Number(this.config.presenceDoorWindow) / 60, import_presence.defaultPresenceOptions.doorWindowMs),
+      fallbackHomeMs: minutes(this.config.presenceFallback, import_presence.defaultPresenceOptions.fallbackHomeMs)
+    };
     this.roomOptions = {
       ...import_room_assignment.defaultRoomAssignmentOptions,
       relativeMargin: Number.isFinite(hysteresis) ? Math.min(Math.max(hysteresis, 0), 90) / 100 : 0.2,
@@ -451,51 +465,96 @@ class Espresense extends utils.Adapter {
    * @param device cleaned device id below devices.
    */
   async updateRoom(device) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g, _h;
     const readings = [];
-    for (const [room, reading] of Object.entries((_a = this.roomReadings[device]) != null ? _a : {})) {
-      const max = this.library.readdb(`rooms.${room}.max_distance_ioBroker`);
+    for (const [room2, reading] of Object.entries((_a = this.roomReadings[device]) != null ? _a : {})) {
+      const max = this.library.readdb(`rooms.${room2}.max_distance_ioBroker`);
       readings.push({
-        room,
+        room: room2,
         distance: reading.distance,
         ts: reading.ts,
         maxDistance: max && typeof max.val === "number" ? max.val : void 0
       });
     }
     const assignment = (_c = (_b = this.roomAssignments)[device]) != null ? _c : _b[device] = new import_room_assignment.RoomAssignment(this.roomOptions);
-    const before = assignment.room;
     const result = assignment.update(readings);
+    let room = result.room;
+    let roomDistance = result.distance;
+    const entryRoom = this.getEntryRoom(device);
+    if (entryRoom) {
+      const restored = this.library.readdb(`devices.${device}.home`);
+      const presence = (_e = (_d = this.presences)[device]) != null ? _e : _d[device] = new import_presence.Presence(
+        { ...this.presenceOptions, entryRoom },
+        !!(restored && restored.val === true)
+      );
+      const res = presence.update(result.room);
+      await this.library.writedp(`devices.${device}.home`, res.home, import_definition.genericStateObjects.home);
+      if (res.event) {
+        this.log.info(`Presence ${device}: ${res.event} (${res.reason})`);
+        await this.library.writedp(
+          `devices.${device}.presenceEvent`,
+          res.event,
+          import_definition.genericStateObjects.presenceEvent
+        );
+      }
+      if (!res.home) {
+        room = import_room_assignment.NOT_HOME;
+        roomDistance = null;
+      }
+    }
+    const before = (_f = this.effectiveRooms[device]) != null ? _f : import_room_assignment.NOT_HOME;
+    const changed = room !== before;
+    this.effectiveRooms[device] = room;
     const last = this.lastRoomDistance[device];
-    const distance = result.distance === null ? null : Math.round(result.distance * 100) / 100;
-    const writeDistance = result.changed || distance === null || last === void 0 || last === null || Math.abs(distance - last) >= 0.2 ? distance : last;
+    const distance = roomDistance === null ? null : Math.round(roomDistance * 100) / 100;
+    const writeDistance = changed || distance === null || last === void 0 || last === null || Math.abs(distance - last) >= 0.2 ? distance : last;
     this.lastRoomDistance[device] = writeDistance;
-    await this.library.writedp(`devices.${device}.room`, result.room, import_definition.genericStateObjects.room);
+    await this.library.writedp(`devices.${device}.room`, room, import_definition.genericStateObjects.room);
     await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, import_definition.genericStateObjects.roomDistance);
-    if (result.changed) {
-      this.log.debug(`Room ${device}: ${before} -> ${result.room}`);
-      for (const room of [before, result.room]) {
-        if (room !== import_room_assignment.NOT_HOME) {
-          await this.writeRoomOccupancy(room);
+    if (changed) {
+      this.log.debug(`Room ${device}: ${before} -> ${room}`);
+      for (const r of [before, room]) {
+        if (r !== import_room_assignment.NOT_HOME) {
+          await this.writeRoomOccupancy(r);
         }
       }
     }
-    if (result.room === import_room_assignment.NOT_HOME) {
-      const lastSeen = Math.max(0, ...Object.values((_d = this.roomReadings[device]) != null ? _d : {}).map((r) => r.ts));
+    if (result.room === import_room_assignment.NOT_HOME && !((_g = this.presences[device]) == null ? void 0 : _g.home)) {
+      const lastSeen = Math.max(0, ...Object.values((_h = this.roomReadings[device]) != null ? _h : {}).map((r) => r.ts));
       if (Date.now() - lastSeen > 2 * this.roomOptions.staleMs) {
         delete this.roomAssignments[device];
         delete this.roomReadings[device];
         delete this.positionFilters[device];
         delete this.lastRoomDistance[device];
+        delete this.effectiveRooms[device];
+        delete this.presences[device];
       }
     }
   }
   /**
-   * Write rooms.<room>.devices / occupancy from the current assignments.
+   * Entry room for the coming-home logic: per device (selectedDevices) or the global default.
+   * Only devices selected in the config or with an ESPresense alias take part.
+   *
+   * @param device cleaned device id below devices.
+   * @returns node id or '' if the feature is not used for this device
+   */
+  getEntryRoom(device) {
+    var _a;
+    const rawId = (_a = this.rawDeviceIds[device]) != null ? _a : device;
+    const selected = (this.config.selectedDevices || []).find((d) => d.id === rawId);
+    if (!selected && !this.settingsKeyByAlias[rawId]) {
+      return "";
+    }
+    const entry = ((selected == null ? void 0 : selected.entryRoom) || this.config.entryRoom || "").trim();
+    return entry ? this.library.cleandp(entry, false, true) : "";
+  }
+  /**
+   * Write rooms.<room>.devices / occupancy from the current (effective) rooms.
    *
    * @param room room (node) id
    */
   async writeRoomOccupancy(room) {
-    const present = Object.keys(this.roomAssignments).filter((d) => this.roomAssignments[d].room === room).sort();
+    const present = Object.keys(this.effectiveRooms).filter((d) => this.effectiveRooms[d] === room).sort();
     await this.library.writedp(`rooms.${room}.devices`, JSON.stringify(present), import_definition.genericStateObjects.roomDevices);
     await this.library.writedp(`rooms.${room}.occupancy`, present.length, import_definition.genericStateObjects.roomOccupancy);
   }
@@ -654,6 +713,17 @@ class Espresense extends utils.Adapter {
    * @param state The new state object, or null/undefined when the state has been deleted.
    */
   async onStateChange(id, state) {
+    if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
+      const v = state.val;
+      const open = v === true || v === 1 || typeof v === "string" && ["open", "true", "1", "on"].includes(v.toLowerCase());
+      if (!open) {
+        this.log.debug("Door closed, checking presence of devices");
+        for (const presence of Object.values(this.presences)) {
+          presence.doorClosed();
+        }
+      }
+      return;
+    }
     if (state && !state.ack) {
       id = id.replace(`${this.namespace}.`, "");
       const dbEntry = this.library.readdb(id);

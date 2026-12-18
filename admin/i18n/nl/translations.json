@@ -97,5 +97,20 @@
     "device.room": "Room",
     "device.roomDistance": "Distance to room node",
     "room.devices": "Devices in this room",
-    "room.occupancy": "Number of devices in this room"
+    "room.occupancy": "Number of devices in this room",
+    "presenceHeader": "Coming home",
+    "presenceInfo": "If an entry room is set, a device that is away only becomes 'home' when it is detected in that room (e.g. the node next to the front door). Readings in other rooms are ignored while away. Leave empty to use plain room presence.",
+    "entryRoom": "Entry room (node name)",
+    "entryRoomHelp": "Default for all devices, can be overridden per device in the device table",
+    "doorSensorId": "Door contact (optional)",
+    "doorSensorIdHelp": "State of the front door contact. When it reports closed (false/0), devices not seen inside afterwards are marked as away",
+    "presenceLeaveTimeout": "Away after not seen inside (minutes)",
+    "presenceLeaveTimeoutHelp": "Device vanished inside (e.g. phone asleep): mark as away after this time",
+    "presenceDoorWindow": "Door check window (seconds)",
+    "presenceDoorWindowHelp": "After the door closed: time in which the device must show up inside again to stay home",
+    "presenceFallback": "Home without entry detection after (minutes)",
+    "presenceFallbackHelp": "Safety net: device seen inside without interruption this long counts as home even if the entry node missed it",
+    "device.home": "At home",
+    "device.presenceEvent": "Last presence event",
+    "room.update_error": "Last firmware update error"
 }
