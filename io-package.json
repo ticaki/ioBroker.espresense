@@ -159,7 +159,9 @@
     "MQTTUseServer": false,
     "unseenTime": 30,
     "selectedDevices": [],
-    "MQTTHandleInterval": 10
+    "MQTTHandleInterval": 10,
+    "roomHysteresis": 20,
+    "roomMinDwell": 5
   },
   "objects": [],
   "instanceObjects": [

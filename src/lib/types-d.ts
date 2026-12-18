@@ -6,6 +6,9 @@ export type room = {
     absorption: number;
     tx_ref_rssi: number;
     rx_adj_rssi: number;
+    rx_offset_rssi: number;
+    ref_rssi: number;
+    forget_ms: number;
     include: string;
     query: string;
     exclude: string;
@@ -60,6 +63,9 @@ export type device = {
     disc: string;
     idType: number;
     'rssi@1m': number;
+    rawRssi: number;
+    rssiVar: number;
+    calibrate2m: boolean;
     rssi: number;
     raw: number;
     distance: number;
@@ -78,4 +84,5 @@ export type additionalDevice = {
 export type settings = {
     id: string;
     name: string;
+    rssi_at_1m: number;
 };

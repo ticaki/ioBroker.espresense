@@ -10,7 +10,14 @@ import { Library, sleep } from './lib/library.js';
 import { MQTTClientClass, MQTTServerClass } from './lib/mqtt.js';
 import { genericStateObjects, statesObjects } from './lib/definition.js';
 import 'source-map-support/register';
-import { trilaterate4 } from './lib/tools.js';
+import { median, multilaterate, PositionFilter, type Measurement } from './lib/positioning.js';
+import {
+    defaultRoomAssignmentOptions,
+    NOT_HOME,
+    RoomAssignment,
+    type RoomAssignmentOptions,
+    type RoomReading,
+} from './lib/room-assignment.js';
 
 // Load your modules here, e.g.:
 // import * as fs from "node:fs";
@@ -30,6 +37,23 @@ export class Espresense extends utils.Adapter {
     calculateDelayTimeout: { [key: string]: ioBroker.Timeout | undefined } = {};
     private mqttHandleIntervalMs: number = 0;
     private unseenTimeMs: number = 0;
+    private positionFilters: { [device: string]: PositionFilter } = {};
+    /** ESPresense settings per cleaned settings id: original MQTT key and last config JSON. */
+    private settingsConfigs: { [cleanId: string]: { key: string; config: Record<string, any> } } = {};
+    /** Device alias (config.id, e.g. phone:iphone-tim) -> original settings key (e.g. irk:...). */
+    private settingsKeyByAlias: { [alias: string]: string } = {};
+    /** Cleaned device id below devices. -> id as used by ESPresense. */
+    private rawDeviceIds: { [cleanId: string]: string } = {};
+    /** Running calibrations, key = `${device}.${room}`. */
+    private calibrations: { [key: string]: number[] } = {};
+    /** Room assignment per cleaned device id. */
+    private roomAssignments: { [device: string]: RoomAssignment } = {};
+    /** Rooms (nodes) that have reported a device, per cleaned device id. */
+    /** Latest distance per room (node), per cleaned device id. Kept in memory: the garbage collector resets the states. */
+    private roomReadings: { [device: string]: { [room: string]: { distance: number; ts: number } } } = {};
+    private roomOptions: RoomAssignmentOptions = defaultRoomAssignmentOptions;
+    private lastRoomDistance: { [device: string]: number | null } = {};
+    private roomInterval: ioBroker.Interval | undefined = undefined;
 
     public constructor(options: Partial<utils.AdapterOptions> = {}) {
         super({
@@ -83,6 +107,7 @@ export class Espresense extends utils.Adapter {
         await this.subscribeStatesAsync('devices.*');
         await this.subscribeStatesAsync('rooms.*');
         await this.subscribeStatesAsync('global.*');
+        await this.subscribeStatesAsync('settings.*');
         this.namedDevices = {};
         //check config
         let testIt: any = this.config.MQTTServerIp;
@@ -135,6 +160,15 @@ export class Espresense extends utils.Adapter {
             }
         }
         this.unseenTimeMs = unseenTimeSec * 1000;
+        const hysteresis = Number(this.config.roomHysteresis);
+        const dwell = Number(this.config.roomMinDwell);
+        this.roomOptions = {
+            ...defaultRoomAssignmentOptions,
+            relativeMargin: Number.isFinite(hysteresis) ? Math.min(Math.max(hysteresis, 0), 90) / 100 : 0.2,
+            minDwellMs: Number.isFinite(dwell) ? Math.max(dwell, 0) * 1000 : 5000,
+            // devices often report to a node only every 5-15 s, so never use a shorter window
+            staleMs: Math.max(this.unseenTimeMs, 30_000),
+        };
         // configuration ok
         // refresh states
         if ((this.config.selectedDevices || []).length > 0) {
@@ -188,6 +222,12 @@ export class Espresense extends utils.Adapter {
             }
         }
         this.doDelayedMessage();
+        // re-evaluate rooms regularly so devices that stopped reporting become not_home
+        this.roomInterval = this.setInterval(() => {
+            for (const device of Object.keys(this.roomAssignments)) {
+                this.updateRoom(device).catch(e => this.log.warn(`Room update ${device} failed: ${e}`));
+            }
+        }, 5000);
     }
 
     private doDelayedMessage(): void {
@@ -212,8 +252,19 @@ export class Espresense extends utils.Adapter {
         }, this.mqttHandleIntervalMs);
     }
     async handleMessage(topic: string, message: any, delayed: boolean = true): Promise<void> {
-        if (!topic || message == undefined) {
+        if (!topic || message == undefined || this.unload) {
             return;
+        }
+        if (delayed && typeof message?.rssi === 'number' && Object.keys(this.calibrations).length > 0) {
+            // collect every single reading for a running calibration, before messages are merged
+            const [, kind, dev, room] = topic.split('/');
+            const calibration =
+                kind === 'devices' && dev && room
+                    ? this.calibrations[
+                          `${this.library.cleandp(dev, false, true)}.${this.library.cleandp(room, false, true)}`
+                      ]
+                    : undefined;
+            calibration?.push(message.rssi);
         }
         if (delayed && this.mqttHandleIntervalMs > 0) {
             this.delayedMessages[topic] = message;
@@ -259,6 +310,7 @@ export class Espresense extends utils.Adapter {
                 }
             }
         }
+        const rawDevice = device;
         device = this.library.cleandp(device, false, true);
         if (typ !== 'rooms' && device != '*') {
             await this.library.writedp(`${typ}.${device}`, undefined, {
@@ -316,6 +368,15 @@ export class Espresense extends utils.Adapter {
                 {
                     const data: any = {};
                     this.namedDevices[message.id] = message.name;
+                    if (message && typeof message === 'object' && parts.join('.') === 'config') {
+                        this.settingsConfigs[device] = { key: rawDevice, config: { ...message } };
+                        if (message.id) {
+                            this.settingsKeyByAlias[message.id] = rawDevice;
+                        }
+                        // ioBroker state ids should not contain '@'
+                        message.rssi_at_1m = message['rssi@1m'] ?? null;
+                        delete message['rssi@1m'];
+                    }
 
                     data[parts.join('.')] = message;
                     await this.library.writeFromJson(`${typ}.${device}`, typ, statesObjects, data);
@@ -335,6 +396,7 @@ export class Espresense extends utils.Adapter {
                 let subDevice = parts.shift();
                 subDevice = subDevice ? subDevice : 'no_name';
                 subDevice = this.library.cleandp(subDevice, false, true);
+                this.rawDeviceIds[device] = rawDevice;
                 const temp = this.library.cloneGenericObject(statesObjects[typ]._channel) as ioBroker.DeviceObject;
                 temp.common.name = this.namedDevices[`node:${subDevice}`] || subDevice;
                 message.friendlyRoomName = this.namedDevices[`node:${subDevice}`] || 'Error: Report to developer';
@@ -383,73 +445,209 @@ export class Espresense extends utils.Adapter {
                     },
                 });
                 await this.library.writeFromJson(`${typ}.${device}.${subDevice}`, typ, statesObjects, message);
-                this.calculateDelayTimeout[device] = this.setTimeout(
-                    async _device => {
-                        const roomsToUse = Object.keys(this.roomDB)
-                            .filter(a => {
-                                const data = this.roomDB[a];
-                                if (data && typeof data === 'object' && Array.isArray(data)) {
-                                    return true;
-                                }
-                                return false;
-                            })
-                            .map(a => {
-                                return {
-                                    name: a,
-                                    pos: this.roomDB[a]!,
-                                    distance: (this.library.readdb(`devices.${_device}.${a}.distanceConverted`) || {})
-                                        .val,
-                                    presense: !!(this.library.readdb(`devices.${_device}.${a}.presense`) || {}).val,
-                                };
-                            })
-                            .filter(a => a.presense && typeof a.distance === 'number' && a.pos && Array.isArray(a.pos));
-                        if (roomsToUse.length < 4) {
-                            return;
-                        }
-
-                        roomsToUse.sort((a, b) => {
-                            if (a.distance! < b.distance!) {
-                                return -1;
-                            } else if (a.distance! > b.distance!) {
-                                return 1;
-                            }
-                            return 0;
-                        });
-                        const rooms = roomsToUse.slice(0, 4);
-
-                        const result = trilaterate4(
-                            rooms[0].pos,
-                            rooms[0].distance as number,
-                            rooms[1].pos,
-                            rooms[1].distance as number,
-                            rooms[2].pos,
-                            rooms[2].distance as number,
-                            rooms[3].pos,
-                            rooms[3].distance as number,
-                        );
-                        const position = result.position;
-                        if (position) {
-                            position[0] = Math.round(position[0] * 100) / 100;
-                            position[1] = Math.round(position[1] * 100) / 100;
-                            position[2] = Math.round(position[2] * 100) / 100;
-                        }
-                        this.log.debug(`Position: ${JSON.stringify(position)}`);
-                        await this.library.writedp(
-                            `devices.${_device}.position`,
-                            JSON.stringify(position),
-                            genericStateObjects.position,
-                        );
-                        await this.library.writedp(
-                            `devices.${_device}.positionQuality`,
-                            result.zSquared,
-                            genericStateObjects.positionQuality,
-                        );
-                    },
-                    150,
-                    device,
+                await this.library.writedp(
+                    `${typ}.${device}.${subDevice}.calibrate2m`,
+                    undefined,
+                    statesObjects.devices.calibrate2m,
                 );
+                if (!rawDevice.startsWith('node:')) {
+                    if (typeof message.distanceConverted === 'number' && message.distanceConverted >= 0) {
+                        (this.roomReadings[device] ??= {})[subDevice] = {
+                            distance: message.distanceConverted,
+                            ts: Date.now(),
+                        };
+                    }
+                    await this.updateRoom(device);
+                    this.calculateDelayTimeout[device] = this.setTimeout(
+                        async (_device: string) => this.calculatePosition(_device),
+                        150,
+                        device,
+                    );
+                }
             }
         }
+    }
+
+    /**
+     * Re-evaluate the room of a device (with hysteresis) and write device/room states on change.
+     *
+     * @param device cleaned device id below devices.
+     */
+    private async updateRoom(device: string): Promise<void> {
+        const readings: RoomReading[] = [];
+        for (const [room, reading] of Object.entries(this.roomReadings[device] ?? {})) {
+            const max = this.library.readdb(`rooms.${room}.max_distance_ioBroker`);
+            readings.push({
+                room,
+                distance: reading.distance,
+                ts: reading.ts,
+                maxDistance: max && typeof max.val === 'number' ? max.val : undefined,
+            });
+        }
+        const assignment = (this.roomAssignments[device] ??= new RoomAssignment(this.roomOptions));
+        const before = assignment.room;
+        const result = assignment.update(readings);
+
+        // Only write a new distance on room change or a change >= 0.2 m (keeps the state load low).
+        // Calling writedp with an unchanged value does not touch the DB but keeps the state fresh for
+        // the garbage collector, so room/roomDistance are not reset while the device is still tracked.
+        const last = this.lastRoomDistance[device];
+        const distance = result.distance === null ? null : Math.round(result.distance * 100) / 100;
+        const writeDistance =
+            result.changed ||
+            distance === null ||
+            last === undefined ||
+            last === null ||
+            Math.abs(distance - last) >= 0.2
+                ? distance
+                : last;
+        this.lastRoomDistance[device] = writeDistance;
+        await this.library.writedp(`devices.${device}.room`, result.room, genericStateObjects.room);
+        await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, genericStateObjects.roomDistance);
+
+        if (result.changed) {
+            this.log.debug(`Room ${device}: ${before} -> ${result.room}`);
+            for (const room of [before, result.room]) {
+                if (room !== NOT_HOME) {
+                    await this.writeRoomOccupancy(room);
+                }
+            }
+        }
+        // Forget devices that have not been seen for a long time (random/rotating MACs would pile up)
+        if (result.room === NOT_HOME) {
+            const lastSeen = Math.max(0, ...Object.values(this.roomReadings[device] ?? {}).map(r => r.ts));
+            if (Date.now() - lastSeen > 2 * this.roomOptions.staleMs) {
+                delete this.roomAssignments[device];
+                delete this.roomReadings[device];
+                delete this.positionFilters[device];
+                delete this.lastRoomDistance[device];
+            }
+        }
+    }
+
+    /**
+     * Write rooms.<room>.devices / occupancy from the current assignments.
+     *
+     * @param room room (node) id
+     */
+    private async writeRoomOccupancy(room: string): Promise<void> {
+        const present = Object.keys(this.roomAssignments)
+            .filter(d => this.roomAssignments[d].room === room)
+            .sort();
+        await this.library.writedp(`rooms.${room}.devices`, JSON.stringify(present), genericStateObjects.roomDevices);
+        await this.library.writedp(`rooms.${room}.occupancy`, present.length, genericStateObjects.roomOccupancy);
+    }
+
+    /**
+     * Write the per-device config to ESPresense (espresense/settings/<key>/config, retained).
+     *
+     * @param key the original settings key (e.g. irk:..., a mac or the device id)
+     * @param config the current config JSON (id, name, ...)
+     * @param rssi1m new rssi@1m; null/0 removes the override so the node default is used
+     */
+    private async publishDeviceConfig(
+        key: string,
+        config: Record<string, any>,
+        rssi1m: number | null | undefined,
+    ): Promise<void> {
+        const payload: Record<string, any> = { ...config };
+        if (rssi1m === null || rssi1m === undefined || rssi1m === 0 || isNaN(rssi1m)) {
+            delete payload['rssi@1m'];
+        } else {
+            payload['rssi@1m'] = Math.round(rssi1m);
+        }
+        if (!payload.id) {
+            payload.id = key;
+        }
+        this.log.info(`Set ESPresense config for ${key}: ${JSON.stringify(payload)}`);
+        await this.mqttClient?.publish(`espresense/settings/${key}/config`, JSON.stringify(payload), {
+            retain: true,
+        });
+    }
+
+    /**
+     * Calibrate rssi@1m of a device. The device has to lie 2 m away from the given node
+     * (ESPresense recommends >= 2 m, closer readings are distorted by near-field effects).
+     * Collects the node's RSSI for 45 s and derives rssi@1m with the node's absorption.
+     *
+     * @param device cleaned device id below devices.
+     * @param room cleaned room (node) id
+     */
+    private startCalibration(device: string, room: string): void {
+        const key = `${device}.${room}`;
+        if (this.calibrations[key]) {
+            this.log.warn(`Calibration for ${key} is already running`);
+            return;
+        }
+        this.calibrations[key] = [];
+        this.log.info(`Calibration ${key} started: device must be 2 m away from node ${room}, collecting 45 s`);
+        this.setTimeout(async () => {
+            const samples = this.calibrations[key] ?? [];
+            delete this.calibrations[key];
+            if (samples.length < 5) {
+                this.log.warn(`Calibration ${key} aborted: only ${samples.length} readings received`);
+                return;
+            }
+            const absorptionState = this.library.readdb(`rooms.${room}.absorption`);
+            const absorption =
+                absorptionState && typeof absorptionState.val === 'number' && absorptionState.val > 0
+                    ? absorptionState.val
+                    : 2.7;
+            const rssi1m = Math.round(median(samples) + 10 * absorption * Math.log10(2));
+            const rawId = this.rawDeviceIds[device] ?? device;
+            const settingsKey = this.settingsKeyByAlias[rawId] ?? rawId;
+            const entry = Object.values(this.settingsConfigs).find(e => e.key === settingsKey);
+            this.log.info(
+                `Calibration ${key}: ${samples.length} readings, median rssi ${median(samples).toFixed(1)} dBm, absorption ${absorption} -> rssi@1m ${rssi1m}`,
+            );
+            await this.publishDeviceConfig(settingsKey, entry?.config ?? { id: rawId }, rssi1m);
+        }, 45_000);
+    }
+
+    /**
+     * Estimate the position of a device from all nodes with a known position and a fresh distance.
+     *
+     * Uses weighted least squares (3+ nodes, 2D if the nodes are coplanar) and a Kalman filter per
+     * device. positionQuality is the fit residual in metres: 0 = perfect, larger = less reliable.
+     *
+     * @param device cleaned device id below devices.
+     */
+    private async calculatePosition(device: string): Promise<void> {
+        const now = Date.now();
+        const measurements: Measurement[] = [];
+        for (const room of Object.keys(this.roomDB)) {
+            const pos = this.roomDB[room];
+            if (!pos || !Array.isArray(pos) || pos.length < 2) {
+                continue;
+            }
+            const state = this.library.readdb(`devices.${device}.${room}.distanceConverted`);
+            if (!state || typeof state.val !== 'number' || now - state.ts > this.unseenTimeMs) {
+                continue;
+            }
+            measurements.push({
+                pos: [Number(pos[0]), Number(pos[1]), Number(pos[2] ?? 0)],
+                distance: state.val,
+            });
+        }
+        const filter = (this.positionFilters[device] ??= new PositionFilter());
+        const result = multilaterate(measurements, filter.position ?? undefined);
+        if (!result) {
+            return;
+        }
+        const position = filter.update(result.position, result.rmse, now).map(v => Math.round(v * 100) / 100);
+        this.log.debug(
+            `Position ${device}: raw ${JSON.stringify(result.position.map(v => Math.round(v * 100) / 100))} filtered ${JSON.stringify(position)} rmse ${result.rmse.toFixed(2)} (${result.used} nodes${result.planar ? ', 2D' : ''})`,
+        );
+        await this.library.writedp(
+            `devices.${device}.position`,
+            JSON.stringify(position),
+            genericStateObjects.position,
+        );
+        await this.library.writedp(
+            `devices.${device}.positionQuality`,
+            Math.round(result.rmse * 100) / 100,
+            genericStateObjects.positionQuality,
+        );
     }
 
     /**
@@ -471,6 +669,9 @@ export class Espresense extends utils.Adapter {
             }
             if (this.startDelay) {
                 this.clearTimeout(this.startDelay);
+            }
+            if (this.roomInterval) {
+                this.clearInterval(this.roomInterval);
             }
             this.library.delete();
             callback();
@@ -539,6 +740,18 @@ export class Espresense extends utils.Adapter {
                     }
                 } else if (id.endsWith('.distanceIoBroker') && id.startsWith('rooms.')) {
                     await this.library.writedp(id, state.val, statesObjects.rooms.max_distance_ioBroker, true);
+                } else if (id.startsWith('settings.') && id.endsWith('.config.rssi_at_1m')) {
+                    const cleanId = id.slice('settings.'.length, -'.config.rssi_at_1m'.length);
+                    const entry = this.settingsConfigs[cleanId];
+                    if (!entry) {
+                        this.log.warn(`No ESPresense settings known for ${cleanId}, cannot set rssi@1m`);
+                    } else {
+                        await this.publishDeviceConfig(entry.key, entry.config, state.val as number | null);
+                        await this.library.writedp(id, state.val, undefined, true);
+                    }
+                } else if (id.startsWith('devices.') && id.endsWith('.calibrate2m')) {
+                    const [, device, room] = id.split('.');
+                    this.startCalibration(device, room);
                 } else if (id.endsWith('.positionsArray') && id.startsWith('rooms.')) {
                     const data = state.val;
                     if (typeof data == 'string') {

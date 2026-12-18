@@ -13,6 +13,8 @@ declare global {
             MQTTHandleInterval: number;
             selectedDevices: { name: string; id: string }[];
             retainGlobal: boolean;
+            roomHysteresis: number;
+            roomMinDwell: number;
         }
     }
 }

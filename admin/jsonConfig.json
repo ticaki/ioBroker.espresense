@@ -93,6 +93,39 @@
             "lg": 6,
             "xl": 6
         },
+        "roomHeader": {
+            "newLine": true,
+            "type": "header",
+            "text": "roomHeader",
+            "size": 2
+        },
+        "roomHysteresis": {
+            "type": "number",
+            "default": 20,
+            "min": 0,
+            "max": 90,
+            "label": "roomHysteresis",
+            "help": "roomHysteresisHelp",
+            "newLine": true,
+            "xs": 12,
+            "sm": 12,
+            "md": 6,
+            "lg": 6,
+            "xl": 6
+        },
+        "roomMinDwell": {
+            "type": "number",
+            "default": 5,
+            "min": 0,
+            "max": 300,
+            "label": "roomMinDwell",
+            "help": "roomMinDwellHelp",
+            "xs": 12,
+            "sm": 12,
+            "md": 6,
+            "lg": 6,
+            "xl": 6
+        },
         "devices": {
             "newLine": true,
             "type": "header",

@@ -88,5 +88,14 @@
     "MQTTHandleInterval": "Période pendant laquelle les messages Mqtt entrants sont collectés - réduit la charge du système. (en secondes min. 3)",
     "devices.devices.friendlyName": "Nom de la chambre amicale",
     "convertFactor": "Facteur de conversion",
-    "room.distanceIoBroker": "Adaptateur intérieur calculé"
+    "room.distanceIoBroker": "Adaptateur intérieur calculé",
+    "roomHeader": "Room assignment",
+    "roomHysteresis": "Hysteresis (%)",
+    "roomHysteresisHelp": "Another room must be this much closer (and at least 0.3 m) before the device changes rooms",
+    "roomMinDwell": "Minimum time before switching rooms (seconds)",
+    "roomMinDwellHelp": "The closer room must stay closer this long. Prevents flapping between rooms",
+    "device.room": "Room",
+    "device.roomDistance": "Distance to room node",
+    "room.devices": "Devices in this room",
+    "room.occupancy": "Number of devices in this room"
 }

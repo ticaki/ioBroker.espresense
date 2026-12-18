@@ -107,6 +107,58 @@ const genericStateObjects = {
     },
     native: {}
   },
+  room: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.room",
+      type: "string",
+      role: "text",
+      def: "not_home",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  roomDistance: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.roomDistance",
+      type: "number",
+      role: "value.distance",
+      unit: "m",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  roomDevices: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "room.devices",
+      type: "array",
+      role: "list",
+      def: "[]",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  roomOccupancy: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "room.occupancy",
+      type: "number",
+      role: "value",
+      def: 0,
+      read: true,
+      write: false
+    },
+    native: {}
+  },
   devices: {
     _id: "",
     type: "folder",
@@ -296,7 +348,7 @@ const statesObjects = {
         role: "value",
         unit: "db",
         read: true,
-        write: false
+        write: true
       },
       native: {}
     },
@@ -305,11 +357,57 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.rx_adj_rssi",
+        desc: "ESPresense v4 only, v5 uses rx_offset_rssi",
         type: "number",
         role: "value",
         unit: "db",
         read: true,
         write: false
+      },
+      native: {}
+    },
+    rx_offset_rssi: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.rx_offset_rssi",
+        type: "number",
+        role: "level",
+        unit: "dB",
+        read: true,
+        write: true,
+        min: -100,
+        max: 100
+      },
+      native: {}
+    },
+    ref_rssi: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.ref_rssi",
+        type: "number",
+        role: "level",
+        unit: "dBm",
+        read: true,
+        write: true,
+        min: -100,
+        max: 100
+      },
+      native: {}
+    },
+    forget_ms: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.forget_ms",
+        type: "number",
+        role: "level",
+        unit: "ms",
+        read: true,
+        write: true,
+        min: 0,
+        max: 3e6
       },
       native: {}
     },
@@ -872,6 +970,43 @@ const statesObjects = {
       },
       native: {}
     },
+    rawRssi: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.rawRssi",
+        type: "number",
+        role: "value",
+        unit: "dBm",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    rssiVar: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.rssiVar",
+        type: "number",
+        role: "value",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    calibrate2m: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.calibrate2m",
+        type: "boolean",
+        role: "button",
+        read: false,
+        write: true
+      },
+      native: {}
+    },
     rssi: {
       _id: "",
       type: "state",
@@ -1013,6 +1148,22 @@ const statesObjects = {
           role: "text",
           read: true,
           write: false
+        },
+        native: {}
+      },
+      rssi_at_1m: {
+        _id: "",
+        type: "state",
+        common: {
+          name: "settings.config.rssi_at_1m",
+          desc: "RSSI of this device at 1 m (rssi@1m). Empty/0 = use the node default",
+          type: "number",
+          role: "level",
+          unit: "dBm",
+          min: -100,
+          max: 0,
+          read: true,
+          write: true
         },
         native: {}
       }

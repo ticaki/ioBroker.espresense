@@ -44,6 +44,10 @@ For help use issue or if u understand german https://forum.iobroker.net/topic/71
 - (copilot) Adapter requires node.js >= 22 now
 - (ticaki) Dependencies updated, @iobroker/testing 6, node.js 26 added to test matrix
 - (ticaki) Lint fixes and small code cleanups (MQTT payload parsing, config handling)
+- (ticaki) New position calculation: weighted least squares over all nodes (works with 3+ nodes), Kalman smoothing, positionQuality = residual in metres
+- (ticaki) Room assignment with hysteresis: devices.<id>.room / roomDistance, rooms.<id>.devices / occupancy
+- (ticaki) ESPresense v5 settings: rx_offset_rssi, ref_rssi, forget_ms, tx_ref_rssi writable
+- (ticaki) Per-device rssi@1m (settings.<id>.config.rssi_at_1m) and calibration button devices.<id>.<room>.calibrate2m
 
 ### 0.6.3 (2025-02-06)
 * (ticaki) Position quality added. 0 is best value

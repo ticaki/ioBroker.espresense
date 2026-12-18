@@ -88,5 +88,14 @@
     "MQTTHandleInterval": "Zeitraum, über den eingehende Mqtt-Nachrichten gesammelt werden – reduziert die Systemlast. (in Sekunden 0 = aus)",
     "devices.devices.friendlyName": "Freundlicher Zimmername",
     "convertFactor": "Konvertierungsfaktor",
-    "room.distanceIoBroker": "Max. Entfernung (Adapter intern)"
+    "room.distanceIoBroker": "Max. Entfernung (Adapter intern)",
+    "roomHeader": "Raumzuordnung",
+    "roomHysteresis": "Hysterese (%)",
+    "roomHysteresisHelp": "Ein anderer Raum muss um so viel näher sein (und mindestens 0,3 m), bevor das Gerät den Raum wechselt",
+    "roomMinDwell": "Mindestzeit vor einem Raumwechsel (Sekunden)",
+    "roomMinDwellHelp": "Der nähere Raum muss so lange näher bleiben. Verhindert Hin- und Herspringen zwischen Räumen",
+    "device.room": "Raum",
+    "device.roomDistance": "Entfernung zum Raum-Board",
+    "room.devices": "Geräte in diesem Raum",
+    "room.occupancy": "Anzahl Geräte in diesem Raum"
 }
