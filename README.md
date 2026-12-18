@@ -430,6 +430,8 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Per-device rssi@1m (settings.<id>.config.rssi_at_1m) and calibration button devices.<id>.<room>.calibrate2m
 - (ticaki) Fixed crash when a device alias is removed in ESPresense (empty settings payload) (fixes #166)
 - (ticaki) Fixed: a new instance did not start until the settings were saved once (missing default for the MQTT port)
+- (ticaki) Fixed: the built-in MQTT server crashed on start with aedes 1.x (level 8 -> 10)
+- (ticaki) Port field suggests the next free port for the built-in MQTT server; the port is reported to the used-resources registry of js-controller 8
 - (ticaki) Fixed: every adapter start restarted all ESPresense nodes and reset their settings (empty retained `*/…/set` cleanup removed)
 - (ticaki) Floorplan / calibration tab in the instance settings: drag nodes, compare plan and measured node distances, device positions and distance circles
 - (ticaki) Position filter follows real moves immediately; node tuning profiles (report rate / RSSI smoothing) in the instance settings

@@ -157,5 +157,6 @@
     "nodeRssiWindowMs": "RSSI-Glättungsfenster (ms)",
     "nodeRssiWindowMsHelp": "rssi_window_ms: kleiner reagiert schneller, rauscht aber mehr (Firmware-Standard 15000)",
     "nodeSkipDistance": "Sofort melden nach Bewegung (m)",
-    "nodeSkipDistanceHelp": "skip_distance: sofort melden, wenn sich das Gerät um mehr als das bewegt hat (Firmware-Standard 0,5)"
+    "nodeSkipDistanceHelp": "skip_distance: sofort melden, wenn sich das Gerät um mehr als das bewegt hat (Firmware-Standard 0,5)",
+    "MQTTServerPortHelp": "Eingebauter Server: Port, auf dem er lauscht (Liste öffnen für den nächsten freien Port). Externer Broker: Port des Brokers (meist 1883)"
 }

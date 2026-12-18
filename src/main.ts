@@ -131,8 +131,10 @@ export class Espresense extends utils.Adapter {
             this.log.error(`Invalid configuration mqtt server ip has unexpected value: ${testIt}`);
             return;
         }
-        testIt = this.config.MQTTServerPort;
-        if (typeof testIt != 'number' || testIt <= 1023) {
+        // the admin autocomplete may store the port as a string
+        testIt = Number(this.config.MQTTServerPort);
+        this.config.MQTTServerPort = testIt;
+        if (!Number.isInteger(testIt) || testIt <= 1023 || testIt > 65535) {
             this.log.error(`Invalid configuration mqtt server port has unexpected value: ${testIt}`);
             return;
         }
@@ -218,14 +220,31 @@ export class Espresense extends utils.Adapter {
         this.log.debug(`Rooms: ${JSON.stringify(rooms)}`);
 
         if (this.config.MQTTUseServer) {
+            const port = this.config.MQTTServerPort;
+            const holders = await this.otherInstancesUsingPort(port);
+            if (holders.length) {
+                this.log.warn(
+                    `Port ${port} is registered as used by ${holders.join(', ')}. Free port: ${await this.findFreePort(port)}`,
+                );
+            }
             this.mqttServer = new MQTTServerClass(
                 this,
-                this.config.MQTTServerPort,
+                port,
                 this.config.MQTTUsername,
                 this.config.MQTTPassword,
                 utils.getAbsoluteInstanceDataDir(this),
             );
-            await this.mqttServer.start();
+            try {
+                await this.mqttServer.start();
+            } catch (e: any) {
+                this.log.error(
+                    `Cannot start the MQTT server on port ${port}: ${e?.code || e}. Choose another port in the instance settings, e.g. ${await this.findFreePort(port + 1)}`,
+                );
+                this.mqttServer.destroy();
+                this.mqttServer = undefined;
+                return;
+            }
+            await this.registerPort(port);
         }
         await this.delay(200);
         this.mqttClient = new MQTTClientClass(
@@ -599,6 +618,107 @@ export class Espresense extends utils.Adapter {
                 delete this.effectiveRooms[device];
                 delete this.presences[device];
             }
+        }
+    }
+
+    /** js-controller 8 keeps a per-host registry of used ports (system.host.<host>.usedResources). */
+    private supportsUsedResources(): boolean {
+        try {
+            return !!this.supportsFeature?.('CONTROLLER_USED_RESOURCES');
+        } catch {
+            return false;
+        }
+    }
+
+    /**
+     * Other instances on this host that registered the TCP port (js-controller 8 registry).
+     *
+     * @param port TCP port
+     * @returns instance ids, empty if none or the registry is not available
+     */
+    private async otherInstancesUsingPort(port: number): Promise<string[]> {
+        if (!this.supportsUsedResources()) {
+            return [];
+        }
+        try {
+            const entries = await this.checkUsedResource('tcpPort', { port });
+            return entries.map(e => e.instance).filter(i => i && i !== this.namespace);
+        } catch (e: any) {
+            this.log.debug(`checkUsedResource failed: ${e?.message || e}`);
+            return [];
+        }
+    }
+
+    /**
+     * Next port >= start that is free on the OS (getPort) and not registered by another instance.
+     *
+     * @param start first port to try
+     * @returns a free port
+     */
+    private async findFreePort(start: number): Promise<number> {
+        let candidate = start;
+        let registered: number[] = [];
+        if (this.supportsUsedResources()) {
+            try {
+                registered = (await this.getHostUsedResources('tcpPort'))
+                    .filter(r => r.instance !== this.namespace)
+                    .map(r => r.data.port);
+            } catch {
+                registered = [];
+            }
+        }
+        for (let i = 0; i < 100; i++) {
+            const free = await this.getPortAsync(candidate);
+            if (!registered.includes(free)) {
+                return free;
+            }
+            candidate = free + 1;
+        }
+        return candidate;
+    }
+
+    /**
+     * Report the port of the built-in MQTT server to the js-controller 8 registry (common.declareUsedResources).
+     *
+     * @param port the port the server listens on
+     */
+    private async registerPort(port: number): Promise<void> {
+        if (!this.supportsUsedResources()) {
+            return;
+        }
+        try {
+            await this.registerUsedResource('tcpPort', { port });
+            this.log.debug(`Registered TCP port ${port} as used`);
+        } catch (e: any) {
+            this.log.debug(`registerUsedResource failed: ${e?.message || e}`);
+        }
+    }
+
+    /**
+     * Answer the admin autocomplete of the port field: with the built-in server the next free port,
+     * otherwise the standard MQTT port of an external broker.
+     *
+     * @param obj message from admin; message.useServer, message.port
+     */
+    private async suggestPort(obj: ioBroker.Message): Promise<void> {
+        const msg = (obj.message || {}) as { useServer?: boolean | string; port?: number | string };
+        const useServer = msg.useServer === true || msg.useServer === 'true';
+        const current = Number(msg.port);
+        const options: { value: number; label: string }[] = [];
+        if (useServer) {
+            // our own running server holds its port: that port is fine for this instance
+            if (this.mqttServer && current === this.config.MQTTServerPort) {
+                options.push({ value: current, label: `${current} (in use by this instance)` });
+            }
+            const free = await this.findFreePort(1883);
+            if (!options.some(o => o.value === free)) {
+                options.push({ value: free, label: `${free} (free)` });
+            }
+        } else {
+            options.push({ value: 1883, label: '1883 (MQTT standard)' }, { value: 8883, label: '8883 (MQTT TLS)' });
+        }
+        if (obj.callback) {
+            this.sendTo(obj.from, obj.command, options, obj.callback);
         }
     }
 
@@ -985,6 +1105,10 @@ export class Espresense extends utils.Adapter {
     private onMessage(obj: ioBroker.Message): void {
         if (typeof obj === 'object' && obj.message) {
             this.log.debug(`Message: ${JSON.stringify(obj)}`);
+            if (obj.command === 'suggestPort') {
+                this.suggestPort(obj).catch(e => this.log.warn(`suggestPort: ${e}`));
+                return;
+            }
             switch (obj.command) {
                 case 'getDevices':
                     {

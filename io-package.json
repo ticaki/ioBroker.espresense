@@ -144,7 +144,8 @@
         "admin": ">=7.6.20"
       }
     ],
-    "messagebox": true
+    "messagebox": true,
+    "declareUsedResources": true
   },
   "protectedNative": [
     "MQTTPassword"

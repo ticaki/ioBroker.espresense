@@ -157,5 +157,6 @@
     "nodeRssiWindowMs": "RSSI smoothing window (ms)",
     "nodeRssiWindowMsHelp": "rssi_window_ms: lower reacts faster but is noisier (firmware default 15000)",
     "nodeSkipDistance": "Report early after moving (m)",
-    "nodeSkipDistanceHelp": "skip_distance: report immediately if the device moved more than this (firmware default 0.5)"
+    "nodeSkipDistanceHelp": "skip_distance: report immediately if the device moved more than this (firmware default 0.5)",
+    "MQTTServerPortHelp": "Built-in server: the port it listens on (open the list for the next free port). External broker: the port of the broker (usually 1883)"
 }
