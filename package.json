@@ -56,6 +56,7 @@
   "scripts": {
     "prebuild": "rimraf build",
     "build": "build-adapter ts",
+    "build:admin": "cd src-admin && npm run build",
     "watch": "build-adapter ts --watch",
     "prebuild:ts": "rimraf build",
     "build:ts": "build-adapter ts",
@@ -66,6 +67,7 @@
     "test": "npm run test:ts && npm run test:package",
     "check": "tsc --noEmit",
     "lint": "eslint -c eslint.config.mjs .",
+    "lint:admin": "cd src-admin && npm run lint && npm run check",
     "translate": "translate-adapter",
     "release": "release-script"
   },

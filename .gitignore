@@ -19,3 +19,7 @@ admin/i18n/flat.txt
 admin/i18n/*/flat.txt
 
 .commitinfo
+
+# admin custom components: vite build output (copied to admin/custom by src-admin/copy-to-admin.mjs)
+src-admin/build/
+.screenshots/
