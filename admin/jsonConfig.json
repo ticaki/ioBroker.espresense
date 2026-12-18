@@ -207,6 +207,97 @@
                     "lg": 4,
                     "xl": 4
                 },
+                "nodeTuningHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "nodeTuningHeader",
+                    "size": 2
+                },
+                "nodeTuning": {
+                    "type": "select",
+                    "label": "nodeTuning",
+                    "help": "nodeTuningHelp",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6,
+                    "options": [
+                        {
+                            "label": "nodeTuningOff",
+                            "value": ""
+                        },
+                        {
+                            "label": "nodeTuningDefault",
+                            "value": "default"
+                        },
+                        {
+                            "label": "nodeTuningBalanced",
+                            "value": "balanced"
+                        },
+                        {
+                            "label": "nodeTuningFast",
+                            "value": "fast"
+                        },
+                        {
+                            "label": "nodeTuningCustom",
+                            "value": "custom"
+                        }
+                    ]
+                },
+                "nodeTuningInfo": {
+                    "type": "staticText",
+                    "text": "nodeTuningInfo",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "hidden": "!data.nodeTuning"
+                },
+                "nodeSkipMs": {
+                    "type": "number",
+                    "label": "nodeSkipMs",
+                    "help": "nodeSkipMsHelp",
+                    "min": 0,
+                    "max": 3000000,
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 4,
+                    "lg": 4,
+                    "xl": 4,
+                    "hidden": "data.nodeTuning !== 'custom'"
+                },
+                "nodeRssiWindowMs": {
+                    "type": "number",
+                    "label": "nodeRssiWindowMs",
+                    "help": "nodeRssiWindowMsHelp",
+                    "min": 100,
+                    "max": 60000,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 4,
+                    "lg": 4,
+                    "xl": 4,
+                    "hidden": "data.nodeTuning !== 'custom'"
+                },
+                "nodeSkipDistance": {
+                    "type": "number",
+                    "label": "nodeSkipDistance",
+                    "help": "nodeSkipDistanceHelp",
+                    "min": 0,
+                    "max": 10,
+                    "step": 0.1,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 4,
+                    "lg": 4,
+                    "xl": 4,
+                    "hidden": "data.nodeTuning !== 'custom'"
+                },
                 "devices": {
                     "newLine": true,
                     "type": "header",

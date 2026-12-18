@@ -235,6 +235,7 @@ export class Espresense extends utils.Adapter {
             this.config.MQTTPassword,
         );
 
+        await this.applyNodeTuning();
         // NOTE: never "clean up" retained espresense/rooms/*/<key>/set topics with an empty payload:
         // the broker delivers the empty message to the nodes, which then reset that setting to its
         // default - and restart/set restarts every node (bug in <= 0.6.3).
@@ -595,6 +596,42 @@ export class Espresense extends utils.Adapter {
                 delete this.presences[device];
             }
         }
+    }
+
+    /**
+     * Send the configured report rate / smoothing profile to all nodes (retained on the `*` room,
+     * as recommended by ESPresense, so rebooting and new nodes pick it up). These are settings only;
+     * an empty payload (profile "default") makes the nodes fall back to their firmware defaults.
+     */
+    private async applyNodeTuning(): Promise<void> {
+        const profile = this.config.nodeTuning;
+        if (!profile || !this.mqttClient) {
+            return;
+        }
+        const profiles: Record<string, { skip_ms: string; rssi_window_ms: string; skip_distance: string }> = {
+            default: { skip_ms: '', rssi_window_ms: '', skip_distance: '' },
+            balanced: { skip_ms: '3000', rssi_window_ms: '8000', skip_distance: '0.5' },
+            fast: { skip_ms: '2000', rssi_window_ms: '5000', skip_distance: '0.3' },
+            custom: {
+                skip_ms: String(Math.min(Math.max(Math.round(Number(this.config.nodeSkipMs) || 0), 0), 3000000)),
+                rssi_window_ms: String(
+                    Math.min(Math.max(Math.round(Number(this.config.nodeRssiWindowMs) || 15000), 100), 60000),
+                ),
+                skip_distance: String(Math.min(Math.max(Number(this.config.nodeSkipDistance) || 0, 0), 10)),
+            },
+        };
+        const values = profiles[profile];
+        if (!values) {
+            this.log.warn(`Unknown node tuning profile ${profile}`);
+            return;
+        }
+        for (const [key, value] of Object.entries(values)) {
+            await this.mqttClient.publish(`espresense/rooms/*/${key}/set`, value, { retain: true });
+            if (value !== '') {
+                await this.library.writedp(`global.${key}`, Number(value), undefined, true);
+            }
+        }
+        this.log.info(`Node tuning "${profile}" sent to all nodes: ${JSON.stringify(values)}`);
     }
 
     /**

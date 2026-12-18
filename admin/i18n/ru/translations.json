@@ -142,5 +142,20 @@
     "fpFromPositionHint": "Distance between the calculated device position and the node. A big difference to the measured distance points to a badly calibrated or badly placed node.",
     "fpCalibrate2m": "Calibrate 2 m",
     "fpCalibrate2mHint": "Place the device exactly 2 m in front of this node, press the button and do not move it for 45 s. The adapter then sets the device's RSSI at 1 m.",
-    "fpNotAlive": "The instance is not running. Changes are only applied while the instance runs."
+    "fpNotAlive": "The instance is not running. Changes are only applied while the instance runs.",
+    "nodeTuningHeader": "Node tuning (report rate / smoothing)",
+    "nodeTuning": "Profile for all ESPresense nodes",
+    "nodeTuningHelp": "Sent to all nodes on adapter start (retained, so rebooting and new nodes get it too)",
+    "nodeTuningOff": "Not managed by the adapter",
+    "nodeTuningDefault": "Firmware default (5 s / 15 s / 0.5 m) - removes values set by the adapter",
+    "nodeTuningBalanced": "Balanced (3 s / 8 s / 0.5 m)",
+    "nodeTuningFast": "Fast (2 s / 5 s / 0.3 m) - about 2.5x more MQTT messages",
+    "nodeTuningCustom": "Custom",
+    "nodeTuningInfo": "Faster settings make room changes and positions react quicker but increase MQTT traffic and noise. iPhones decide themselves how often they transmit; a locked phone at rest transmits less often. Values you write to global.skip_ms / rssi_window_ms / skip_distance are overwritten on the next adapter start while a profile is active.",
+    "nodeSkipMs": "Min. time between reports (ms)",
+    "nodeSkipMsHelp": "skip_ms: report a device at most this often (firmware default 5000)",
+    "nodeRssiWindowMs": "RSSI smoothing window (ms)",
+    "nodeRssiWindowMsHelp": "rssi_window_ms: lower reacts faster but is noisier (firmware default 15000)",
+    "nodeSkipDistance": "Report early after moving (m)",
+    "nodeSkipDistanceHelp": "skip_distance: report immediately if the device moved more than this (firmware default 0.5)"
 }

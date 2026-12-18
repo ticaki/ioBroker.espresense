@@ -166,7 +166,11 @@
     "doorSensorId": "",
     "presenceLeaveTimeout": 15,
     "presenceDoorWindow": 120,
-    "presenceFallback": 10
+    "presenceFallback": 10,
+    "nodeTuning": "",
+    "nodeSkipMs": 3000,
+    "nodeRssiWindowMs": 8000,
+    "nodeSkipDistance": 0.5
   },
   "objects": [],
   "instanceObjects": [

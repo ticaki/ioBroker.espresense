@@ -142,5 +142,20 @@
     "fpFromPositionHint": "Abstand zwischen berechneter Geräteposition und Node. Ein großer Unterschied zum gemessenen Abstand deutet auf einen schlecht kalibrierten oder falsch platzierten Node hin.",
     "fpCalibrate2m": "2 m kalibrieren",
     "fpCalibrate2mHint": "Gerät genau 2 m vor diesen Node legen, Knopf drücken und 45 s nicht bewegen. Der Adapter setzt dann den RSSI@1m des Geräts.",
-    "fpNotAlive": "Die Instanz läuft nicht. Änderungen werden nur bei laufender Instanz übernommen."
+    "fpNotAlive": "Die Instanz läuft nicht. Änderungen werden nur bei laufender Instanz übernommen.",
+    "nodeTuningHeader": "Board-Tuning (Melderate / Glättung)",
+    "nodeTuning": "Profil für alle ESPresense-Boards",
+    "nodeTuningHelp": "Wird beim Adapterstart an alle Boards gesendet (retained, damit auch neu startende und neue Boards es bekommen)",
+    "nodeTuningOff": "Nicht vom Adapter verwalten",
+    "nodeTuningDefault": "Firmware-Standard (5 s / 15 s / 0,5 m) - entfernt vom Adapter gesetzte Werte",
+    "nodeTuningBalanced": "Ausgewogen (3 s / 8 s / 0,5 m)",
+    "nodeTuningFast": "Schnell (2 s / 5 s / 0,3 m) - etwa 2,5x mehr MQTT-Nachrichten",
+    "nodeTuningCustom": "Benutzerdefiniert",
+    "nodeTuningInfo": "Schnellere Einstellungen lassen Raumwechsel und Position schneller reagieren, erhöhen aber MQTT-Last und Rauschen. iPhones bestimmen selbst, wie oft sie senden; ein gesperrtes, ruhendes Handy sendet seltener. Werte, die du in global.skip_ms / rssi_window_ms / skip_distance schreibst, werden beim nächsten Adapterstart überschrieben, solange ein Profil aktiv ist.",
+    "nodeSkipMs": "Min. Zeit zwischen Meldungen (ms)",
+    "nodeSkipMsHelp": "skip_ms: ein Gerät höchstens so oft melden (Firmware-Standard 5000)",
+    "nodeRssiWindowMs": "RSSI-Glättungsfenster (ms)",
+    "nodeRssiWindowMsHelp": "rssi_window_ms: kleiner reagiert schneller, rauscht aber mehr (Firmware-Standard 15000)",
+    "nodeSkipDistance": "Sofort melden nach Bewegung (m)",
+    "nodeSkipDistanceHelp": "skip_distance: sofort melden, wenn sich das Gerät um mehr als das bewegt hat (Firmware-Standard 0,5)"
 }

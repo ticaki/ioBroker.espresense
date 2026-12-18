@@ -228,6 +228,7 @@ class Espresense extends utils.Adapter {
       this.config.MQTTUsername,
       this.config.MQTTPassword
     );
+    await this.applyNodeTuning();
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
       for (const device of Object.keys(this.roomAssignments)) {
@@ -538,6 +539,41 @@ class Espresense extends utils.Adapter {
         delete this.presences[device];
       }
     }
+  }
+  /**
+   * Send the configured report rate / smoothing profile to all nodes (retained on the `*` room,
+   * as recommended by ESPresense, so rebooting and new nodes pick it up). These are settings only;
+   * an empty payload (profile "default") makes the nodes fall back to their firmware defaults.
+   */
+  async applyNodeTuning() {
+    const profile = this.config.nodeTuning;
+    if (!profile || !this.mqttClient) {
+      return;
+    }
+    const profiles = {
+      default: { skip_ms: "", rssi_window_ms: "", skip_distance: "" },
+      balanced: { skip_ms: "3000", rssi_window_ms: "8000", skip_distance: "0.5" },
+      fast: { skip_ms: "2000", rssi_window_ms: "5000", skip_distance: "0.3" },
+      custom: {
+        skip_ms: String(Math.min(Math.max(Math.round(Number(this.config.nodeSkipMs) || 0), 0), 3e6)),
+        rssi_window_ms: String(
+          Math.min(Math.max(Math.round(Number(this.config.nodeRssiWindowMs) || 15e3), 100), 6e4)
+        ),
+        skip_distance: String(Math.min(Math.max(Number(this.config.nodeSkipDistance) || 0, 0), 10))
+      }
+    };
+    const values = profiles[profile];
+    if (!values) {
+      this.log.warn(`Unknown node tuning profile ${profile}`);
+      return;
+    }
+    for (const [key, value] of Object.entries(values)) {
+      await this.mqttClient.publish(`espresense/rooms/*/${key}/set`, value, { retain: true });
+      if (value !== "") {
+        await this.library.writedp(`global.${key}`, Number(value), void 0, true);
+      }
+    }
+    this.log.info(`Node tuning "${profile}" sent to all nodes: ${JSON.stringify(values)}`);
   }
   /**
    * Entry room for the coming-home logic: per device (selectedDevices) or the global default.

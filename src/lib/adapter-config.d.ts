@@ -20,6 +20,10 @@ declare global {
             presenceLeaveTimeout: number;
             presenceDoorWindow: number;
             presenceFallback: number;
+            nodeTuning: '' | 'default' | 'balanced' | 'fast' | 'custom';
+            nodeSkipMs: number;
+            nodeRssiWindowMs: number;
+            nodeSkipDistance: number;
         }
     }
 }

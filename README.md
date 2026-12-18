@@ -104,6 +104,19 @@ See [Room assignment](#room-assignment).
 
 See [Coming home](#coming-home).
 
+### Node tuning
+
+| Option | Default | Description |
+|---|---|---|
+| Profile for all ESPresense nodes (`nodeTuning`) | not managed | Sends report rate and RSSI smoothing to **all** nodes on adapter start, retained on `espresense/rooms/*/<key>/set` so rebooting and new nodes get it too. Profiles: *Firmware default* (`skip_ms` 5000 / `rssi_window_ms` 15000 / `skip_distance` 0.5 — clears the values set by the adapter), *Balanced* (3000 / 8000 / 0.5), *Fast* (2000 / 5000 / 0.3, about 2.5x more MQTT messages), *Custom*. |
+| `nodeSkipMs`, `nodeRssiWindowMs`, `nodeSkipDistance` | 3000 / 8000 / 0.5 | Values for the *Custom* profile |
+
+How fast positions and rooms react depends mostly on the nodes: they smooth the RSSI over `rssi_window_ms` and report a
+device at most every `skip_ms` (earlier if it moved more than `skip_distance`). With firmware defaults a move takes
+roughly 30 s to show up; *Balanced* or *Fast* is noticeably quicker. iPhones decide themselves how often they transmit
+(less often when locked and at rest). While a profile is active, values written to `global.skip_ms`,
+`global.rssi_window_ms` and `global.skip_distance` are overwritten on the next adapter start.
+
 ### Device selection
 
 The *Devices* section contains a drop-down with all devices seen during the last 5 minutes, plus the buttons
@@ -411,6 +424,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Per-device rssi@1m (settings.<id>.config.rssi_at_1m) and calibration button devices.<id>.<room>.calibrate2m
 - (ticaki) Fixed crash when a device alias is removed in ESPresense (empty settings payload) (fixes #166)
 - (ticaki) Fixed: every adapter start restarted all ESPresense nodes and reset their settings (empty retained `*/…/set` cleanup removed)
+- (ticaki) Position filter follows real moves immediately; node tuning profiles (report rate / RSSI smoothing) in the instance settings
 - (ticaki) Complete ESPresense v5 MQTT API: all settings (skip_*, rssi_window_ms, requery_ms, count_*), name, update, enroll/cancelEnroll, input_<n>, output_<n>, led_<n> control, energy meter and sensors; commands are never retained
 
 ### 0.6.3 (2025-02-06)
