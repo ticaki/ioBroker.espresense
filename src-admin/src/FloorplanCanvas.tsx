@@ -1,0 +1,567 @@
+import type React from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { bounds, classifyDeviation, deviationColor, distance3, gridStep, roundCm, type Vec3 } from './geometry';
+
+export interface CanvasNode {
+    id: string;
+    name: string;
+    pos?: Vec3;
+    online: boolean;
+}
+
+export interface CanvasDevice {
+    id: string;
+    name: string;
+    pos?: Vec3;
+    quality?: number;
+    room?: string;
+    /** distanceConverted per node id */
+    distances: Record<string, number>;
+}
+
+export interface FloorplanCanvasProps {
+    nodes: CanvasNode[];
+    devices: CanvasDevice[];
+    /** measured node-to-node distance (both directions averaged) */
+    measuredBetween: (a: string, b: string) => number | undefined;
+    selectedNode?: string;
+    selectedDevice?: string;
+    placingNode?: string;
+    showPairs: boolean;
+    dark: boolean;
+    height: number;
+    onSelectNode: (id: string | undefined) => void;
+    onSelectDevice: (id: string | undefined) => void;
+    onMoveNode: (id: string, x: number, y: number) => void;
+    onPlaceNode: (id: string, x: number, y: number) => void;
+    t: (key: string) => string;
+}
+
+interface View {
+    scale: number; // px per metre
+    ox: number; // screen x of world origin
+    oy: number; // screen y of world origin
+}
+
+type Interaction =
+    | { kind: 'pan'; pointerId: number; sx: number; sy: number; view: View; moved: boolean }
+    | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number };
+
+const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d4037', '#c2185b', '#455a64', '#7cb342'];
+
+export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.Element {
+    const { nodes, devices, measuredBetween, dark, height, t } = props;
+    const svgRef = useRef<SVGSVGElement>(null);
+    const [width, setWidth] = useState(800);
+    const [view, setView] = useState<View | null>(null);
+    const [interaction, setInteraction] = useState<Interaction | null>(null);
+    const measured = useRef(false);
+
+    const fg = dark ? '#e0e0e0' : '#212121';
+    const bg = dark ? '#1e1e1e' : '#fafafa';
+    const gridColor = dark ? '#333' : '#e4e4e4';
+    const axisColor = dark ? '#777' : '#999';
+
+    useLayoutEffect(() => {
+        const el = svgRef.current;
+        if (!el) {
+            return;
+        }
+        const ro = new ResizeObserver(entries => {
+            const w = Math.round(entries[0].contentRect.width);
+            if (w > 0) {
+                measured.current = true;
+                setWidth(w);
+            }
+        });
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
+    const positioned = useMemo(() => nodes.filter(n => n.pos), [nodes]);
+
+    const fit = useCallback((): void => {
+        const b = bounds(positioned.map(n => n.pos as Vec3));
+        const scale = Math.min(width / (b.maxX - b.minX), height / (b.maxY - b.minY));
+        const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
+        const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
+        setView({ scale, ox, oy });
+    }, [positioned, width, height]);
+
+    // fit once, as soon as there is something to show
+    const fitted = useRef(false);
+    useEffect(() => {
+        if (!fitted.current) {
+            fit();
+            fitted.current = positioned.length > 0 && measured.current;
+        }
+    }, [fit, positioned.length]);
+
+    const v = view ?? { scale: 50, ox: 40, oy: height - 40 };
+    const toScreen = (x: number, y: number): [number, number] => [v.ox + x * v.scale, v.oy - y * v.scale];
+    const toWorld = (sx: number, sy: number): [number, number] => [(sx - v.ox) / v.scale, (v.oy - sy) / v.scale];
+
+    const localPoint = (e: { clientX: number; clientY: number }): [number, number] => {
+        const r = svgRef.current?.getBoundingClientRect();
+        return r ? [e.clientX - r.left, e.clientY - r.top] : [0, 0];
+    };
+
+    // wheel zoom around the cursor (non-passive listener to prevent page scrolling)
+    useEffect(() => {
+        const el = svgRef.current;
+        if (!el) {
+            return;
+        }
+        const onWheel = (e: WheelEvent): void => {
+            e.preventDefault();
+            const r = el.getBoundingClientRect();
+            const sx = e.clientX - r.left;
+            const sy = e.clientY - r.top;
+            setView(old => {
+                const cur = old ?? { scale: 50, ox: 40, oy: height - 40 };
+                const factor = Math.exp(-e.deltaY * 0.0015);
+                const scale = Math.min(Math.max(cur.scale * factor, 5), 2000);
+                const k = scale / cur.scale;
+                return { scale, ox: sx - (sx - cur.ox) * k, oy: sy - (sy - cur.oy) * k };
+            });
+        };
+        el.addEventListener('wheel', onWheel, { passive: false });
+        return () => el.removeEventListener('wheel', onWheel);
+    }, [height]);
+
+    const onBackgroundDown = (e: React.PointerEvent): void => {
+        if (e.button !== 0) {
+            return;
+        }
+        const [sx, sy] = localPoint(e);
+        svgRef.current?.setPointerCapture(e.pointerId);
+        setInteraction({ kind: 'pan', pointerId: e.pointerId, sx, sy, view: v, moved: false });
+    };
+
+    const onNodeDown = (e: React.PointerEvent, node: CanvasNode): void => {
+        if (e.button !== 0 || !node.pos) {
+            return;
+        }
+        e.stopPropagation();
+        const [sx, sy] = localPoint(e);
+        svgRef.current?.setPointerCapture(e.pointerId);
+        setInteraction({
+            kind: 'node',
+            pointerId: e.pointerId,
+            id: node.id,
+            sx,
+            sy,
+            moved: false,
+            x: node.pos[0],
+            y: node.pos[1],
+        });
+    };
+
+    const onMove = (e: React.PointerEvent): void => {
+        if (!interaction || interaction.pointerId !== e.pointerId) {
+            return;
+        }
+        const [sx, sy] = localPoint(e);
+        const moved = interaction.moved || Math.hypot(sx - interaction.sx, sy - interaction.sy) > 3;
+        if (interaction.kind === 'pan') {
+            setView({
+                ...interaction.view,
+                ox: interaction.view.ox + sx - interaction.sx,
+                oy: interaction.view.oy + sy - interaction.sy,
+            });
+            setInteraction({ ...interaction, moved });
+        } else {
+            const [x, y] = toWorld(sx, sy);
+            setInteraction({ ...interaction, moved, x: roundCm(x), y: roundCm(y) });
+        }
+    };
+
+    const onUp = (e: React.PointerEvent): void => {
+        if (!interaction || interaction.pointerId !== e.pointerId) {
+            return;
+        }
+        svgRef.current?.releasePointerCapture(e.pointerId);
+        if (interaction.kind === 'node') {
+            if (interaction.moved) {
+                props.onMoveNode(interaction.id, interaction.x, interaction.y);
+            }
+            props.onSelectNode(interaction.id);
+        } else if (!interaction.moved) {
+            const [sx, sy] = localPoint(e);
+            const [x, y] = toWorld(sx, sy);
+            if (props.placingNode) {
+                props.onPlaceNode(props.placingNode, roundCm(x), roundCm(y));
+            } else {
+                props.onSelectNode(undefined);
+                props.onSelectDevice(undefined);
+            }
+        }
+        setInteraction(null);
+    };
+
+    // node positions incl. the one being dragged
+    const nodePos = (n: CanvasNode): Vec3 | undefined =>
+        interaction?.kind === 'node' && interaction.id === n.id && n.pos
+            ? [interaction.x, interaction.y, n.pos[2]]
+            : n.pos;
+    const nodeColor = (id: string): string =>
+        NODE_PALETTE[
+            Math.max(
+                0,
+                nodes.findIndex(n => n.id === id),
+            ) % NODE_PALETTE.length
+        ];
+
+    // ---- grid ----
+    const step = gridStep(v.scale);
+    const [wx0, wy1] = toWorld(0, 0);
+    const [wx1, wy0] = toWorld(width, height);
+    const grid: React.JSX.Element[] = [];
+    const decimals = step < 1 ? 2 : 0;
+    for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) {
+        const [sx] = toScreen(x, 0);
+        const isAxis = Math.abs(x) < step / 1000;
+        grid.push(
+            <line
+                key={`gx${x.toFixed(3)}`}
+                x1={sx}
+                x2={sx}
+                y1={0}
+                y2={height}
+                stroke={isAxis ? axisColor : gridColor}
+                strokeWidth={isAxis ? 1.5 : 1}
+            />,
+        );
+        grid.push(
+            <text
+                key={`tx${x.toFixed(3)}`}
+                x={sx + 2}
+                y={height - 4}
+                fontSize={10}
+                fill={axisColor}
+            >
+                {x.toFixed(decimals)}
+            </text>,
+        );
+    }
+    for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) {
+        const [, sy] = toScreen(0, y);
+        const isAxis = Math.abs(y) < step / 1000;
+        grid.push(
+            <line
+                key={`gy${y.toFixed(3)}`}
+                x1={0}
+                x2={width}
+                y1={sy}
+                y2={sy}
+                stroke={isAxis ? axisColor : gridColor}
+                strokeWidth={isAxis ? 1.5 : 1}
+            />,
+        );
+        grid.push(
+            <text
+                key={`ty${y.toFixed(3)}`}
+                x={3}
+                y={sy - 3}
+                fontSize={10}
+                fill={axisColor}
+            >
+                {y.toFixed(decimals)}
+            </text>,
+        );
+    }
+    const [osx, osy] = toScreen(0, 0);
+
+    const halo = { stroke: bg, strokeWidth: 3, paintOrder: 'stroke' as const, strokeLinejoin: 'round' as const };
+
+    // ---- node pairs ----
+    const pairs: React.JSX.Element[] = [];
+    if (props.showPairs) {
+        const list = nodes.filter(n => n.pos);
+        for (let i = 0; i < list.length; i++) {
+            for (let j = i + 1; j < list.length; j++) {
+                const a = list[i];
+                const b = list[j];
+                const pa = nodePos(a) as Vec3;
+                const pb = nodePos(b) as Vec3;
+                const geo = distance3(pa, pb);
+                const measured = measuredBetween(a.id, b.id);
+                const cls = classifyDeviation(geo, measured);
+                const [x1, y1] = toScreen(pa[0], pa[1]);
+                const [x2, y2] = toScreen(pb[0], pb[1]);
+                const highlight = props.selectedNode === a.id || props.selectedNode === b.id;
+                const dev = measured !== undefined && geo > 0 ? Math.round(((measured - geo) / geo) * 100) : undefined;
+                pairs.push(
+                    <g
+                        key={`p_${a.id}_${b.id}`}
+                        data-pair={`${a.id}|${b.id}`}
+                    >
+                        <line
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke={deviationColor[cls]}
+                            strokeWidth={highlight ? 3 : 2}
+                            strokeDasharray={cls === 'none' ? '6 4' : undefined}
+                            opacity={props.selectedNode && !highlight ? 0.35 : 0.9}
+                        />
+                        <text
+                            x={(x1 + x2) / 2}
+                            y={(y1 + y2) / 2 - 4}
+                            fontSize={11}
+                            textAnchor="middle"
+                            fill={deviationColor[cls]}
+                            fontWeight={600}
+                            {...halo}
+                        >
+                            {`${geo.toFixed(2)} m`}
+                            {measured !== undefined
+                                ? ` / ${t('fpMeasured')} ${measured.toFixed(2)} m (${dev! > 0 ? '+' : ''}${dev}%)`
+                                : ''}
+                        </text>
+                    </g>,
+                );
+            }
+        }
+    }
+
+    // ---- devices ----
+    const selDev = devices.find(d => d.id === props.selectedDevice);
+    const deviceEls = devices
+        .filter(d => d.pos)
+        .map(d => {
+            const [x, y] = toScreen(d.pos![0], d.pos![1]);
+            const selected = d.id === props.selectedDevice;
+            const r = d.quality !== undefined ? Math.max(d.quality * v.scale, 4) : 0;
+            return (
+                <g
+                    key={`d_${d.id}`}
+                    style={{ cursor: 'pointer' }}
+                    onPointerDown={e => e.stopPropagation()}
+                    onClick={() => props.onSelectDevice(selected ? undefined : d.id)}
+                >
+                    {r > 0 && (
+                        <circle
+                            cx={x}
+                            cy={y}
+                            r={r}
+                            fill="#ff9800"
+                            fillOpacity={selected ? 0.18 : 0.08}
+                            stroke="#ff9800"
+                            strokeOpacity={0.5}
+                        />
+                    )}
+                    <circle
+                        cx={x}
+                        cy={y}
+                        r={selected ? 7 : 5}
+                        fill="#ff9800"
+                        stroke={fg}
+                        strokeWidth={selected ? 2 : 1}
+                    />
+                    <text
+                        x={x + 9}
+                        y={y + 4}
+                        fontSize={11}
+                        fill={fg}
+                        {...halo}
+                    >
+                        {d.name}
+                        {d.room ? ` (${d.room})` : ''}
+                    </text>
+                </g>
+            );
+        });
+
+    const distanceCircles: React.JSX.Element[] = [];
+    if (selDev) {
+        for (const n of nodes) {
+            const p = nodePos(n);
+            const dist = selDev.distances[n.id];
+            if (!p || dist === undefined) {
+                continue;
+            }
+            const [x, y] = toScreen(p[0], p[1]);
+            const c = nodeColor(n.id);
+            distanceCircles.push(
+                <g key={`dc_${n.id}`}>
+                    <circle
+                        cx={x}
+                        cy={y}
+                        r={dist * v.scale}
+                        fill="none"
+                        stroke={c}
+                        strokeWidth={1.5}
+                        strokeDasharray="5 4"
+                    />
+                    <text
+                        x={x}
+                        y={y - dist * v.scale - 4}
+                        fontSize={10}
+                        textAnchor="middle"
+                        fill={c}
+                        {...halo}
+                    >
+                        {`${n.name}: ${dist.toFixed(2)} m`}
+                    </text>
+                </g>,
+            );
+        }
+    }
+
+    // ---- nodes ----
+    const nodeEls = nodes
+        .filter(n => n.pos)
+        .map(n => {
+            const p = nodePos(n) as Vec3;
+            const [x, y] = toScreen(p[0], p[1]);
+            const selected = props.selectedNode === n.id;
+            const dragging = interaction?.kind === 'node' && interaction.id === n.id;
+            return (
+                <g
+                    key={`n_${n.id}`}
+                    data-node={n.id}
+                    style={{ cursor: dragging ? 'grabbing' : 'grab' }}
+                    onPointerDown={e => onNodeDown(e, n)}
+                >
+                    <circle
+                        cx={x}
+                        cy={y}
+                        r={14}
+                        fill="transparent"
+                    />
+                    <rect
+                        x={x - 8}
+                        y={y - 8}
+                        width={16}
+                        height={16}
+                        rx={3}
+                        fill={nodeColor(n.id)}
+                        stroke={selected ? fg : n.online ? '#2e7d32' : '#d32f2f'}
+                        strokeWidth={selected ? 3 : 2}
+                    />
+                    <circle
+                        cx={x + 8}
+                        cy={y - 8}
+                        r={4}
+                        fill={n.online ? '#4caf50' : '#f44336'}
+                        stroke={bg}
+                        strokeWidth={1}
+                    />
+                    <text
+                        x={x}
+                        y={y + 22}
+                        fontSize={12}
+                        fontWeight={600}
+                        textAnchor="middle"
+                        fill={fg}
+                        {...halo}
+                    >
+                        {n.name}
+                    </text>
+                    {dragging && (
+                        <text
+                            x={x}
+                            y={y - 14}
+                            fontSize={11}
+                            textAnchor="middle"
+                            fill={fg}
+                            {...halo}
+                        >
+                            {`${p[0].toFixed(2)}, ${p[1].toFixed(2)}`}
+                        </text>
+                    )}
+                </g>
+            );
+        });
+
+    return (
+        <div style={{ position: 'relative' }}>
+            <svg
+                ref={svgRef}
+                data-testid="espresense-floorplan"
+                width="100%"
+                height={height}
+                style={{
+                    display: 'block',
+                    background: bg,
+                    border: `1px solid ${gridColor}`,
+                    borderRadius: 4,
+                    touchAction: 'none',
+                    userSelect: 'none',
+                    cursor: props.placingNode
+                        ? 'crosshair'
+                        : interaction?.kind === 'pan' && interaction.moved
+                          ? 'grabbing'
+                          : 'default',
+                }}
+                onPointerDown={onBackgroundDown}
+                onPointerMove={onMove}
+                onPointerUp={onUp}
+                onPointerCancel={() => setInteraction(null)}
+            >
+                {grid}
+                <circle
+                    cx={osx}
+                    cy={osy}
+                    r={3}
+                    fill={axisColor}
+                />
+                <text
+                    x={osx + 4}
+                    y={osy + 12}
+                    fontSize={10}
+                    fill={axisColor}
+                >
+                    0
+                </text>
+                <text
+                    x={width - 14}
+                    y={osy - 4}
+                    fontSize={12}
+                    fontWeight={700}
+                    fill={axisColor}
+                >
+                    x
+                </text>
+                <text
+                    x={osx + 5}
+                    y={12}
+                    fontSize={12}
+                    fontWeight={700}
+                    fill={axisColor}
+                >
+                    y
+                </text>
+                {pairs}
+                {distanceCircles}
+                {deviceEls}
+                {nodeEls}
+            </svg>
+            <div style={{ position: 'absolute', right: 8, top: 8, display: 'flex', gap: 4 }}>
+                <button
+                    type="button"
+                    onClick={fit}
+                    style={{ cursor: 'pointer' }}
+                    title={t('fpFitHint')}
+                >
+                    {t('fpFit')}
+                </button>
+            </div>
+            <div
+                style={{
+                    position: 'absolute',
+                    left: 8,
+                    bottom: 20,
+                    fontSize: 11,
+                    color: axisColor,
+                    pointerEvents: 'none',
+                }}
+            >
+                {`${t('fpGrid')}: ${step} m`}
+                {props.placingNode ? ` · ${t('fpPlaceHint')}` : ''}
+            </div>
+        </div>
+    );
+}
