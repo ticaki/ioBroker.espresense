@@ -81,7 +81,7 @@ Tip: it is good practice to enroll/name the devices you care about in ESPresense
 | User name / Password | – | Credentials of the built-in broker (enter the same in ESPresense) or of the external broker. |
 | Time after a device is displayed as absent (`unseenTime`) | 20 s | Device states that have not been updated for this long are reset (e.g. `presense` → `false`, distances → `-1`). It also limits how old a distance may be to be used for the position, and the room assignment uses max(unseenTime, 30 s) as its staleness limit. |
 | MQTT handle interval (`MQTTHandleInterval`) | 10 s | Incoming messages are collected for this many seconds; per topic only the newest message is processed. This greatly reduces system load with many devices/nodes but delays updates by up to this time. `0` = process every message immediately. |
-| retained (`retainGlobal`) | off | Setting commands sent to the nodes (`.../set`) are published retained, so nodes (also new ones) get them again after a restart. Only settings you actually write are stored retained. If disabled, retained `espresense/rooms/*/<setting>/set` messages are cleared on adapter start. `restart` is never retained. |
+| retained (`retainGlobal`) | off | Setting commands sent to the nodes (`.../set`) are published retained, so nodes (also new ones) get them again after a restart. Only settings you actually write are stored retained. Commands (`restart`, `update`, `enroll`, `cancelEnroll`) and switch states (`output_<n>`, `led_<n>`) are never retained. Retained `/set` messages already on the broker are **not** cleared by the adapter: an empty retained message is delivered to the nodes and would reset that setting (or restart the node). Clear them with an MQTT tool if needed. |
 
 ### Room assignment
 
@@ -323,12 +323,27 @@ replaced.
 | `tx_ref_rssi` | number | dB | yes | See [Node settings](#node-settings) |
 | `forget_ms` | number | ms | yes | See [Node settings](#node-settings) |
 | `max_distance` | number | m | yes | See [Node settings](#node-settings) |
-| `include`, `exclude` | string | | yes | ESPresense include/exclude filters |
+| `skip_distance` | number | m | yes | Report early if a device moved more than this (0–10) |
+| `skip_ms` | number | ms | yes | Skip reporting if the last report is younger than this (0–3000000) |
+| `max_divisor` | number | | yes | Max divisor for the report interval (2–10) |
+| `rssi_window_ms` | number | ms | yes | RSSI smoothing window (100–60000); lower reacts faster but is noisier |
+| `include`, `exclude` | string | | yes | Only publish / never publish these device id prefixes (space separated) |
+| `known_macs`, `known_irks` | string | | yes | Stable ids for fixed MACs / Apple IRKs (space separated) |
+| `query`, `requery_ms` | string / number | – / ms | yes | Actively query these device id prefixes (e.g. `flora:`), re-query interval in ms (30000–3600000) |
+| `count_ids`, `count_enter`, `count_exit`, `count_ms` | string / number | – / m / m / ms | yes | Device counting (`telemetry.count`): id prefixes, start/stop distance, max age |
+| `name` | string | | yes | Room name of the node. Writing renames the node (takes effect after a restart; empty = MAC). The node then appears under a new `rooms.<name>` |
+| `enroll` | string | | yes | Start BLE enrollment (2 min): `id\|name`, `name` or `PRESS`. See the ESPresense Apple guide |
+| `cancelEnroll` | boolean (button) | | yes | Stop enrollment |
+| `update` | string | | yes | Firmware update: a `http(s)://` URL, or e.g. `PRESS` for the built-in release URL. The node restarts. Empty values are ignored |
 | `arduino_ota`, `auto_update`, `prerelease` | boolean | | yes | ESPresense firmware update options (sent as `ON`/`OFF`) |
 | `update_error` | string | | – | Last firmware update error |
-| `rx_adj_rssi` | number | dB | – | Deprecated v4 setting |
-| `query`, `known_macs`, `known_irks`, `count_ids` | string | | – | ESPresense settings (read-only) |
-| `motion`, `switch`, `button`, `button_1`, `*_timeout`, `led_1.*` | | | – | Sensors/LED of the node, if present |
+| `input_<n>` | boolean | | – | Inputs configured on the node (motion sensor, button, switch) |
+| `output_<n>` | boolean | | yes | Outputs (relays) configured on the node (sent as `ON`/`OFF`) |
+| `led_<n>.*` | | | yes | MQTT-controlled LEDs: `state`, `brightness` (0–255), `color.r/g/b`; writing sends one JSON command to `led_<n>/set` |
+| `power`, `energy`, `voltage`, `current` | number | W, kWh, V, A | – | Energy meter, if configured |
+| `temperature`, `humidity`, `co2`, `tvoc`, `*_temperature`, `*_humidity`, `*_pressure`, `*_lux`, `ds18b20_temperature_<n>`, `raw_weight` | number | | – | Sensors of the node (AHTX0, BME280, BMP180/280, SCD30, BH1750, TSL2561, DS18B20, HX711 …) |
+| `rx_adj_rssi` | number | dB | – | Deprecated v4 setting (use `rx_offset_rssi`) |
+| `motion`, `switch`, `button`, `button_1`, `*_timeout` | | | – | ESPresense v4 only (v5 uses `input_<n>`) |
 | `telemetry.*` | | | – | Node telemetry: `ip`, `uptime`, `firm`, `rssi`, `ver`, `count`, `adverts`, `seen`, `reported`, `freeHeap`, `maxHeap`, `scanStack`, `loopStack`, `bleStack` |
 
 ### `settings.<id>.config.*`
@@ -346,9 +361,9 @@ If the alias/settings of a device are removed in ESPresense (empty retained mess
 
 ### `global.*`
 
-All writable node settings (`absorption`, `rx_offset_rssi`, `ref_rssi`, `max_distance`, `restart`, ...). Writing a value
-sends it to **all** nodes. Node-local values (`positionsArray`, `max_distance_ioBroker`, `status`) have no global
-state. See also the *retained* option.
+All writable node settings (`absorption`, `rx_offset_rssi`, `ref_rssi`, `max_distance`, `restart`, `update`, ...). Writing
+a value sends it to **all** nodes. Node-local values (`positionsArray`, `max_distance_ioBroker`, `status`, `name`,
+`enroll`, `output`) have no global state. See also the *retained* option.
 
 ## Troubleshooting / FAQ
 
@@ -395,6 +410,8 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) ESPresense v5 settings: rx_offset_rssi, ref_rssi, forget_ms, update_error, tx_ref_rssi writable
 - (ticaki) Per-device rssi@1m (settings.<id>.config.rssi_at_1m) and calibration button devices.<id>.<room>.calibrate2m
 - (ticaki) Fixed crash when a device alias is removed in ESPresense (empty settings payload) (fixes #166)
+- (ticaki) Fixed: every adapter start restarted all ESPresense nodes and reset their settings (empty retained `*/…/set` cleanup removed)
+- (ticaki) Complete ESPresense v5 MQTT API: all settings (skip_*, rssi_window_ms, requery_ms, count_*), name, update, enroll/cancelEnroll, input_<n>, output_<n>, led_<n> control, energy meter and sensors; commands are never retained
 
 ### 0.6.3 (2025-02-06)
 * (ticaki) Position quality added. 0 is best value

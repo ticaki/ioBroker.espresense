@@ -270,7 +270,7 @@ const statesObjects = {
         type: "string",
         role: "text",
         read: true,
-        write: false
+        write: true
       },
       native: {}
     },
@@ -282,7 +282,7 @@ const statesObjects = {
         type: "string",
         role: "text",
         read: true,
-        write: false
+        write: true
       },
       native: {}
     },
@@ -294,7 +294,7 @@ const statesObjects = {
         type: "string",
         role: "text",
         read: true,
-        write: false
+        write: true
       },
       native: {}
     },
@@ -432,6 +432,512 @@ const statesObjects = {
       },
       native: {}
     },
+    skip_distance: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.skip_distance",
+        type: "number",
+        role: "level",
+        unit: "m",
+        read: true,
+        write: true,
+        min: 0,
+        max: 10
+      },
+      native: {}
+    },
+    skip_ms: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.skip_ms",
+        type: "number",
+        role: "level",
+        unit: "ms",
+        read: true,
+        write: true,
+        min: 0,
+        max: 3e6
+      },
+      native: {}
+    },
+    max_divisor: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.max_divisor",
+        type: "number",
+        role: "level",
+        read: true,
+        write: true,
+        min: 2,
+        max: 10
+      },
+      native: {}
+    },
+    rssi_window_ms: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.rssi_window_ms",
+        type: "number",
+        role: "level",
+        unit: "ms",
+        read: true,
+        write: true,
+        min: 100,
+        max: 6e4
+      },
+      native: {}
+    },
+    requery_ms: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.requery_ms",
+        type: "number",
+        role: "level",
+        unit: "ms",
+        read: true,
+        write: true,
+        min: 3e4,
+        max: 36e5
+      },
+      native: {}
+    },
+    count_enter: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.count_enter",
+        type: "number",
+        role: "level",
+        unit: "m",
+        read: true,
+        write: true,
+        min: 0,
+        max: 100
+      },
+      native: {}
+    },
+    count_exit: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.count_exit",
+        type: "number",
+        role: "level",
+        unit: "m",
+        read: true,
+        write: true,
+        min: 0,
+        max: 100
+      },
+      native: {}
+    },
+    count_ms: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.count_ms",
+        type: "number",
+        role: "level",
+        unit: "ms",
+        read: true,
+        write: true,
+        min: 0,
+        max: 3e6
+      },
+      native: {}
+    },
+    name: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.name",
+        type: "string",
+        role: "text",
+        read: true,
+        write: true
+      },
+      native: {}
+    },
+    update: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.update",
+        type: "string",
+        role: "text",
+        read: false,
+        write: true
+      },
+      native: {}
+    },
+    enroll: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.enroll",
+        type: "string",
+        role: "text",
+        read: false,
+        write: true
+      },
+      native: {}
+    },
+    cancelEnroll: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.cancelEnroll",
+        type: "boolean",
+        role: "button",
+        read: false,
+        write: true
+      },
+      native: {
+        convert: '"PRESS"'
+      }
+    },
+    input: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.input",
+        type: "boolean",
+        role: "sensor",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    output: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.output",
+        type: "boolean",
+        role: "switch",
+        read: true,
+        write: true
+      },
+      native: {
+        convert: 'val ? "ON" : "OFF"'
+      }
+    },
+    power: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.power",
+        type: "number",
+        role: "value.power",
+        unit: "W",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    energy: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.energy",
+        type: "number",
+        role: "value.power.consumption",
+        unit: "kWh",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    voltage: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.voltage",
+        type: "number",
+        role: "value.voltage",
+        unit: "V",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    current: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.current",
+        type: "number",
+        role: "value.current",
+        unit: "A",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    humidity: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.humidity",
+        type: "number",
+        role: "value.humidity",
+        unit: "%",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    co2: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.co2",
+        type: "number",
+        role: "value.co2",
+        unit: "ppm",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    tvoc: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.tvoc",
+        type: "number",
+        role: "value",
+        unit: "ppb",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    ahtx0_temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.ahtx0_temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    ahtx0_humidity: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.ahtx0_humidity",
+        type: "number",
+        role: "value.humidity",
+        unit: "%",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bme280_temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bme280_temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bme280_humidity: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bme280_humidity",
+        type: "number",
+        role: "value.humidity",
+        unit: "%",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bme280_pressure: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bme280_pressure",
+        type: "number",
+        role: "value.pressure",
+        unit: "hPa",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bmp180_temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bmp180_temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bmp180_pressure: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bmp180_pressure",
+        type: "number",
+        role: "value.pressure",
+        unit: "hPa",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bmp280_temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bmp280_temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bmp280_pressure: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bmp280_pressure",
+        type: "number",
+        role: "value.pressure",
+        unit: "hPa",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    scd30_co2: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.scd30_co2",
+        type: "number",
+        role: "value.co2",
+        unit: "ppm",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    scd30_temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.scd30_temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    scd30_humidity: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.scd30_humidity",
+        type: "number",
+        role: "value.humidity",
+        unit: "%",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    bh1750_lux: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.bh1750_lux",
+        type: "number",
+        role: "value.brightness",
+        unit: "lux",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    tsl2561_lux: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.tsl2561_lux",
+        type: "number",
+        role: "value.brightness",
+        unit: "lux",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    ds18b20_temperature: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.ds18b20_temperature",
+        type: "number",
+        role: "value.temperature",
+        unit: "\xB0C",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
+    raw_weight: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "room.raw_weight",
+        type: "number",
+        role: "value",
+        read: true,
+        write: false
+      },
+      native: {}
+    },
     forget_ms: {
       _id: "",
       type: "state",
@@ -467,7 +973,7 @@ const statesObjects = {
         type: "string",
         role: "text",
         read: true,
-        write: false
+        write: true
       },
       native: {}
     },
@@ -518,6 +1024,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.motion",
+        desc: "ESPresense v4 only",
         type: "boolean",
         role: "indicator",
         read: true,
@@ -530,6 +1037,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.switch",
+        desc: "ESPresense v4 only",
         type: "boolean",
         role: "indicator",
         read: true,
@@ -542,6 +1050,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.button",
+        desc: "ESPresense v4 only",
         type: "boolean",
         role: "indicator",
         read: true,
@@ -566,6 +1075,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.radar_timeout",
+        desc: "ESPresense v4 only",
         type: "number",
         role: "value",
         read: true,
@@ -578,6 +1088,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.switch_1_timeout",
+        desc: "ESPresense v4 only",
         type: "number",
         role: "value",
         read: true,
@@ -590,6 +1101,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.switch_2_timeout",
+        desc: "ESPresense v4 only",
         type: "number",
         role: "value",
         read: true,
@@ -602,6 +1114,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.button_1",
+        desc: "ESPresense v4 only",
         type: "boolean",
         role: "indicator",
         read: true,
@@ -614,6 +1127,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.button_1_timeout",
+        desc: "ESPresense v4 only",
         type: "number",
         role: "value",
         read: true,
@@ -626,6 +1140,7 @@ const statesObjects = {
       type: "state",
       common: {
         name: "room.button_2_timeout",
+        desc: "ESPresense v4 only",
         type: "number",
         role: "value",
         read: true,
@@ -650,7 +1165,7 @@ const statesObjects = {
           type: "boolean",
           role: "indicator",
           read: true,
-          write: false
+          write: true
         },
         native: {}
       },
@@ -662,7 +1177,7 @@ const statesObjects = {
           type: "number",
           role: "value",
           read: true,
-          write: false
+          write: true
         },
         native: {}
       },
@@ -683,7 +1198,7 @@ const statesObjects = {
             type: "number",
             role: "value",
             read: true,
-            write: false
+            write: true
           },
           native: {}
         },
@@ -695,7 +1210,7 @@ const statesObjects = {
             type: "number",
             role: "value",
             read: true,
-            write: false
+            write: true
           },
           native: {}
         },
@@ -707,7 +1222,7 @@ const statesObjects = {
             type: "number",
             role: "value",
             read: true,
-            write: false
+            write: true
           },
           native: {}
         }

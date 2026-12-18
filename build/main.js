@@ -99,7 +99,7 @@ class Espresense extends utils.Adapter {
     await this.library.writedp("rooms", void 0, import_definition.genericStateObjects.rooms);
     await this.library.writedp("settings", void 0, import_definition.genericStateObjects.settings);
     await this.library.writedp("global", void 0, import_definition.genericStateObjects.global);
-    const notGlobal = ["max_distance_ioBroker", "positionsArray", "status"];
+    const notGlobal = ["max_distance_ioBroker", "positionsArray", "status", "name", "enroll", "output"];
     for (const id of notGlobal) {
       if (this.library.readdb(`global.${id}`)) {
         await this.library.deleteTree(`global.${id}`);
@@ -228,14 +228,6 @@ class Espresense extends utils.Adapter {
       this.config.MQTTUsername,
       this.config.MQTTPassword
     );
-    if (!this.config.retainGlobal) {
-      for (const id in import_definition.statesObjects.rooms) {
-        const topic = `espresense/rooms/*/${id}/set`;
-        if (this.mqttClient) {
-          await this.mqttClient.publish(topic, "", { retain: true });
-        }
-      }
-    }
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
       for (const device of Object.keys(this.roomAssignments)) {
@@ -264,7 +256,7 @@ class Espresense extends utils.Adapter {
     }, this.mqttHandleIntervalMs);
   }
   async handleMessage(topic, message, delayed = true) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     if (!topic || message == void 0 || this.unload) {
       return;
     }
@@ -364,6 +356,21 @@ class Espresense extends utils.Adapter {
           }
           const data = {};
           const t = parts.join(".");
+          const numbered = /^(input|output|led|ds18b20_temperature)_(\d+)$/.exec((_a = parts[0]) != null ? _a : "");
+          if (numbered && parts.length === 1 && device !== "*") {
+            const defKey = numbered[1] === "led" ? "led_1" : numbered[1];
+            try {
+              await this.library.writeFromJson(
+                `${path}.${parts[0]}`,
+                `rooms.${defKey}`,
+                import_definition.statesObjects,
+                message
+              );
+            } catch (e) {
+              this.log.error(`Topic:${topic}: ${e}`);
+            }
+            break;
+          }
           data[t] = message;
           try {
             data.restart = false;
@@ -383,7 +390,7 @@ class Espresense extends utils.Adapter {
             if (message.id) {
               this.settingsKeyByAlias[message.id] = rawDevice;
             }
-            message.rssi_at_1m = (_a = message["rssi@1m"]) != null ? _a : null;
+            message.rssi_at_1m = (_b = message["rssi@1m"]) != null ? _b : null;
             delete message["rssi@1m"];
           }
           data[parts.join(".")] = message;
@@ -445,7 +452,7 @@ class Espresense extends utils.Adapter {
         );
         if (!rawDevice.startsWith("node:")) {
           if (typeof message.distanceConverted === "number" && message.distanceConverted >= 0) {
-            ((_c = (_b = this.roomReadings)[device]) != null ? _c : _b[device] = {})[subDevice] = {
+            ((_d = (_c = this.roomReadings)[device]) != null ? _d : _c[device] = {})[subDevice] = {
               distance: message.distanceConverted,
               ts: Date.now()
             };
@@ -714,6 +721,7 @@ class Espresense extends utils.Adapter {
    * @param state The new state object, or null/undefined when the state has been deleted.
    */
   async onStateChange(id, state) {
+    var _a;
     if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
       if (state.lc !== void 0 && state.lc !== state.ts) {
         return;
@@ -784,10 +792,35 @@ class Espresense extends utils.Adapter {
         } else {
           this.library.setdb(id, "state", state.val, void 0, state.ack, state.ts);
           const global = id.split(".")[0] === "global";
-          const topic = global ? `espresense/rooms/*/${id.split(".")[1]}/set` : `espresense/${id.split(".").join("/")}/set`;
+          const led = /^rooms\.([^.]+)\.(led_\d+)\.(.+)$/.exec(id);
+          let topic = global ? `espresense/rooms/*/${id.split(".")[1]}/set` : `espresense/${id.split(".").join("/")}/set`;
+          let payload = String(val);
+          if (led) {
+            topic = `espresense/rooms/${led[1]}/${led[2]}/set`;
+            const cmd = {};
+            if (led[3] === "state") {
+              cmd.state = val ? "ON" : "OFF";
+            } else if (led[3] === "brightness") {
+              cmd.brightness = Number(val);
+            } else if (led[3].startsWith("color.")) {
+              const base = `rooms.${led[1]}.${led[2]}.color`;
+              const c = (k) => {
+                var _a2, _b;
+                return Number((_b = (_a2 = this.library.readdb(`${base}.${k}`)) == null ? void 0 : _a2.val) != null ? _b : 0);
+              };
+              cmd.color = { r: c("r"), g: c("g"), b: c("b"), [led[3].slice(6)]: Number(val) };
+            }
+            payload = JSON.stringify(cmd);
+          }
+          const key = led ? led[2] : (_a = id.split(".").pop()) != null ? _a : "";
+          const neverRetain = ["restart", "update", "enroll", "cancelEnroll"].includes(key) || /^(output|led)_\d+$/.test(key);
+          if (key === "update" && !payload.trim()) {
+            this.log.warn(`${id}: empty value ignored (the node would restart without updating)`);
+            return;
+          }
           if (this.mqttClient) {
-            await this.mqttClient.publish(topic, String(val), {
-              retain: id.endsWith(".restart") ? false : !!this.config.retainGlobal
+            await this.mqttClient.publish(topic, payload, {
+              retain: neverRetain ? false : !!this.config.retainGlobal
             });
             await this.library.writedp(id, state.val, void 0, true);
           }
