@@ -521,9 +521,10 @@ class Library extends BaseClass {
    * @param prefix String with which states begin that are reset.
    * @param offset Time in ms since last update.
    * @param del If true, stale states are deleted instead of reset to a default value.
+   * @param bonus Optional extra time in ms a state may be old, per state id and last update.
    * @returns void
    */
-  async garbageColleting(prefix, offset = 2e3, del = false) {
+  async garbageColleting(prefix, offset = 2e3, del = false, bonus) {
     if (!prefix) {
       return;
     }
@@ -534,7 +535,7 @@ class Library extends BaseClass {
           if (!state || state.val == void 0 || state.obj && state.obj.native && state.obj.native.noReset) {
             continue;
           }
-          if (state.ts < Date.now() - offset) {
+          if (state.ts + (bonus ? bonus(id, state.ts) : 0) < Date.now() - offset) {
             if (del) {
               await this.cleanUpTree([], [id], -1);
               continue;

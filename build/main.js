@@ -39,6 +39,7 @@ var import_register = require("source-map-support/register");
 var import_positioning = require("./lib/positioning.js");
 var import_room_assignment = require("./lib/room-assignment.js");
 var import_presence = require("./lib/presence.js");
+const RESTART_BONUS_MS = 15e3;
 class Espresense extends utils.Adapter {
   library;
   unload = false;
@@ -73,6 +74,8 @@ class Espresense extends utils.Adapter {
   effectiveRooms = /* @__PURE__ */ Object.create(null);
   presences = /* @__PURE__ */ Object.create(null);
   presenceOptions = import_presence.defaultPresenceOptions;
+  /** Time of the last restart command sent by the adapter, per cleaned room id ('*' = all rooms). */
+  restartedAt = /* @__PURE__ */ Object.create(null);
   firmwareWarned = /* @__PURE__ */ new Set();
   roomInterval = void 0;
   constructor(options = {}) {
@@ -270,7 +273,12 @@ class Espresense extends utils.Adapter {
         Object.entries(this.delayedMessages).filter(([_, v]) => v != void 0)
       );
       await this.delay(100);
-      await this.library.garbageColleting("devices.", this.unseenTimeMs);
+      await this.library.garbageColleting(
+        "devices.",
+        this.unseenTimeMs,
+        false,
+        (id, ts) => this.restartBonus(id.split(".")[2], ts)
+      );
       this.doDelayedMessage();
     }, this.mqttHandleIntervalMs);
   }
@@ -502,6 +510,31 @@ class Espresense extends utils.Adapter {
     }
   }
   /**
+   * Remember a restart sent by the adapter. A restarting node stops reporting for some seconds
+   * (measured ~6 s); without a bonus the room of a device could switch or become not_home and back.
+   *
+   * @param room cleaned room id, '*' for all rooms
+   */
+  noteRestart(room) {
+    this.restartedAt[room] = Date.now();
+  }
+  /**
+   * Extra time a reading of a room may be old: readings from before a restart sent by the adapter
+   * get RESTART_BONUS_MS, until the room reports again.
+   *
+   * @param room cleaned room id
+   * @param ts time of the reading
+   * @returns bonus in ms
+   */
+  restartBonus(room, ts) {
+    var _a, _b;
+    if (!room) {
+      return 0;
+    }
+    const restarted = Math.max((_a = this.restartedAt[room]) != null ? _a : 0, (_b = this.restartedAt["*"]) != null ? _b : 0);
+    return restarted > 0 && ts <= restarted ? RESTART_BONUS_MS : 0;
+  }
+  /**
    * Re-evaluate the room of a device (with hysteresis) and write device/room states on change.
    *
    * @param device cleaned device id below devices.
@@ -514,7 +547,7 @@ class Espresense extends utils.Adapter {
       readings.push({
         room: room2,
         distance: reading.distance,
-        ts: reading.ts,
+        ts: reading.ts + this.restartBonus(room2, reading.ts),
         maxDistance: max && typeof max.val === "number" ? max.val : void 0
       });
     }
@@ -998,6 +1031,9 @@ class Espresense extends utils.Adapter {
             return;
           }
           if (this.mqttClient) {
+            if (key === "restart") {
+              this.noteRestart(global ? "*" : id.split(".")[1]);
+            }
             await this.mqttClient.publish(topic, payload, {
               retain: neverRetain ? false : !!this.config.retainGlobal
             });
