@@ -429,6 +429,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) ESPresense v5 settings: rx_offset_rssi, ref_rssi, forget_ms, update_error, tx_ref_rssi writable
 - (ticaki) Per-device rssi@1m (settings.<id>.config.rssi_at_1m) and calibration button devices.<id>.<room>.calibrate2m
 - (ticaki) Fixed crash when a device alias is removed in ESPresense (empty settings payload) (fixes #166)
+- (ticaki) Fixed: a new instance did not start until the settings were saved once (missing default for the MQTT port)
 - (ticaki) Fixed: every adapter start restarted all ESPresense nodes and reset their settings (empty retained `*/…/set` cleanup removed)
 - (ticaki) Floorplan / calibration tab in the instance settings: drag nodes, compare plan and measured node distances, device positions and distance circles
 - (ticaki) Position filter follows real moves immediately; node tuning profiles (report rate / RSSI smoothing) in the instance settings
