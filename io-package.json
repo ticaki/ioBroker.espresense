@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "espresense",
-    "version": "0.6.3",
+    "version": "1.0.0",
     "news": {
       "1.0.0": {
         "en": "BREAKING: Node.js >= 22.19, admin >= 7.6.20 and ESPresense firmware v5 are required\nBREAKING: positionQuality is now the residual in metres (0 = perfect); global.positionsArray and global.status removed\nNew: room assignment with hysteresis and coming home with entry room and door contact\nNew: position from 3 nodes, calibration, floorplan tab and the complete ESPresense v5 API\nFixed: every adapter start restarted all nodes and reset their settings\nFixed: crashes on removed device aliases and malformed MQTT messages",
