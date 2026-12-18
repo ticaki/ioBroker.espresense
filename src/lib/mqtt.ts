@@ -87,7 +87,8 @@ export class MQTTServerClass extends BaseClass {
         super(adapter, 'mqttServer');
         this.port = port;
         const persistence = aedesPersistencelevel(new Level(path));
-        this.aedes = new Aedes({ persistence: persistence });
+        // maxSubscriptions: limit per client (aedes advisory GHSA-7rcr-g932-x8pv); a node needs only a few
+        this.aedes = new Aedes({ persistence: persistence, maxSubscriptions: 100 });
         this.server = createServer(this.aedes.handle);
 
         this.aedes.authenticate = (

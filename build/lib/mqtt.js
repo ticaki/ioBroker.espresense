@@ -109,7 +109,7 @@ class MQTTServerClass extends import_library.BaseClass {
     super(adapter, "mqttServer");
     this.port = port;
     const persistence = (0, import_aedes_persistence_level.default)(new import_level.Level(path));
-    this.aedes = new import_aedes.Aedes({ persistence });
+    this.aedes = new import_aedes.Aedes({ persistence, maxSubscriptions: 100 });
     this.server = (0, import_node_net.createServer)(this.aedes.handle);
     this.aedes.authenticate = (client, un, pw, callback) => {
       const confirm = username === un && pw !== void 0 && password === pw.toString();

@@ -9,6 +9,8 @@ export default [
         // specify files to exclude from linting here
         ignores: [
             '.dev-server/',
+            'src-admin/',
+            'admin/custom/',
             '.docs/',
             '.vscode/',
             '*.test.js', 

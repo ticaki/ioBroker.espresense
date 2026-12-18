@@ -360,6 +360,25 @@ export class Library extends BaseClass {
         return result;
     }
 
+    /**
+     * Delete exactly one object tree (the object itself and everything below it).
+     *
+     * @param prefix datapoint id without namespace, e.g. settings.irk_123
+     */
+    async deleteTree(prefix: string): Promise<void> {
+        prefix = this.cleandp(prefix);
+        if (!prefix) {
+            return;
+        }
+        for (const dp in this.stateDataBase) {
+            if (dp === prefix || dp.startsWith(`${prefix}.`)) {
+                delete this.stateDataBase[dp];
+            }
+        }
+        await this.adapter.delObjectAsync(prefix, { recursive: true });
+        this.log.debug(`Delete tree: ${prefix}`);
+    }
+
     async cleanUpTree(hold: string[], filter: string[] | null, deep: number): Promise<void> {
         let del = [];
         for (const dp in this.stateDataBase) {

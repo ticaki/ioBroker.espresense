@@ -18,13 +18,13 @@
     "url": "git@github.com:ticaki/ioBroker.espresense.git"
   },
   "engines": {
-    "node": ">= 22"
+    "node": ">=22.19"
   },
   "dependencies": {
     "@iobroker/adapter-core": "^3.5.0",
-    "aedes": "^1.0.2",
+    "aedes": "^2.1.0",
     "aedes-persistence-level": "^9.1.3",
-    "level": "^8.0.1",
+    "level": "^10.0.0",
     "mqtt": "^5.15.1",
     "source-map-support": "^0.5.21"
   },
@@ -56,16 +56,20 @@
   "scripts": {
     "prebuild": "rimraf build",
     "build": "build-adapter ts",
+    "build:admin": "cd src-admin && npm run build",
     "watch": "build-adapter ts --watch",
     "prebuild:ts": "rimraf build",
     "build:ts": "build-adapter ts",
     "watch:ts": "build-adapter ts --watch",
-    "test:ts": "mocha --config test/mocharc.custom.json src/**/*.test.ts",
+    "test:ts": "mocha --config test/mocharc.custom.json \"src/**/*.test.ts\"",
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
+    "test:adversarial": "mocha --config test/mocharc.custom.json \"src/**/*.adversarial.test.ts\"",
+    "test:adversarial:integration": "mocha test/integration-adversarial --exit",
     "test": "npm run test:ts && npm run test:package",
     "check": "tsc --noEmit",
     "lint": "eslint -c eslint.config.mjs .",
+    "lint:admin": "cd src-admin && npm run lint && npm run check",
     "translate": "translate-adapter",
     "release": "release-script"
   },
