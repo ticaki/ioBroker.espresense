@@ -24,6 +24,7 @@ __export(positioning_exports, {
 });
 module.exports = __toCommonJS(positioning_exports);
 const MIN_DISTANCE = 0.3;
+const MAX_DISTANCE = 1e6;
 function distance3(a, b) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
@@ -63,9 +64,7 @@ function solveLinear(A, b) {
   return M.map((row, i) => row[n] / row[i]);
 }
 function multilaterate(measurements, initial) {
-  const ms = measurements.filter(
-    (m) => Number.isFinite(m.distance) && m.distance >= 0 && m.pos.every((v) => Number.isFinite(v))
-  );
+  const ms = measurements.filter((m) => Number.isFinite(m.distance) && m.distance >= 0 && m.pos.every((v) => Number.isFinite(v))).map((m) => ({ pos: m.pos, distance: Math.min(m.distance, MAX_DISTANCE) }));
   if (ms.length < 3) {
     return null;
   }
@@ -73,21 +72,53 @@ function multilaterate(measurements, initial) {
   const dims = planar ? 2 : 3;
   const zFixed = ms.reduce((s, m) => s + m.pos[2], 0) / ms.length;
   const weights = ms.map((m) => 1 / Math.max(m.distance, MIN_DISTANCE) ** 2);
-  let x;
+  const ws = weights.reduce((a, b) => a + b, 0);
+  const centroid = [0, 0, 0];
+  ms.forEach((m, i) => {
+    for (let k = 0; k < 3; k++) {
+      centroid[k] += m.pos[k] * weights[i] / ws;
+    }
+  });
+  const spread = Math.max(1, ms.reduce((s, m) => s + m.distance, 0) / ms.length);
+  const starts = [];
   if (initial && initial.every((v) => Number.isFinite(v))) {
-    x = [...initial];
-  } else {
-    const ws = weights.reduce((a, b) => a + b, 0);
-    x = [0, 0, 0];
-    ms.forEach((m, i) => {
-      for (let k = 0; k < 3; k++) {
-        x[k] += m.pos[k] * weights[i] / ws;
-      }
-    });
+    starts.push([...initial]);
   }
-  if (planar) {
-    x[2] = zFixed;
+  starts.push(centroid);
+  for (const [dx, dy, dz] of [
+    [0, 1, 0],
+    [0, -1, 0],
+    [1, 0, 0],
+    [-1, 0, 0],
+    ...dims === 3 ? [[0, 0, 1], [0, 0, -1]] : []
+  ]) {
+    starts.push([centroid[0] + dx * spread, centroid[1] + dy * spread, centroid[2] + dz * spread]);
   }
+  let best = null;
+  for (const start of starts) {
+    const x0 = [...start];
+    if (planar) {
+      x0[2] = zFixed;
+    }
+    const res = solveFrom(ms, weights, x0, dims);
+    if (!best || res.cost < best.cost - 1e-12) {
+      best = res;
+    }
+    if (best.cost < 1e-12) {
+      break;
+    }
+  }
+  const x = best.x;
+  const rmse = Math.sqrt(
+    ms.reduce((s, m) => {
+      const r = norm([x[0] - m.pos[0], x[1] - m.pos[1], x[2] - m.pos[2]]) - m.distance;
+      return s + r * r;
+    }, 0) / ms.length
+  );
+  return { position: x, rmse, used: ms.length, planar };
+}
+function solveFrom(ms, weights, start, dims) {
+  let x = [...start];
   const cost = (p) => ms.reduce((s, m, i) => {
     const r = norm([p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]]) - m.distance;
     return s + weights[i] * r * r;
@@ -114,7 +145,7 @@ function multilaterate(measurements, initial) {
       A,
       JTr.map((v) => -v)
     );
-    if (!step) {
+    if (!step || !step.every((v) => Number.isFinite(v))) {
       break;
     }
     const candidate = [x[0] + step[0], x[1] + step[1], dims === 3 ? x[2] + step[2] : x[2]];
@@ -134,13 +165,7 @@ function multilaterate(measurements, initial) {
       }
     }
   }
-  const rmse = Math.sqrt(
-    ms.reduce((s, m) => {
-      const r = norm([x[0] - m.pos[0], x[1] - m.pos[1], x[2] - m.pos[2]]) - m.distance;
-      return s + r * r;
-    }, 0) / ms.length
-  );
-  return { position: x, rmse, used: ms.length, planar };
+  return { x, cost: current };
 }
 class PositionFilter {
   /**
@@ -169,6 +194,12 @@ class PositionFilter {
    * @returns the filtered position
    */
   update(z, rmse, ts = Date.now()) {
+    if (!z.every((v) => Number.isFinite(v))) {
+      return this.x ? [...this.x] : [...z];
+    }
+    if (!Number.isFinite(ts)) {
+      ts = this.lastTs;
+    }
     const r = Math.min(
       Math.max(Number.isFinite(rmse) ? rmse * rmse : this.maxMeasurementNoise, this.minMeasurementNoise),
       this.maxMeasurementNoise
@@ -186,7 +217,7 @@ class PositionFilter {
     this.pendingMove = away > this.moveThreshold ? { z: [...z], away } : null;
     for (let k = 0; k < 3; k++) {
       const pPred = this.p[k] + this.processNoise * dt;
-      const gain = pPred / (pPred + r);
+      const gain = pPred + r > 0 ? pPred / (pPred + r) : 1;
       this.x[k] = this.x[k] + gain * (z[k] - this.x[k]);
       this.p[k] = (1 - gain) * pPred;
     }

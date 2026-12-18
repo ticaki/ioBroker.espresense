@@ -24,6 +24,8 @@ export type PositionResult = {
 };
 
 const MIN_DISTANCE = 0.3;
+/** Distances above this (m) are capped; nothing real is 1000 km away and it keeps the math finite. */
+const MAX_DISTANCE = 1e6;
 
 function distance3(a: Vec3, b: Vec3): number {
     return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -92,9 +94,10 @@ function solveLinear(A: number[][], b: number[]): number[] | null {
  * @returns the estimated position or null if fewer than 3 usable measurements exist
  */
 export function multilaterate(measurements: Measurement[], initial?: Vec3): PositionResult | null {
-    const ms = measurements.filter(
-        m => Number.isFinite(m.distance) && m.distance >= 0 && m.pos.every(v => Number.isFinite(v)),
-    );
+    const ms = measurements
+        .filter(m => Number.isFinite(m.distance) && m.distance >= 0 && m.pos.every(v => Number.isFinite(v)))
+        // cap absurd distances so squared residuals cannot overflow to Infinity
+        .map(m => ({ pos: m.pos, distance: Math.min(m.distance, MAX_DISTANCE) }));
     if (ms.length < 3) {
         return null;
     }
@@ -103,23 +106,67 @@ export function multilaterate(measurements: Measurement[], initial?: Vec3): Posi
     const zFixed = ms.reduce((s, m) => s + m.pos[2], 0) / ms.length;
     const weights = ms.map(m => 1 / Math.max(m.distance, MIN_DISTANCE) ** 2);
 
-    // Start: given value or weighted centroid of the nodes
-    let x: Vec3;
+    // Start points: the given value (last position), the weighted centroid and the centroid shifted to
+    // each side. With nodes on one line (a hallway) the centroid lies on the line, which is a saddle
+    // point of the cost function; the shifted starts reach both mirror solutions.
+    const ws = weights.reduce((a, b) => a + b, 0);
+    const centroid: Vec3 = [0, 0, 0];
+    ms.forEach((m, i) => {
+        for (let k = 0; k < 3; k++) {
+            centroid[k] += (m.pos[k] * weights[i]) / ws;
+        }
+    });
+    const spread = Math.max(1, ms.reduce((s, m) => s + m.distance, 0) / ms.length);
+    const starts: Vec3[] = [];
     if (initial && initial.every(v => Number.isFinite(v))) {
-        x = [...initial];
-    } else {
-        const ws = weights.reduce((a, b) => a + b, 0);
-        x = [0, 0, 0];
-        ms.forEach((m, i) => {
-            for (let k = 0; k < 3; k++) {
-                x[k] += (m.pos[k] * weights[i]) / ws;
-            }
-        });
+        starts.push([...initial]);
     }
-    if (planar) {
-        x[2] = zFixed;
+    starts.push(centroid);
+    for (const [dx, dy, dz] of [
+        [0, 1, 0],
+        [0, -1, 0],
+        [1, 0, 0],
+        [-1, 0, 0],
+        ...(dims === 3 ? [[0, 0, 1] as const, [0, 0, -1] as const] : []),
+    ]) {
+        starts.push([centroid[0] + dx * spread, centroid[1] + dy * spread, centroid[2] + dz * spread]);
     }
 
+    let best: { x: Vec3; cost: number } | null = null;
+    for (const start of starts) {
+        const x0: Vec3 = [...start];
+        if (planar) {
+            x0[2] = zFixed;
+        }
+        const res = solveFrom(ms, weights, x0, dims);
+        if (!best || res.cost < best.cost - 1e-12) {
+            best = res;
+        }
+        if (best.cost < 1e-12) {
+            break;
+        }
+    }
+    const x = best!.x;
+    const rmse = Math.sqrt(
+        ms.reduce((s, m) => {
+            const r = norm([x[0] - m.pos[0], x[1] - m.pos[1], x[2] - m.pos[2]]) - m.distance;
+            return s + r * r;
+        }, 0) / ms.length,
+    );
+    return { position: x, rmse, used: ms.length, planar };
+}
+
+/**
+ * Levenberg-Marquardt iterations from one start point.
+ *
+ * @param ms measurements
+ * @param weights weight per measurement
+ * @param start start point (z already fixed for 2D)
+ * @param dims 2 or 3 solved coordinates
+ * @returns solution and its weighted cost
+ */
+function solveFrom(ms: Measurement[], weights: number[], start: Vec3, dims: number): { x: Vec3; cost: number } {
+    let x: Vec3 = [...start];
     const cost = (p: Vec3): number =>
         ms.reduce((s, m, i) => {
             const r = norm([p[0] - m.pos[0], p[1] - m.pos[1], p[2] - m.pos[2]]) - m.distance;
@@ -129,7 +176,6 @@ export function multilaterate(measurements: Measurement[], initial?: Vec3): Posi
     let lambda = 1e-2;
     let current = cost(x);
     for (let iter = 0; iter < 100; iter++) {
-        // Build J^T W J and J^T W r
         const JTJ = Array.from({ length: dims }, () => new Array<number>(dims).fill(0));
         const JTr = new Array<number>(dims).fill(0);
         ms.forEach((m, i) => {
@@ -149,7 +195,7 @@ export function multilaterate(measurements: Measurement[], initial?: Vec3): Posi
             A,
             JTr.map(v => -v),
         );
-        if (!step) {
+        if (!step || !step.every(v => Number.isFinite(v))) {
             break;
         }
         const candidate: Vec3 = [x[0] + step[0], x[1] + step[1], dims === 3 ? x[2] + step[2] : x[2]];
@@ -169,14 +215,7 @@ export function multilaterate(measurements: Measurement[], initial?: Vec3): Posi
             }
         }
     }
-
-    const rmse = Math.sqrt(
-        ms.reduce((s, m) => {
-            const r = norm([x[0] - m.pos[0], x[1] - m.pos[1], x[2] - m.pos[2]]) - m.distance;
-            return s + r * r;
-        }, 0) / ms.length,
-    );
-    return { position: x, rmse, used: ms.length, planar };
+    return { x, cost: current };
 }
 
 /**
@@ -214,6 +253,13 @@ export class PositionFilter {
      * @returns the filtered position
      */
     update(z: Vec3, rmse: number, ts: number = Date.now()): Vec3 {
+        if (!z.every(v => Number.isFinite(v))) {
+            // unusable measurement: keep the estimate
+            return this.x ? [...this.x] : [...z];
+        }
+        if (!Number.isFinite(ts)) {
+            ts = this.lastTs; // no usable time: treat as "no time passed"
+        }
         const r = Math.min(
             Math.max(Number.isFinite(rmse) ? rmse * rmse : this.maxMeasurementNoise, this.minMeasurementNoise),
             this.maxMeasurementNoise,
@@ -235,7 +281,7 @@ export class PositionFilter {
 
         for (let k = 0; k < 3; k++) {
             const pPred = this.p[k] + this.processNoise * dt;
-            const gain = pPred / (pPred + r);
+            const gain = pPred + r > 0 ? pPred / (pPred + r) : 1;
             this.x[k] = this.x[k] + gain * (z[k] - this.x[k]);
             this.p[k] = (1 - gain) * pPred;
         }

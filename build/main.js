@@ -44,35 +44,34 @@ class Espresense extends utils.Adapter {
   unload = false;
   mqttClient;
   mqttServer;
-  namedDevices = {};
+  namedDevices = /* @__PURE__ */ Object.create(null);
   timeout = void 0;
   startDelay = void 0;
   unseenCheckTime = 5e3;
-  deviceDB = {};
-  delayedMessages = {};
-  roomDB = {};
-  calculateDelayTimeout = {};
+  deviceDB = /* @__PURE__ */ Object.create(null);
+  delayedMessages = /* @__PURE__ */ Object.create(null);
+  roomDB = /* @__PURE__ */ Object.create(null);
+  calculateDelayTimeout = /* @__PURE__ */ Object.create(null);
   mqttHandleIntervalMs = 0;
   unseenTimeMs = 0;
-  positionFilters = {};
+  positionFilters = /* @__PURE__ */ Object.create(null);
   /** ESPresense settings per cleaned settings id: original MQTT key and last config JSON. */
-  settingsConfigs = {};
+  settingsConfigs = /* @__PURE__ */ Object.create(null);
   /** Device alias (config.id, e.g. phone:iphone-tim) -> original settings key (e.g. irk:...). */
-  settingsKeyByAlias = {};
+  settingsKeyByAlias = /* @__PURE__ */ Object.create(null);
   /** Cleaned device id below devices. -> id as used by ESPresense. */
-  rawDeviceIds = {};
+  rawDeviceIds = /* @__PURE__ */ Object.create(null);
   /** Running calibrations, key = `${device}.${room}`. */
-  calibrations = {};
+  calibrations = /* @__PURE__ */ Object.create(null);
   /** Room assignment per cleaned device id. */
-  roomAssignments = {};
-  /** Rooms (nodes) that have reported a device, per cleaned device id. */
+  roomAssignments = /* @__PURE__ */ Object.create(null);
   /** Latest distance per room (node), per cleaned device id. Kept in memory: the garbage collector resets the states. */
-  roomReadings = {};
+  roomReadings = /* @__PURE__ */ Object.create(null);
   roomOptions = import_room_assignment.defaultRoomAssignmentOptions;
-  lastRoomDistance = {};
+  lastRoomDistance = /* @__PURE__ */ Object.create(null);
   /** Room shown in devices.<id>.room (NOT_HOME while away with coming-home active). */
-  effectiveRooms = {};
-  presences = {};
+  effectiveRooms = /* @__PURE__ */ Object.create(null);
+  presences = /* @__PURE__ */ Object.create(null);
   presenceOptions = import_presence.defaultPresenceOptions;
   firmwareWarned = /* @__PURE__ */ new Set();
   roomInterval = void 0;
@@ -111,14 +110,14 @@ class Espresense extends utils.Adapter {
       if (obj && obj.common && obj.common.write === true && !notGlobal.includes(id)) {
         const val = this.library.readdb(`global.${id}`);
         if (val == void 0) {
-          const val2 = obj.common.type == "string" ? "" : obj.common.type == "number" ? -1 : obj.common.type == "boolean" ? false : null;
+          const val2 = obj.common.type == "string" ? "" : obj.common.type == "number" ? null : obj.common.type == "boolean" ? false : null;
           await this.library.writedp(`global.${id}`, val2, obj, false);
         }
       }
     }
     const temp = this.library.readdb("deviceDB");
     if (temp && temp.val && typeof temp.val == "string") {
-      this.deviceDB = JSON.parse(temp.val);
+      this.deviceDB = Object.assign(/* @__PURE__ */ Object.create(null), JSON.parse(temp.val));
     }
     await this.subscribeStatesAsync("devices.*");
     await this.subscribeStatesAsync("rooms.*");
@@ -301,6 +300,18 @@ class Espresense extends utils.Adapter {
     parts.shift();
     const temp = this.library.cloneGenericObject(import_definition.statesObjects[typ]._channel);
     let device = parts.shift();
+    if (typ === "devices") {
+      const isObject = message !== null && typeof message === "object" && !Array.isArray(message);
+      if (!device || parts.length !== 1 || !parts[0] || !isObject) {
+        this.log.debug(`Ignoring malformed device message on ${topic}`);
+        return;
+      }
+    } else if (typ === "settings") {
+      if (!device || parts.length !== 1 || String(parts[0]) !== "config") {
+        this.log.debug(`Ignoring malformed settings message on ${topic}`);
+        return;
+      }
+    }
     device = device ? device : "no_name";
     if (message && message.name && message.id) {
       this.namedDevices[message.id] = message.name;

@@ -80,13 +80,21 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     const positioned = useMemo(() => nodes.filter(n => n.pos), [nodes]);
 
+    // "show everything": nodes plus the shown devices including their uncertainty circle
     const fit = useCallback((): void => {
-        const b = bounds(positioned.map(n => n.pos as Vec3));
+        const points: Vec3[] = positioned.map(n => n.pos as Vec3);
+        for (const d of props.devices) {
+            if (d.pos && d.pos.every(v => Number.isFinite(v))) {
+                const r = Math.min(Math.max(d.quality ?? 0, 0), 10);
+                points.push([d.pos[0] - r, d.pos[1] - r, 0], [d.pos[0] + r, d.pos[1] + r, 0]);
+            }
+        }
+        const b = bounds(points);
         const scale = Math.min(width / (b.maxX - b.minX), height / (b.maxY - b.minY));
         const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
         const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
         setView({ scale, ox, oy });
-    }, [positioned, width, height]);
+    }, [positioned, props.devices, width, height]);
 
     // fit once, as soon as there is something to show
     const fitted = useRef(false);
@@ -302,8 +310,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             x2={x2}
                             y2={y2}
                             stroke={deviationColor[cls]}
-                            strokeWidth={highlight ? 3 : 2}
-                            strokeDasharray={cls === 'none' ? '6 4' : undefined}
+                            strokeWidth={highlight ? 2 : 1.25}
+                            strokeLinecap="round"
+                            strokeDasharray={cls === 'none' ? '5 4' : undefined}
                             opacity={props.selectedNode && !highlight ? 0.35 : 0.9}
                         />
                         {(() => {
@@ -321,11 +330,12 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                                     x={mx}
                                     y={my - 5}
                                     transform={`rotate(${angle.toFixed(1)} ${mx} ${my})`}
-                                    fontSize={11}
+                                    fontSize={10}
                                     textAnchor="middle"
                                     fill={deviationColor[cls]}
-                                    fontWeight={600}
+                                    fontWeight={400}
                                     {...halo}
+                                    strokeWidth={2.5}
                                 >
                                     {`${geo.toFixed(2)} m`}
                                     {measured !== undefined
@@ -456,29 +466,57 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         r={14}
                         fill="transparent"
                     />
-                    <rect
-                        x={x - 8}
-                        y={y - 8}
-                        width={16}
-                        height={16}
-                        rx={3}
+                    {selected && (
+                        <circle
+                            cx={x}
+                            cy={y}
+                            r={15}
+                            fill="none"
+                            stroke={nodeColor(n.id)}
+                            strokeWidth={1.5}
+                            opacity={0.6}
+                        />
+                    )}
+                    {/* beacon marker: coloured disc with a white broadcast symbol */}
+                    <circle
+                        cx={x}
+                        cy={y}
+                        r={11}
                         fill={nodeColor(n.id)}
-                        stroke={selected ? fg : n.online ? '#2e7d32' : '#d32f2f'}
-                        strokeWidth={selected ? 3 : 2}
+                        stroke={bg}
+                        strokeWidth={2}
+                        opacity={n.online ? 1 : 0.55}
                     />
+                    <g
+                        fill="none"
+                        stroke="#fff"
+                        strokeWidth={1.4}
+                        strokeLinecap="round"
+                        pointerEvents="none"
+                    >
+                        <circle
+                            cx={x}
+                            cy={y + 2.5}
+                            r={1.6}
+                            fill="#fff"
+                            stroke="none"
+                        />
+                        <path d={`M ${x - 3.6} ${y - 1.1} A 5 5 0 0 1 ${x + 3.6} ${y - 1.1}`} />
+                        <path d={`M ${x - 6.2} ${y - 3.4} A 8.5 8.5 0 0 1 ${x + 6.2} ${y - 3.4}`} />
+                    </g>
                     <circle
                         cx={x + 8}
                         cy={y - 8}
-                        r={4}
+                        r={3.2}
                         fill={n.online ? '#4caf50' : '#f44336'}
                         stroke={bg}
-                        strokeWidth={1}
+                        strokeWidth={1.2}
                     />
                     <text
                         x={x}
-                        y={y + 22}
-                        fontSize={12}
-                        fontWeight={600}
+                        y={y + 24}
+                        fontSize={11}
+                        fontWeight={500}
                         textAnchor="middle"
                         fill={fg}
                         {...halo}
@@ -568,10 +606,42 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 <button
                     type="button"
                     onClick={fit}
-                    style={{ cursor: 'pointer' }}
-                    title={t('fpFitHint')}
+                    title={`${t('fpFit')}: ${t('fpFitHint')}`}
+                    aria-label={t('fpFit')}
+                    style={{
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 32,
+                        height: 32,
+                        padding: 0,
+                        borderRadius: '50%',
+                        border: `1px solid ${axisColor}`,
+                        background: bg,
+                        color: fg,
+                        boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                    }}
                 >
-                    {t('fpFit')}
+                    <svg
+                        width="18"
+                        height="18"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        aria-hidden="true"
+                    >
+                        <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+                        <circle
+                            cx="12"
+                            cy="12"
+                            r="2.5"
+                            fill="currentColor"
+                            stroke="none"
+                        />
+                    </svg>
                 </button>
             </div>
             <div

@@ -44,7 +44,7 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 
 ## Requirements
 
-- Node.js >= 22, js-controller >= 6.0.11, admin >= 7.6.20
+- Node.js >= 22.19, js-controller >= 6.0.11, admin >= 7.6.20
 - At least one ESP32 node running the [ESPresense firmware](https://espresense.com/firmware/) **v5 or newer** (tested with
   v5.0.1). Older nodes still report data, but settings, calibration and inputs/outputs follow the v5 API; the adapter logs
   a warning for nodes with an older firmware.
@@ -415,7 +415,7 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
-- (ticaki) **BREAKING**: Node.js >= 22 and admin >= 7.6.20 are required
+- (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required
 - (ticaki) **BREAKING**: ESPresense firmware v5 is required (calibration model, settings, inputs/outputs/LEDs); the adapter warns about older nodes
 - (ticaki) **BREAKING**: `positionQuality` is now the residual of the position fit in metres (0 = perfect) instead of an internal value (default -100); the position is calculated from 3+ nodes with smoothing, values and behaviour differ from before
 - (ticaki) **BREAKING**: removed `global.positionsArray`, `global.status`, `settings.<id>.max_distance_ioBroker`; `rooms.<node>.status` is read-only
@@ -431,6 +431,9 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Fixed crash when a device alias is removed in ESPresense (empty settings payload) (fixes #166)
 - (ticaki) Fixed: a new instance did not start until the settings were saved once (missing default for the MQTT port)
 - (ticaki) Fixed: the built-in MQTT server crashed on start with aedes 1.x (level 8 -> 10)
+- (ticaki) Built-in MQTT server: aedes 2.1 (fixes a high-severity denial of service, GHSA-pxv9-wgpm-p888), max. 100 subscriptions per client
+- (ticaki) Fixed crashes on malformed MQTT input: non-object device payloads, topics with missing levels, device ids like `__proto__`
+- (ticaki) Positioning: correct result for nodes on one line (hallway), robust against invalid values
 - (ticaki) Port field suggests the next free port for the built-in MQTT server; the port is reported to the used-resources registry of js-controller 8
 - (ticaki) Fixed: every adapter start restarted all ESPresense nodes and reset their settings (empty retained `*/…/set` cleanup removed)
 - (ticaki) Floorplan / calibration tab in the instance settings: drag nodes, compare plan and measured node distances, device positions and distance circles

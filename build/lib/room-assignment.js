@@ -70,7 +70,7 @@ class RoomAssignment {
       this.candidate = null;
       return { room: this.current, distance: currentReading.distance, changed: false };
     }
-    if (this.candidate !== best.room) {
+    if (this.candidate !== best.room || now < this.candidateSince) {
       this.candidate = best.room;
       this.candidateSince = now;
     }

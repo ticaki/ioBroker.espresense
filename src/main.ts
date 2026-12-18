@@ -28,35 +28,35 @@ export class Espresense extends utils.Adapter {
     unload: boolean = false;
     mqttClient: MQTTClientClass | undefined;
     mqttServer: MQTTServerClass | undefined;
-    namedDevices: { [key: string]: string } = {};
+    namedDevices: { [key: string]: string } = Object.create(null);
     timeout: ioBroker.Timeout | undefined = undefined;
     startDelay: ioBroker.Timeout | undefined = undefined;
     unseenCheckTime: number = 5000;
-    deviceDB: { [id: string]: { name: string; lc: number } } = {};
-    delayedMessages: { [key: string]: any } = {};
-    roomDB: { [key: string]: [number, number, number] | undefined } = {};
-    calculateDelayTimeout: { [key: string]: ioBroker.Timeout | undefined } = {};
+    deviceDB: { [id: string]: { name: string; lc: number } } = Object.create(null);
+    delayedMessages: { [key: string]: any } = Object.create(null);
+    roomDB: { [key: string]: [number, number, number] | undefined } = Object.create(null);
+    calculateDelayTimeout: { [key: string]: ioBroker.Timeout | undefined } = Object.create(null);
     private mqttHandleIntervalMs: number = 0;
     private unseenTimeMs: number = 0;
-    private positionFilters: { [device: string]: PositionFilter } = {};
+    private positionFilters: { [device: string]: PositionFilter } = Object.create(null);
     /** ESPresense settings per cleaned settings id: original MQTT key and last config JSON. */
-    private settingsConfigs: { [cleanId: string]: { key: string; config: Record<string, any> } } = {};
+    private settingsConfigs: { [cleanId: string]: { key: string; config: Record<string, any> } } = Object.create(null);
     /** Device alias (config.id, e.g. phone:iphone-tim) -> original settings key (e.g. irk:...). */
-    private settingsKeyByAlias: { [alias: string]: string } = {};
+    private settingsKeyByAlias: { [alias: string]: string } = Object.create(null);
     /** Cleaned device id below devices. -> id as used by ESPresense. */
-    private rawDeviceIds: { [cleanId: string]: string } = {};
+    private rawDeviceIds: { [cleanId: string]: string } = Object.create(null);
     /** Running calibrations, key = `${device}.${room}`. */
-    private calibrations: { [key: string]: number[] } = {};
+    private calibrations: { [key: string]: number[] } = Object.create(null);
     /** Room assignment per cleaned device id. */
-    private roomAssignments: { [device: string]: RoomAssignment } = {};
-    /** Rooms (nodes) that have reported a device, per cleaned device id. */
+    private roomAssignments: { [device: string]: RoomAssignment } = Object.create(null);
     /** Latest distance per room (node), per cleaned device id. Kept in memory: the garbage collector resets the states. */
-    private roomReadings: { [device: string]: { [room: string]: { distance: number; ts: number } } } = {};
+    private roomReadings: { [device: string]: { [room: string]: { distance: number; ts: number } } } =
+        Object.create(null);
     private roomOptions: RoomAssignmentOptions = defaultRoomAssignmentOptions;
-    private lastRoomDistance: { [device: string]: number | null } = {};
+    private lastRoomDistance: { [device: string]: number | null } = Object.create(null);
     /** Room shown in devices.<id>.room (NOT_HOME while away with coming-home active). */
-    private effectiveRooms: { [device: string]: string } = {};
-    private presences: { [device: string]: Presence } = {};
+    private effectiveRooms: { [device: string]: string } = Object.create(null);
+    private presences: { [device: string]: Presence } = Object.create(null);
     private presenceOptions = defaultPresenceOptions;
     private firmwareWarned: Set<string> = new Set();
     private roomInterval: ioBroker.Interval | undefined = undefined;
@@ -105,7 +105,7 @@ export class Espresense extends utils.Adapter {
                         obj.common.type == 'string'
                             ? ''
                             : obj.common.type == 'number'
-                              ? -1
+                              ? null // -1 would violate min of e.g. forget_ms
                               : obj.common.type == 'boolean'
                                 ? false
                                 : null;
@@ -115,7 +115,7 @@ export class Espresense extends utils.Adapter {
         }
         const temp = this.library.readdb('deviceDB');
         if (temp && temp.val && typeof temp.val == 'string') {
-            this.deviceDB = JSON.parse(temp.val);
+            this.deviceDB = Object.assign(Object.create(null), JSON.parse(temp.val));
         }
         await this.subscribeStatesAsync('devices.*');
         await this.subscribeStatesAsync('rooms.*');
@@ -322,6 +322,19 @@ export class Espresense extends utils.Adapter {
         const temp = this.library.cloneGenericObject(statesObjects[typ]._channel) as ioBroker.DeviceObject;
 
         let device = parts.shift();
+        // ignore malformed topics / payloads instead of creating broken objects or crashing
+        if (typ === 'devices') {
+            const isObject = message !== null && typeof message === 'object' && !Array.isArray(message);
+            if (!device || parts.length !== 1 || !parts[0] || !isObject) {
+                this.log.debug(`Ignoring malformed device message on ${topic}`);
+                return;
+            }
+        } else if (typ === 'settings') {
+            if (!device || parts.length !== 1 || String(parts[0]) !== 'config') {
+                this.log.debug(`Ignoring malformed settings message on ${topic}`);
+                return;
+            }
+        }
         device = device ? device : 'no_name';
         if (message && message.name && message.id) {
             this.namedDevices[message.id] = message.name;
