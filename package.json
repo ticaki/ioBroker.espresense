@@ -64,6 +64,8 @@
     "test:ts": "mocha --config test/mocharc.custom.json \"src/**/*.test.ts\"",
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
+    "test:adversarial": "mocha --config test/mocharc.custom.json \"src/**/*.adversarial.test.ts\"",
+    "test:adversarial:integration": "mocha test/integration-adversarial --exit",
     "test": "npm run test:ts && npm run test:package",
     "check": "tsc --noEmit",
     "lint": "eslint -c eslint.config.mjs .",
