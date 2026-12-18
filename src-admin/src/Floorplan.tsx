@@ -18,7 +18,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
-import FloorplanCanvas, { type CanvasDevice, type CanvasNode } from './FloorplanCanvas';
+import FloorplanCanvas, { NODE_PALETTE, type CanvasDevice, type CanvasNode } from './FloorplanCanvas';
 import {
     cleanId,
     deviationColor,
@@ -87,6 +87,24 @@ function NumberInput(props: {
     );
 }
 
+/** Small colour square, same colour as the node marker / distance circle in the floorplan. */
+function NodeSwatch(props: { index: number }): React.JSX.Element {
+    return (
+        <Box
+            component="span"
+            sx={{
+                display: 'inline-block',
+                width: 10,
+                height: 10,
+                borderRadius: '2px',
+                mr: 1,
+                verticalAlign: 'middle',
+                bgcolor: NODE_PALETTE[props.index % NODE_PALETTE.length],
+            }}
+        />
+    );
+}
+
 export default class Floorplan extends ConfigGeneric<ConfigGenericProps, FloorplanState> {
     private values: Record<string, ioBroker.StateValue> = {};
     private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -146,7 +164,12 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         if (!name) {
             return fallback;
         }
-        return typeof name === 'string' ? name : this.getText(name);
+        if (typeof name === 'string') {
+            return name;
+        }
+        // translated object: pick the language directly, getText would try to translate the name again
+        const lang = this.props.oContext.systemConfig?.language ?? 'en';
+        return name[lang] ?? name.en ?? Object.values(name)[0] ?? fallback;
     }
 
     private async load(): Promise<void> {
@@ -347,7 +370,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         </TableRow>
                     </TableHead>
                     <TableBody>
-                        {nodes.map(n => {
+                        {nodes.map((n, index) => {
                             const selected = this.state.selectedNode === n.id;
                             // worst deviation of this node against all other placed nodes
                             let worst: { other: string; rel: number } | undefined;
@@ -387,6 +410,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     data-testid={`node-row-${n.id}`}
                                 >
                                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                        <NodeSwatch index={index} />
                                         <Box
                                             component="span"
                                             sx={{
@@ -526,13 +550,16 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 </TableRow>
                             </TableHead>
                             <TableBody>
-                                {nodes.map(n => {
+                                {nodes.map((n, index) => {
                                     const m = sel.distances[n.id];
                                     const fromPos = sel.pos && n.pos ? distance3(sel.pos, n.pos) : undefined;
                                     const rssi = this.num(`devices.${sel.id}.${n.id}.rssi`);
                                     return (
                                         <TableRow key={n.id}>
-                                            <TableCell>{n.name}</TableCell>
+                                            <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                                <NodeSwatch index={index} />
+                                                {n.name}
+                                            </TableCell>
                                             <TableCell>{m !== undefined ? `${m.toFixed(2)} m` : '–'}</TableCell>
                                             <TableCell>
                                                 {fromPos !== undefined ? `${fromPos.toFixed(2)} m` : '–'}

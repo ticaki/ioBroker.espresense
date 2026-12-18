@@ -47,7 +47,7 @@ type Interaction =
     | { kind: 'pan'; pointerId: number; sx: number; sy: number; view: View; moved: boolean }
     | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number };
 
-const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d4037', '#c2185b', '#455a64', '#7cb342'];
+export const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d4037', '#c2185b', '#455a64', '#7cb342'];
 
 export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.Element {
     const { nodes, devices, measuredBetween, dark, height, t } = props;
@@ -306,20 +306,34 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             strokeDasharray={cls === 'none' ? '6 4' : undefined}
                             opacity={props.selectedNode && !highlight ? 0.35 : 0.9}
                         />
-                        <text
-                            x={(x1 + x2) / 2}
-                            y={(y1 + y2) / 2 - 4}
-                            fontSize={11}
-                            textAnchor="middle"
-                            fill={deviationColor[cls]}
-                            fontWeight={600}
-                            {...halo}
-                        >
-                            {`${geo.toFixed(2)} m`}
-                            {measured !== undefined
-                                ? ` / ${t('fpMeasured')} ${measured.toFixed(2)} m (${dev! > 0 ? '+' : ''}${dev}%)`
-                                : ''}
-                        </text>
+                        {(() => {
+                            // label along the line, kept readable (never upside down)
+                            let angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
+                            if (angle > 90) {
+                                angle -= 180;
+                            } else if (angle < -90) {
+                                angle += 180;
+                            }
+                            const mx = (x1 + x2) / 2;
+                            const my = (y1 + y2) / 2;
+                            return (
+                                <text
+                                    x={mx}
+                                    y={my - 5}
+                                    transform={`rotate(${angle.toFixed(1)} ${mx} ${my})`}
+                                    fontSize={11}
+                                    textAnchor="middle"
+                                    fill={deviationColor[cls]}
+                                    fontWeight={600}
+                                    {...halo}
+                                >
+                                    {`${geo.toFixed(2)} m`}
+                                    {measured !== undefined
+                                        ? ` · ${t('fpMeasured')} ${measured.toFixed(2)} m (${dev! > 0 ? '+' : ''}${dev}%)`
+                                        : ''}
+                                </text>
+                            );
+                        })()}
                     </g>,
                 );
             }
@@ -328,15 +342,22 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     // ---- devices ----
     const selDev = devices.find(d => d.id === props.selectedDevice);
-    const deviceEls = devices
-        .filter(d => d.pos)
+    const placedDevices = devices.filter(d => d.pos);
+    // with many devices only the selected one gets its uncertainty circle and label, else it gets unreadable
+    const crowded = placedDevices.length > 8;
+    const deviceEls = placedDevices
+        // selected device last = on top
+        .sort((a, b) => Number(a.id === props.selectedDevice) - Number(b.id === props.selectedDevice))
         .map(d => {
             const [x, y] = toScreen(d.pos![0], d.pos![1]);
             const selected = d.id === props.selectedDevice;
-            const r = d.quality !== undefined ? Math.max(d.quality * v.scale, 4) : 0;
+            const dimmed = !!selDev && !selected;
+            const r = d.quality !== undefined && (selected || !crowded) ? Math.max(d.quality * v.scale, 4) : 0;
             return (
                 <g
                     key={`d_${d.id}`}
+                    data-device={d.id}
+                    opacity={dimmed ? 0.35 : 1}
                     style={{ cursor: 'pointer' }}
                     onPointerDown={e => e.stopPropagation()}
                     onClick={() => props.onSelectDevice(selected ? undefined : d.id)}
@@ -360,16 +381,20 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         stroke={fg}
                         strokeWidth={selected ? 2 : 1}
                     />
-                    <text
-                        x={x + 9}
-                        y={y + 4}
-                        fontSize={11}
-                        fill={fg}
-                        {...halo}
-                    >
-                        {d.name}
-                        {d.room ? ` (${d.room})` : ''}
-                    </text>
+                    {(selected || !crowded || !selDev) && (
+                        <text
+                            x={x + 9}
+                            y={y + 4}
+                            fontSize={selected ? 12 : 11}
+                            fontWeight={selected ? 700 : 400}
+                            fill={fg}
+                            {...halo}
+                        >
+                            {d.name}
+                            {d.room ? ` (${d.room})` : ''}
+                        </text>
+                    )}
+                    <title>{`${d.name}${d.room ? ` (${d.room})` : ''}`}</title>
                 </g>
             );
         });
@@ -552,8 +577,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             <div
                 style={{
                     position: 'absolute',
-                    left: 8,
-                    bottom: 20,
+                    left: 28,
+                    top: 6,
                     fontSize: 11,
                     color: axisColor,
                     pointerEvents: 'none',
