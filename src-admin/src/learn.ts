@@ -98,7 +98,7 @@ export interface LearnStatus {
     session?: { device: string; step: LearnStep; room?: string };
     pending?: LearnPoint & { replaces?: string };
     interrupted?: Place;
-    recording?: Place & { remaining: number; total: number; packets: Record<string, number> };
+    recording?: Place & { remaining: number; total: number; reports: Record<string, number> };
     receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number; enumId?: string }[];
     live?: LearnLive;
     planRooms?: PlanRoom[];

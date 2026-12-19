@@ -157,7 +157,7 @@ describe('learning', () => {
         w.stay('schlafen', 30);
         const running = w.send('learnGet').recording;
         expect(running).to.include({ room: 'schlafen', x: 1.23, y: 2, remaining: 30, total: 60 });
-        expect(running.packets).to.include({ schlafen: 90, kueche: 0 });
+        expect(running.reports).to.include({ schlafen: 30, kueche: 0 });
         // the place is fixed from the start on
         expect(w.send('learnStart', { room: 'schlafen', x: 5, y: 5 }).error).to.equal('learnError_busy');
         w.stay('schlafen', 32);

@@ -122,7 +122,8 @@ class PanelBridge extends import_library.BaseClass {
         refRssi: Number.isFinite(refRssi) && refRssi < 0 ? refRssi : import_panel_manager.defaultPanelOptions.refRssi,
         rssiWindowMs: positive(config.panelsRssiWindowMs, import_panel_manager.defaultPanelOptions.rssiWindowMs),
         skipMs: positive(config.panelsSkipMs, import_panel_manager.defaultPanelOptions.skipMs),
-        skipDistance: positive(config.panelsSkipDistance, import_panel_manager.defaultPanelOptions.skipDistance)
+        skipDistance: positive(config.panelsSkipDistance, import_panel_manager.defaultPanelOptions.skipDistance),
+        reportMs: (0, import_panel_manager.panelReportMs)(config.nodeTuning, config.nodeSkipMs)
       },
       new import_ble_identify.DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
       Number.isFinite(lastEpoch) ? lastEpoch : 0,

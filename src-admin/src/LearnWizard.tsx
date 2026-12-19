@@ -182,11 +182,11 @@ function ReceiverChips(props: {
     t: Translate;
 }): React.JSX.Element {
     const { status, t } = props;
-    const packets = status.recording?.packets;
+    const reports = status.recording?.reports;
     return (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, my: 1 }}>
             {status.receivers.map(r => {
-                const heard = packets ? packets[r.id] > 0 : r.state === 'heard';
+                const heard = reports ? reports[r.id] > 0 : r.state === 'heard';
                 const offline = r.state === 'offline';
                 return (
                     <Chip
@@ -196,9 +196,9 @@ function ReceiverChips(props: {
                         label={`${props.receiverName(r.id)}: ${
                             offline
                                 ? t('flOffline')
-                                : packets
+                                : reports
                                   ? heard
-                                      ? t('flValues', { n: packets[r.id] })
+                                      ? t('flValues', { n: reports[r.id] })
                                       : t('flSilent')
                                   : r.state === 'heard'
                                     ? `${r.rssi} dBm`

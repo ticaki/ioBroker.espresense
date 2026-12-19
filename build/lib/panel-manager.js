@@ -22,7 +22,8 @@ __export(panel_manager_exports, {
   PanelManager: () => PanelManager,
   buildRuleMessages: () => buildRuleMessages,
   defaultPanelOptions: () => defaultPanelOptions,
-  defaultPanelSettings: () => defaultPanelSettings
+  defaultPanelSettings: () => defaultPanelSettings,
+  panelReportMs: () => panelReportMs
 });
 module.exports = __toCommonJS(panel_manager_exports);
 var import_ble_identify = require("./ble-identify");
@@ -58,8 +59,13 @@ const defaultPanelOptions = {
   refRssi: -65,
   rssiWindowMs: 15e3,
   skipMs: 5e3,
-  skipDistance: 0.5
+  skipDistance: 0.5,
+  reportMs: 1e3
 };
+function panelReportMs(profile, customMs) {
+  const ms = { default: 5e3, balanced: 3e3, fast: 2e3, custom: Number(customMs) || 0 }[profile != null ? profile : ""];
+  return ms === void 0 ? defaultPanelOptions.reportMs : Math.min(Math.max(Math.round(ms), 500), 1e4);
+}
 class Panel {
   constructor(mac) {
     this.mac = mac;
@@ -506,8 +512,8 @@ class PanelManager {
         e: this.epoch,
         on: 1,
         win: 75,
-        iv: 1e3,
-        quiet: 3e3,
+        iv: this.options.reportMs,
+        quiet: Math.max(3e3, this.options.reportMs),
         minrssi: -95,
         hits: 2,
         forget: 150
@@ -1086,6 +1092,7 @@ class PanelManager {
   PanelManager,
   buildRuleMessages,
   defaultPanelOptions,
-  defaultPanelSettings
+  defaultPanelSettings,
+  panelReportMs
 });
 //# sourceMappingURL=panel-manager.js.map

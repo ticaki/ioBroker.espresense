@@ -4,6 +4,7 @@ import { DeviceDirectory } from './ble-identify';
 import {
     buildRuleMessages,
     defaultPanelOptions,
+    panelReportMs,
     PanelManager,
     type PanelHost,
     type PanelOptions,
@@ -466,6 +467,25 @@ describe('panel-manager: epoch and lost messages', () => {
 });
 
 describe('panel-manager: distance and reports', () => {
+    it('the panels report as often as the node tuning asks for', async () => {
+        expect(panelReportMs(undefined, 0)).to.equal(1000);
+        expect(panelReportMs('', 3000)).to.equal(1000);
+        expect(panelReportMs('default', 0)).to.equal(5000);
+        expect(panelReportMs('balanced', 0)).to.equal(3000);
+        expect(panelReportMs('fast', 0)).to.equal(2000);
+        expect(panelReportMs('custom', 0)).to.equal(500);
+        expect(panelReportMs('custom', 99_999)).to.equal(10_000);
+        for (const [reportMs, quiet] of [
+            [3000, 3000],
+            [5000, 5000],
+        ]) {
+            const w = await world({ scanner: true, reportMs });
+            await w.run(5);
+            const cfg = w.sent.find(m => m.topic.endsWith('/cfg'));
+            expect(JSON.parse(cfg!.payload)).to.include({ on: 1, iv: reportMs, quiet });
+        }
+    });
+
     const start = async (options: Partial<PanelOptions> = {}, count = 1): Promise<World> =>
         world({ selected: new Set(['phone:tim', IBEACON_ID]), ...options }, count);
 

@@ -122,16 +122,20 @@ class PanelSimulator {
             for (const item of asked) {
                 this.send('new', { e: this.cfg.e, d: [item] });
             }
-            const reports = [];
-            for (const [a, entry] of this.table) {
-                if (entry.action === 1 && entry.values.length) {
-                    const sorted = [...entry.values].sort((x, y) => x - y);
-                    reports.push([a, sorted.length, sorted[sorted.length >> 1], now - entry.last]);
+            const iv = this.cfg.iv || 1000;
+            if (now - (this.lastReport || 0) >= iv) {
+                this.lastReport = now;
+                const reports = [];
+                for (const [a, entry] of this.table) {
+                    if (entry.action === 1 && entry.values.length) {
+                        const sorted = [...entry.values].sort((x, y) => x - y);
+                        reports.push([a, sorted.length, sorted[sorted.length >> 1], now - entry.last]);
+                    }
+                    entry.values = [];
                 }
-                entry.values = [];
-            }
-            if (reports.length) {
-                this.send('rssi', { e: this.cfg.e, iv: 1000, d: reports });
+                if (reports.length) {
+                    this.send('rssi', { e: this.cfg.e, iv, d: reports });
+                }
             }
         }
         if (now - this.lastStat >= 60000) {

@@ -634,10 +634,11 @@ class Learning {
         device: recording.device,
         remaining: Math.max(Math.ceil((recording.end - now) / 1e3), 0),
         total: RECORD_MS / 1e3,
-        packets: Object.fromEntries(
+        // messages, not packets: a node sends one for several packets, so the numbers would not be comparable
+        reports: Object.fromEntries(
           this.tracker.receiverIds.map((r) => [
             r,
-            recording.samples.reduce((sum, s) => sum + (s.receiver === r ? s.n : 0), 0)
+            recording.samples.reduce((sum, s) => sum + (s.receiver === r ? 1 : 0), 0)
           ])
         )
       },

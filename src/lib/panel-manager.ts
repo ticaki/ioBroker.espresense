@@ -63,6 +63,8 @@ export type PanelOptions = {
     rssiWindowMs: number;
     skipMs: number;
     skipDistance: number;
+    /** how often a panel reports (ms): one message with all devices */
+    reportMs: number;
 };
 
 export const defaultPanelOptions: PanelOptions = {
@@ -72,7 +74,20 @@ export const defaultPanelOptions: PanelOptions = {
     rssiWindowMs: 15_000,
     skipMs: 5000,
     skipDistance: 0.5,
+    reportMs: 1000,
 };
+
+/**
+ * Report interval of the panels: the same as for the nodes, if the adapter manages that.
+ *
+ * @param profile configured node tuning
+ * @param customMs skip_ms of the profile "custom"
+ * @returns interval in ms, in the range the panels accept
+ */
+export function panelReportMs(profile: string | undefined, customMs: unknown): number {
+    const ms = { default: 5000, balanced: 3000, fast: 2000, custom: Number(customMs) || 0 }[profile ?? ''];
+    return ms === undefined ? defaultPanelOptions.reportMs : Math.min(Math.max(Math.round(ms), 500), 10_000);
+}
 
 /** Values shown below panels.<mac> */
 export type PanelStateValues = {
@@ -663,8 +678,8 @@ export class PanelManager {
                 e: this.epoch,
                 on: 1,
                 win: 75,
-                iv: 1000,
-                quiet: 3000,
+                iv: this.options.reportMs,
+                quiet: Math.max(3000, this.options.reportMs),
                 minrssi: -95,
                 hits: 2,
                 forget: 150,

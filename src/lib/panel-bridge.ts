@@ -4,7 +4,7 @@ import { DeviceDirectory } from './ble-identify';
 import { BaseClass } from './library';
 import { PanelConnection } from './panel-mqtt';
 import {
-    defaultPanelOptions,
+    defaultPanelOptions, panelReportMs,
     defaultPanelSettings,
     PanelManager,
     type PanelSettings,
@@ -135,6 +135,7 @@ export class PanelBridge extends BaseClass {
                 rssiWindowMs: positive(config.panelsRssiWindowMs, defaultPanelOptions.rssiWindowMs),
                 skipMs: positive(config.panelsSkipMs, defaultPanelOptions.skipMs),
                 skipDistance: positive(config.panelsSkipDistance, defaultPanelOptions.skipDistance),
+                reportMs: panelReportMs(config.nodeTuning, config.nodeSkipMs),
             },
             new DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
             Number.isFinite(lastEpoch) ? lastEpoch : 0,
