@@ -161,10 +161,14 @@
     "declareUsedResources": true
   },
   "protectedNative": [
-    "MQTTPassword"
+    "MQTTPassword",
+    "panelsPassword",
+    "panelsIrks"
   ],
   "encryptedNative": [
-    "MQTTPassword"
+    "MQTTPassword",
+    "panelsPassword",
+    "panelsIrks"
   ],
   "native": {
     "MQTTServerIp": "",
@@ -186,7 +190,23 @@
     "nodeTuning": "",
     "nodeSkipMs": 3000,
     "nodeRssiWindowMs": 8000,
-    "nodeSkipDistance": 0.5
+    "nodeSkipDistance": 0.5,
+    "panelsEnabled": false,
+    "panelsSource": "",
+    "panelsIp": "",
+    "panelsPort": 8883,
+    "panelsUsername": "",
+    "panelsPassword": "",
+    "panelsTls": true,
+    "panelsVerifyTls": true,
+    "panelsScanner": false,
+    "panels": [],
+    "panelsKnownMacs": "",
+    "panelsIrks": "",
+    "panelsRefRssi": -65,
+    "panelsRssiWindowMs": 15000,
+    "panelsSkipMs": 5000,
+    "panelsSkipDistance": 0.5
   },
   "objects": [],
   "instanceObjects": [

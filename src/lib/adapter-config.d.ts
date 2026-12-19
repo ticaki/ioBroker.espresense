@@ -24,6 +24,22 @@ declare global {
             nodeSkipMs: number;
             nodeRssiWindowMs: number;
             nodeSkipDistance: number;
+            panelsEnabled: boolean;
+            panelsIp: string;
+            panelsPort: number;
+            panelsUsername: string;
+            panelsPassword: string;
+            panelsTls: boolean;
+            panelsVerifyTls: boolean;
+            panelsSource: string;
+            panelsScanner: boolean;
+            panels: { mac: string; name: string }[];
+            panelsKnownMacs: string;
+            panelsIrks: string;
+            panelsRefRssi: number;
+            panelsRssiWindowMs: number;
+            panelsSkipMs: number;
+            panelsSkipDistance: number;
         }
     }
 }

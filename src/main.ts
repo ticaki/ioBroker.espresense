@@ -10,7 +10,7 @@ import { Library } from './lib/library.js';
 import { MQTTClientClass, MQTTServerClass } from './lib/mqtt.js';
 import { genericStateObjects, statesObjects } from './lib/definition.js';
 import 'source-map-support/register';
-import { median, multilaterate, PositionFilter, type Measurement } from './lib/positioning.js';
+import { multilaterate, PositionFilter, type Measurement } from './lib/positioning.js';
 import {
     defaultRoomAssignmentOptions,
     NOT_HOME,
@@ -19,6 +19,10 @@ import {
     type RoomReading,
 } from './lib/room-assignment.js';
 import { defaultPresenceOptions, Presence } from './lib/presence.js';
+import { maskIrk } from './lib/ble-identify.js';
+import { fetchPanelAccess } from './lib/panel-access.js';
+import { PanelBridge } from './lib/panel-bridge.js';
+import { weightedMedian } from './lib/rssi-filter.js';
 
 /** Extra age a reading may have when its node was restarted by the adapter (restart takes ~6 s). */
 const RESTART_BONUS_MS = 15_000;
@@ -49,7 +53,7 @@ export class Espresense extends utils.Adapter {
     /** Cleaned device id below devices. -> id as used by ESPresense. */
     private rawDeviceIds: { [cleanId: string]: string } = Object.create(null);
     /** Running calibrations, key = `${device}.${room}`. */
-    private calibrations: { [key: string]: number[] } = Object.create(null);
+    private calibrations: { [key: string]: { value: number; weight: number }[] } = Object.create(null);
     /** Room assignment per cleaned device id. */
     private roomAssignments: { [device: string]: RoomAssignment } = Object.create(null);
     /** Latest distance per room (node), per cleaned device id. Kept in memory: the garbage collector resets the states. */
@@ -65,6 +69,8 @@ export class Espresense extends utils.Adapter {
     private restartedAt: { [room: string]: number } = Object.create(null);
     private firmwareWarned: Set<string> = new Set();
     private roomInterval: ioBroker.Interval | undefined = undefined;
+    /** NSPanels as BLE receivers, only if the panel connection is enabled */
+    private panels: PanelBridge | undefined;
 
     public constructor(options: Partial<utils.AdapterOptions> = {}) {
         super({
@@ -251,6 +257,16 @@ export class Espresense extends utils.Adapter {
             }
             await this.registerPort(port);
         }
+        if (this.config.panelsEnabled === true) {
+            // before the first connection: device settings arrive right after it
+            this.panels = new PanelBridge(this);
+        } else if (
+            Object.values(this.library.getStates('^panels\\..*\\.scannerRequested$')).some(s => s?.val === true)
+        ) {
+            this.log.warn(
+                'The connection to the NSPanels is disabled, but their BLE scanner was not switched off before. Enable the connection, switch the scanner off and save',
+            );
+        }
         await this.delay(200);
         this.mqttClient = new MQTTClientClass(
             this,
@@ -260,6 +276,7 @@ export class Espresense extends utils.Adapter {
             this.config.MQTTPassword,
         );
 
+        await this.panels?.start();
         await this.applyNodeTuning();
         // NOTE: never "clean up" retained espresense/rooms/*/<key>/set topics with an empty payload:
         // the broker delivers the empty message to the nodes, which then reset that setting to its
@@ -290,17 +307,34 @@ export class Espresense extends utils.Adapter {
                 Object.entries(this.delayedMessages).filter(([_, v]) => v != undefined),
             );
             await this.delay(100);
-            await this.library.garbageColleting('devices.', this.unseenTimeMs, false, (id, ts) =>
-                this.restartBonus(id.split('.')[2], ts),
-            );
+            await this.library.garbageColleting('devices.', this.unseenTimeMs, false, (id, ts) => {
+                const [, device, room] = id.split('.');
+                // devices.<id>.presense stays as long as the readings of any dropped out panel are held
+                const rooms = room === 'presense' && this.panels ? Object.keys(this.roomReadings[device] ?? {}) : [];
+                return Math.max(
+                    this.readingBonus(room, ts, this.unseenTimeMs),
+                    ...rooms.map(r => this.panels?.holdBonus(r, ts, this.unseenTimeMs) ?? 0),
+                );
+            });
             this.doDelayedMessage();
         }, this.mqttHandleIntervalMs);
     }
-    async handleMessage(topic: string, message: any, delayed: boolean = true): Promise<void> {
+    /**
+     * Process a message of an ESPresense node, or of a panel in the same form.
+     *
+     * @param topic espresense/...
+     * @param message parsed payload
+     * @param delayed collect messages for the configured interval; false when called from there
+     * @param fromPanel created by the adapter from the data of a panel
+     */
+    async handleMessage(topic: string, message: any, delayed: boolean = true, fromPanel = false): Promise<void> {
         if (!topic || message == undefined || this.unload) {
             return;
         }
-        if (delayed && typeof message?.rssi === 'number' && Object.keys(this.calibrations).length > 0) {
+        if (delayed && !fromPanel) {
+            this.panels?.onNodeMessage(topic, message);
+        }
+        if (delayed && !fromPanel && typeof message?.rssi === 'number' && Object.keys(this.calibrations).length > 0) {
             // collect every single reading for a running calibration, before messages are merged
             const [, kind, dev, room] = topic.split('/');
             const calibration =
@@ -309,14 +343,14 @@ export class Espresense extends utils.Adapter {
                           `${this.library.cleandp(dev, false, true)}.${this.library.cleandp(room, false, true)}`
                       ]
                     : undefined;
-            calibration?.push(message.rssi);
+            calibration?.push({ value: message.rssi, weight: 1 });
         }
         if (delayed && this.mqttHandleIntervalMs > 0) {
             this.delayedMessages[topic] = message;
             return;
         }
         this.log.debug(
-            `${topic}: ${typeof message} - ${typeof message == 'object' ? JSON.stringify(message) : message}`,
+            maskIrk(`${topic}: ${typeof message} - ${typeof message == 'object' ? JSON.stringify(message) : message}`),
         );
 
         const parts = topic.split('/');
@@ -381,7 +415,9 @@ export class Espresense extends utils.Adapter {
                     }
                 }
                 if (this.library.readdb(`settings.${device}`)) {
-                    this.log.info(`ESPresense settings for ${rawDevice} were removed, deleting settings.${device}`);
+                    this.log.info(
+                        maskIrk(`ESPresense settings for ${rawDevice} were removed, deleting settings.${device}`),
+                    );
                     await this.library.deleteTree(`settings.${device}`);
                 }
             }
@@ -449,7 +485,9 @@ export class Espresense extends utils.Adapter {
                     }
                     data[t] = message;
                     try {
-                        data.restart = false;
+                        if (!this.panels?.isPanelRoom(device)) {
+                            data.restart = false;
+                        }
                         await this.library.writeFromJson(path, typ, statesObjects, data);
                     } catch (e: any) {
                         this.log.error(e);
@@ -584,6 +622,41 @@ export class Espresense extends utils.Adapter {
     }
 
     /**
+     * Extra time a reading of a room may be old: restart sent by the adapter or a panel that dropped out.
+     *
+     * @param room cleaned room id
+     * @param ts time of the reading
+     * @param validMs normal validity
+     * @returns bonus in ms
+     */
+    private readingBonus(room: string | undefined, ts: number, validMs: number): number {
+        return Math.max(this.restartBonus(room, ts), room ? (this.panels?.holdBonus(room, ts, validMs) ?? 0) : 0);
+    }
+
+    /**
+     * Name a room that is no ESPresense node (a panel).
+     *
+     * @param room cleaned room id
+     * @param name name for the user
+     */
+    setRoomName(room: string, name: string): void {
+        this.namedDevices[room] = name;
+        this.namedDevices[`node:${room}`] = name;
+    }
+
+    /**
+     * Value of a panel for a running calibration.
+     *
+     * @param device device id
+     * @param room cleaned room id
+     * @param rssi corrected median
+     * @param n number of packets behind it
+     */
+    addCalibrationValue(device: string, room: string, rssi: number, n: number): void {
+        this.calibrations[`${this.library.cleandp(device, false, true)}.${room}`]?.push({ value: rssi, weight: n });
+    }
+
+    /**
      * Re-evaluate the room of a device (with hysteresis) and write device/room states on change.
      *
      * @param device cleaned device id below devices.
@@ -595,7 +668,7 @@ export class Espresense extends utils.Adapter {
             readings.push({
                 room,
                 distance: reading.distance,
-                ts: reading.ts + this.restartBonus(room, reading.ts),
+                ts: reading.ts + this.readingBonus(room, reading.ts, this.roomOptions.staleMs),
                 maxDistance: max && typeof max.val === 'number' ? max.val : undefined,
             });
         }
@@ -645,7 +718,10 @@ export class Espresense extends utils.Adapter {
         await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, genericStateObjects.roomDistance);
 
         if (changed) {
-            this.log.debug(`Room ${device}: ${before} -> ${room}`);
+            const details = this.panels
+                ? ` (${readings.map(r => `${r.room} ${r.distance.toFixed(2)} m, ${Math.max(0, Math.round((Date.now() - r.ts) / 1000))} s old`).join('; ')})`
+                : '';
+            this.log.debug(maskIrk(`Room ${device}: ${before} -> ${room}${details}`));
             for (const r of [before, room]) {
                 if (r !== NOT_HOME) {
                     await this.writeRoomOccupancy(r);
@@ -874,7 +950,7 @@ export class Espresense extends utils.Adapter {
         if (!payload.id) {
             payload.id = key;
         }
-        this.log.info(`Set ESPresense config for ${key}: ${JSON.stringify(payload)}`);
+        this.log.info(maskIrk(`Set ESPresense config for ${key}: ${JSON.stringify(payload)}`));
         await this.mqttClient?.publish(`espresense/settings/${key}/config`, JSON.stringify(payload), {
             retain: true,
         });
@@ -908,12 +984,13 @@ export class Espresense extends utils.Adapter {
                 absorptionState && typeof absorptionState.val === 'number' && absorptionState.val > 0
                     ? absorptionState.val
                     : 2.7;
-            const rssi1m = Math.round(median(samples) + 10 * absorption * Math.log10(2));
+            const middle = weightedMedian(samples);
+            const rssi1m = Math.round(middle + 10 * absorption * Math.log10(2));
             const rawId = this.rawDeviceIds[device] ?? device;
             const settingsKey = this.settingsKeyByAlias[rawId] ?? rawId;
             const entry = Object.values(this.settingsConfigs).find(e => e.key === settingsKey);
             this.log.info(
-                `Calibration ${key}: ${samples.length} readings, median rssi ${median(samples).toFixed(1)} dBm, absorption ${absorption} -> rssi@1m ${rssi1m}`,
+                `Calibration ${key}: ${samples.length} readings, median rssi ${middle.toFixed(1)} dBm, absorption ${absorption} -> rssi@1m ${rssi1m}`,
             );
             await this.publishDeviceConfig(settingsKey, entry?.config ?? { id: rawId }, rssi1m);
         }, 45_000);
@@ -973,6 +1050,7 @@ export class Espresense extends utils.Adapter {
     private onUnload(callback: () => void): void {
         try {
             this.unload = true;
+            this.panels?.destroy();
             if (this.mqttClient) {
                 this.mqttClient.destroy();
             }
@@ -1037,6 +1115,9 @@ export class Espresense extends utils.Adapter {
         }
         if (state && !state.ack) {
             id = id.replace(`${this.namespace}.`, '');
+            if (await this.panels?.onRoomState(id, state.val)) {
+                return;
+            }
             const dbEntry = this.library.readdb(id);
             if (dbEntry && dbEntry.obj && dbEntry.obj.common && dbEntry.obj.common.write) {
                 const native = dbEntry.obj.native;
@@ -1144,6 +1225,28 @@ export class Espresense extends utils.Adapter {
         }
     }
 
+    /**
+     * Requests of the panel tab in the admin.
+     *
+     * @param obj message from admin
+     */
+    private async onPanelMessage(obj: ioBroker.Message): Promise<void> {
+        let answer: unknown;
+        if (obj.command === 'panelAccess') {
+            // the answer contains the password: never log it
+            answer = await fetchPanelAccess(this, (obj.message as { instance?: unknown }).instance);
+        } else if (!this.panels) {
+            answer = { error: 'panelError_disabled' };
+        } else if (obj.command === 'panelRooms') {
+            answer = { native: { panels: this.panels.roomTable } };
+        } else {
+            answer = this.panels.onAdminCommand(obj.command, obj.message);
+        }
+        if (obj.callback) {
+            this.sendTo(obj.from, obj.command, answer as ioBroker.MessagePayload, obj.callback);
+        }
+    }
+
     //If you need to accept messages in your adapter, uncomment the following block and the corresponding line in the constructor.
     /**
      * Some message was sent to this instance over message box. Used by email, pushover, text2speech, ...
@@ -1156,6 +1259,14 @@ export class Espresense extends utils.Adapter {
             this.log.debug(`Message: ${JSON.stringify(obj)}`);
             if (obj.command === 'suggestPort') {
                 this.suggestPort(obj).catch(e => this.log.warn(`suggestPort: ${e}`));
+                return;
+            }
+            if (
+                ['panelAccess', 'panelRooms', 'panelSearchStart', 'panelSearchStop', 'panelSearchGet'].includes(
+                    obj.command,
+                )
+            ) {
+                this.onPanelMessage(obj).catch(e => this.log.warn(`${obj.command}: ${e}`));
                 return;
             }
             switch (obj.command) {

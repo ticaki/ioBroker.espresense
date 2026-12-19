@@ -1,4 +1,5 @@
 import type { settings, room, additionalDevice } from './types-d';
+import type { PanelStateValues } from './panel-manager';
 
 export type ChangeTypeToChannelAndState<Obj> = Obj extends object
     ? {
@@ -41,7 +42,16 @@ export const genericStateObjects: {
     roomOccupancy: ioBroker.StateObject;
     home: ioBroker.StateObject;
     presenceEvent: ioBroker.StateObject;
+    panels: ioBroker.FolderObject;
 } = {
+    panels: {
+        _id: '',
+        type: 'folder',
+        common: {
+            name: 'panel.folder',
+        },
+        native: {},
+    },
     default: {
         _id: 'No_definition',
         type: 'state',
@@ -1749,6 +1759,152 @@ export const Defaults = {
 
             type: 'string',
             role: 'text',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+};
+
+/** States of the NSPanels: info.panelConnection, panels.epoch and panels.<mac>.*/
+export const panelStateObjects: Record<keyof PanelStateValues | 'connection' | 'epoch', ioBroker.StateObject> & {
+    _channel: ioBroker.DeviceObject;
+} = {
+    _channel: {
+        _id: '',
+        type: 'device',
+        common: {
+            name: 'panel.device',
+        },
+        native: {},
+    },
+    connection: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.connection',
+            type: 'boolean',
+            role: 'indicator.connected',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    epoch: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.epoch',
+            type: 'number',
+            role: 'value',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    name: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.name',
+            type: 'string',
+            role: 'info.name',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    room: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.room',
+            type: 'string',
+            role: 'text',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    ip: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'room.telemetry.ip',
+            type: 'string',
+            role: 'info.ip',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    firmware: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.firmware',
+            type: 'string',
+            role: 'info.firmware',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    online: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.online',
+            type: 'boolean',
+            role: 'indicator.reachable',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    scanning: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.scanning',
+            type: 'boolean',
+            role: 'indicator.working',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    configConfirmed: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.configConfirmed',
+            type: 'boolean',
+            role: 'indicator',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    scannerRequested: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.scannerRequested',
+            type: 'boolean',
+            role: 'indicator',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    lost: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'panel.lost',
+            type: 'number',
+            role: 'value',
             read: true,
             write: false,
         },

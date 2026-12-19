@@ -3,6 +3,7 @@ import type { statesObjectsType } from './definition';
 // eslint-disable-next-line
 import { genericStateObjects, statesObjects } from './definition';
 import type { Espresense } from '../main';
+import { maskIrk } from './ble-identify';
 
 // only change this for other adapters
 export type AdapterClassDefinition = Espresense;
@@ -51,16 +52,16 @@ class CustomLog {
         return this.#prefix;
     }
     debug(log: string, log2: string = ''): void {
-        this.#adapter.log.debug(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.debug(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     info(log: string, log2: string = ''): void {
-        this.#adapter.log.info(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.info(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     warn(log: string, log2: string = ''): void {
-        this.#adapter.log.warn(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.warn(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     error(log: string, log2: string = ''): void {
-        this.#adapter.log.error(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.error(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     setLogPrefix(text: string): void {
         this.#prefix = text;

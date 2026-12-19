@@ -1,0 +1,448 @@
+import type { Espresense } from '../main';
+import { genericStateObjects, panelStateObjects, statesObjects } from './definition';
+import { DeviceDirectory } from './ble-identify';
+import { BaseClass } from './library';
+import { PanelConnection } from './panel-mqtt';
+import {
+    defaultPanelOptions,
+    defaultPanelSettings,
+    PanelManager,
+    type PanelSettings,
+    type PanelStateValues,
+} from './panel-manager';
+
+/** Wait after the first connection: device settings and node names have to arrive first. */
+const WARM_UP_MS = 5000;
+/** Go on without the first connection after this time. */
+const WARM_UP_MAX_MS = 30_000;
+const SEARCH_MAX_S = 900;
+
+/** Settings of a panel room, handled by the adapter itself: state -> setting */
+const ROOM_SETTINGS: { state: 'absorption' | 'rx_offset_rssi' | 'max_distance'; key: keyof PanelSettings }[] = [
+    { state: 'absorption', key: 'absorption' },
+    { state: 'rx_offset_rssi', key: 'rxOffset' },
+    { state: 'max_distance', key: 'maxDistance' },
+];
+
+/**
+ * Room id from a name: umlauts are written out, everything not allowed becomes _.
+ *
+ * @param name name of the panel
+ * @returns the id, maybe empty
+ */
+export function roomId(name: string): string {
+    const map: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };
+    return name
+        .normalize('NFC')
+        .replace(/[äöüÄÖÜß]/g, c => map[c])
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^0-9A-Za-z_-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Parse the additional keys of the adapter configuration: `<key>=<device id>`, separated by spaces, commas or semicolons.
+ *
+ * @param text the field
+ * @returns valid entries and the number of unusable ones
+ */
+export function parseIrks(text: string | undefined): { irks: { irk: string; id: string }[]; invalid: number } {
+    const irks: { irk: string; id: string }[] = [];
+    let invalid = 0;
+    for (const part of (text ?? '').split(/[\s,;]+/).filter(Boolean)) {
+        const match = /^(?:irk:)?([0-9a-f]{32})=([^=]+)$/i.exec(part);
+        if (match && !/irk:/i.test(match[2])) {
+            irks.push({ irk: match[1].toLowerCase(), id: match[2] });
+        } else {
+            invalid++;
+        }
+    }
+    return { irks, invalid };
+}
+
+/**
+ * Parse the list of known addresses.
+ *
+ * @param text addresses with or without colons, separated by spaces, commas or semicolons
+ * @returns 12 hex characters each
+ */
+export function parseMacs(text: string | undefined): Set<string> {
+    return new Set(
+        (text ?? '')
+            .toLowerCase()
+            .split(/[\s,;]+/)
+            .map(m => m.replace(/[:-]/g, ''))
+            .filter(m => /^[0-9a-f]{12}$/.test(m)),
+    );
+}
+
+/** Connects the panels with the adapter: states, rooms, admin. Only exists if the panel connection is enabled. */
+export class PanelBridge extends BaseClass {
+    private readonly manager: PanelManager;
+    private connection: PanelConnection | undefined;
+    private timer: ioBroker.Interval | undefined;
+    private readonly startedAt = Date.now();
+    private firstConnection: number | undefined;
+    /** names of real nodes, lower case */
+    private readonly nodes = new Set<string>();
+    /** last room per panel, also those of earlier runs */
+    private readonly rooms = new Map<string, string>();
+
+    constructor(adapter: Espresense) {
+        super(adapter, 'panels');
+        const config = adapter.config;
+        const requested = new Set<string>();
+        for (const [id, state] of Object.entries(this.library.getStates('^panels\\.'))) {
+            const [, mac, key] = id.split('.');
+            if (key === 'room' && typeof state?.val === 'string' && state.val) {
+                this.rooms.set(mac, state.val);
+            } else if (key === 'scannerRequested' && state?.val === true) {
+                requested.add(mac);
+            }
+        }
+        const { irks, invalid } = parseIrks(config.panelsIrks);
+        if (invalid) {
+            this.log.warn(
+                `${invalid} additional key(s) ignored: the form is <32 hex characters>=<device id>, e.g. ...=phone:tim`,
+            );
+        }
+        const positive = (value: unknown, def: number): number => (Number(value) > 0 ? Number(value) : def);
+        const refRssi = Number(config.panelsRefRssi);
+        const lastEpoch = Number(this.library.readdb('panels.epoch')?.val ?? 0);
+        this.manager = new PanelManager(
+            {
+                log: this.log,
+                publish: (topic, payload, retain) => this.connection?.publish(topic, payload, retain),
+                requestInfo: mac => this.connection?.requestInfo(mac),
+                watchLwt: topic => this.connection?.watchLwt(topic),
+                emit: (topic, message) => {
+                    adapter
+                        .handleMessage(topic, message, true, true)
+                        .catch(e => this.log.error(`handleMessage ${topic}: ${e}`));
+                },
+                calibrationValue: (device, room, rssi, n) => adapter.addCalibrationValue(device, room, rssi, n),
+                prepareRoom: (mac, name) => this.prepareRoom(mac, name),
+                setPanelState: (mac, key, value) => this.writePanelState(mac, key, value),
+                saveEpoch: epoch => {
+                    this.write('panels.epoch', epoch, panelStateObjects.epoch);
+                },
+            },
+            {
+                scanner: config.panelsScanner === true,
+                selected: new Set((config.selectedDevices ?? []).map(d => d.id)),
+                refRssi: Number.isFinite(refRssi) && refRssi < 0 ? refRssi : defaultPanelOptions.refRssi,
+                rssiWindowMs: positive(config.panelsRssiWindowMs, defaultPanelOptions.rssiWindowMs),
+                skipMs: positive(config.panelsSkipMs, defaultPanelOptions.skipMs),
+                skipDistance: positive(config.panelsSkipDistance, defaultPanelOptions.skipDistance),
+            },
+            new DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
+            Number.isFinite(lastEpoch) ? lastEpoch : 0,
+            requested,
+        );
+        // rooms of earlier runs that belong to no panel are real nodes
+        const panelRooms = new Set([...this.rooms.values()].map(r => r.toLowerCase()));
+        for (const id of Object.keys(this.library.getStates('^rooms\\.'))) {
+            const room = id.split('.')[1]?.toLowerCase();
+            if (room && !panelRooms.has(room)) {
+                this.nodes.add(room);
+            }
+        }
+    }
+
+    /** Create the states and connect. */
+    async start(): Promise<void> {
+        const config = this.adapter.config;
+        await this.library.writedp('info.panelConnection', false, panelStateObjects.connection);
+        await this.library.writedp('panels', undefined, genericStateObjects.panels);
+        const host = (config.panelsIp || '').trim();
+        const port = Number(config.panelsPort);
+        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+            this.log.error('The connection to the NSPanels is enabled, but address or port are missing or invalid');
+            return;
+        }
+        if (!(config.selectedDevices ?? []).length) {
+            this.log.info('No device is selected: the panels report nothing. Use the device search in the settings');
+        }
+        if (config.panelsScanner !== true) {
+            this.log.info('The BLE scanner of the panels is switched off: the adapter only listens');
+        }
+        this.timer = this.adapter.setInterval(() => this.tick(), 1000);
+        this.connection = new PanelConnection(
+            {
+                host,
+                port,
+                username: config.panelsUsername || '',
+                password: config.panelsPassword || '',
+                tls: config.panelsTls !== false,
+                rejectUnauthorized: config.panelsVerifyTls !== false,
+                // differs from the first connection: a broker allows every id only once
+                clientId: `${this.adapter.namespace}_panels`,
+            },
+            {
+                log: this.log,
+                onConnected: () => {
+                    this.write('info.panelConnection', true, panelStateObjects.connection);
+                    this.manager.onConnected();
+                },
+                onDisconnected: () => {
+                    this.write('info.panelConnection', false, panelStateObjects.connection);
+                    this.manager.onDisconnected();
+                },
+                onMessage: (topic, payload, retained) => {
+                    try {
+                        this.manager.onMessage(topic, payload, retained);
+                    } catch (e) {
+                        this.log.error(`Message on ${topic}: ${String(e)}`);
+                    }
+                },
+            },
+        );
+    }
+
+    private tick(): void {
+        const now = Date.now();
+        if (this.adapter.mqttClient?.client.connected) {
+            this.firstConnection ??= now;
+        }
+        if (
+            (this.firstConnection !== undefined && now - this.firstConnection >= WARM_UP_MS) ||
+            now - this.startedAt >= WARM_UP_MAX_MS
+        ) {
+            this.manager.start();
+        }
+        this.manager.tick();
+    }
+
+    private write(id: string, value: ioBroker.StateValue, definition: ioBroker.StateObject): void {
+        this.library
+            .writedp(id, value, this.library.cloneGenericObject(definition) as ioBroker.StateObject)
+            .catch(e => this.log.warn(`Writing ${id} failed: ${e}`));
+    }
+
+    private writePanelState<K extends keyof PanelStateValues>(mac: string, key: K, value: PanelStateValues[K]): void {
+        if (!this.library.readdb(`panels.${mac}`)) {
+            this.library
+                .writedp(
+                    `panels.${mac}`,
+                    undefined,
+                    this.library.cloneGenericObject(panelStateObjects._channel) as ioBroker.DeviceObject,
+                )
+                .catch(e => this.log.warn(`Writing panels.${mac} failed: ${e}`));
+        }
+        this.write(`panels.${mac}.${key}`, value, panelStateObjects[key]);
+    }
+
+    // ---------------------------------------------------------------- rooms
+
+    private async prepareRoom(
+        mac: string,
+        suggestedName: string,
+    ): Promise<{ room: string; settings: PanelSettings } | undefined> {
+        const configured = (this.adapter.config.panels ?? []).find(p => parseMacs(p.mac).has(mac))?.name?.trim();
+        const before = this.rooms.get(mac);
+        // a room once used stays, also if the name on the panel changes; the admin table has priority
+        const room = configured ? roomId(configured) : before || roomId(suggestedName) || mac;
+        const name = configured || suggestedName || room;
+        if (!room) {
+            this.log.warn(`Panel ${mac}: "${configured}" is no usable room name, the panel is not used`);
+            return undefined;
+        }
+        if (this.nodes.has(room.toLowerCase())) {
+            this.log.warn(
+                `Panel ${mac} is not used: the room "${room}" belongs to an ESPresense node. Enter another room name in the settings, or delete the objects below rooms.${room} and restart the adapter if this node no longer exists`,
+            );
+            return undefined;
+        }
+        // panels that no longer exist do not block their old name
+        const found = new Set(this.manager.found.map(p => p.mac));
+        const owner = [...this.rooms.entries()].find(
+            ([other, r]) =>
+                other !== mac &&
+                found.has(other) &&
+                r.toLowerCase() === room.toLowerCase() &&
+                this.isCurrentRoom(other, r),
+        );
+        if (owner) {
+            this.log.warn(
+                `Panel ${mac} is not used: panel ${owner[0]} already has the room "${room}". Enter a room name for each panel in the settings`,
+            );
+            return undefined;
+        }
+        this.rooms.set(mac, room);
+        this.adapter.setRoomName(room, name);
+        await this.library.writedp(`rooms.${room}`, undefined, {
+            ...(this.library.cloneGenericObject(statesObjects.rooms._channel) as ioBroker.DeviceObject),
+            common: { name },
+        });
+        if (before && before !== room) {
+            await this.moveRoom(before, room);
+        }
+        const settings = { ...defaultPanelSettings };
+        for (const { state, key } of ROOM_SETTINGS) {
+            // read the state itself: the library does not keep the value 0 over a restart
+            const value = (await this.adapter.getStateAsync(`rooms.${room}.${state}`))?.val;
+            if (typeof value === 'number' && (key !== 'absorption' || value > 0)) {
+                settings[key] = value;
+            }
+            await this.library.writedp(
+                `rooms.${room}.${state}`,
+                settings[key],
+                this.library.cloneGenericObject(statesObjects.rooms[state]) as ioBroker.StateObject,
+            );
+        }
+        return { room, settings };
+    }
+
+    /**
+     * Does a panel (still) use this room? A name from an earlier run may have been changed in the settings.
+     *
+     * @param mac the panel
+     * @param room its last room
+     * @returns true if the room is taken
+     */
+    private isCurrentRoom(mac: string, room: string): boolean {
+        const configured = (this.adapter.config.panels ?? []).find(p => parseMacs(p.mac).has(mac))?.name?.trim();
+        return !configured || roomId(configured) === room;
+    }
+
+    private async moveRoom(from: string, to: string): Promise<void> {
+        this.log.info(`Panel room ${from} is now called ${to}`);
+        for (const key of ['positionsArray', 'max_distance_ioBroker', ...ROOM_SETTINGS.map(s => s.state)] as const) {
+            const value = (await this.adapter.getStateAsync(`rooms.${from}.${key}`))?.val;
+            if (value !== undefined && value !== null) {
+                await this.library.writedp(
+                    `rooms.${to}.${key}`,
+                    value,
+                    this.library.cloneGenericObject(statesObjects.rooms[key]) as ioBroker.StateObject,
+                );
+            }
+        }
+        this.adapter.roomDB[to] = this.adapter.roomDB[from];
+        delete this.adapter.roomDB[from];
+        // another panel may have taken over the old name in the meantime
+        if (![...this.rooms.values()].includes(from)) {
+            await this.library.deleteTree(`rooms.${from}`);
+        }
+    }
+
+    isPanelRoom(room: string): boolean {
+        return this.manager.isPanelRoom(room);
+    }
+
+    /**
+     * Extra time for readings of a panel that dropped out.
+     *
+     * @param room cleaned room id
+     * @param ts time of the reading
+     * @param validMs normal validity
+     * @returns bonus in ms
+     */
+    holdBonus(room: string, ts: number, validMs: number): number {
+        return this.manager.holdBonus(room, ts, validMs);
+    }
+
+    /**
+     * Message of the first connection: device settings and the names of real nodes.
+     *
+     * @param topic the topic
+     * @param message the parsed payload
+     */
+    onNodeMessage(topic: string, message: unknown): void {
+        const [, kind, key, sub, last] = topic.split('/');
+        if (kind === 'settings' && key && sub === 'config' && last === undefined) {
+            if (this.manager.directory.set(key, message)) {
+                this.manager.devicesChanged();
+            }
+            return;
+        }
+        const node = kind === 'rooms' && last !== 'set' ? key : kind === 'devices' ? sub : undefined;
+        if (!node || node === '*' || message === '') {
+            return;
+        }
+        const room = this.library.cleandp(node, false, true);
+        if (this.nodes.has(room.toLowerCase())) {
+            return;
+        }
+        this.nodes.add(room.toLowerCase());
+        if (this.manager.releaseRoom(room)) {
+            this.log.warn(
+                `The ESPresense node "${room}" has the same name as a panel. The panel is no longer used, enter another room name in the settings`,
+            );
+        }
+    }
+
+    /**
+     * The user changed a state of a panel room.
+     *
+     * @param id state id without namespace
+     * @param value new value
+     * @returns true if the state was handled here
+     */
+    async onRoomState(id: string, value: ioBroker.StateValue): Promise<boolean> {
+        const [, room, ...rest] = id.split('.');
+        if (!id.startsWith('rooms.') || !this.isPanelRoom(room)) {
+            return false;
+        }
+        const state = rest.join('.');
+        if (state === 'positionsArray' || state === 'max_distance_ioBroker') {
+            return false;
+        }
+        const setting = ROOM_SETTINGS.find(s => s.state === state);
+        const number = Number(value);
+        if (!setting) {
+            this.log.warn(`${id} has no effect: ${room} is a panel, not an ESPresense node`);
+        } else if (value === null || !Number.isFinite(number) || (setting.key === 'absorption' && number <= 0)) {
+            this.log.warn(`${id}: ${JSON.stringify(value)} is no valid value`);
+        } else {
+            this.manager.updateSettings(room, { [setting.key]: number });
+            await this.library.writedp(id, number, undefined, true);
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- admin
+
+    /**
+     * Commands of the admin component.
+     *
+     * @param command the command
+     * @param message its data
+     * @returns the answer
+     */
+    onAdminCommand(command: string, message: unknown): unknown {
+        if (command === 'panelSearchStart') {
+            const seconds = Number((message as { seconds?: unknown } | undefined)?.seconds);
+            const error = this.manager.startSearch(
+                Number.isFinite(seconds) ? Math.min(Math.max(Math.round(seconds), 10), SEARCH_MAX_S) : 300,
+            );
+            if (error) {
+                return { error: `panelError_${error}` };
+            }
+        } else if (command === 'panelSearchStop') {
+            this.manager.stopSearch();
+        }
+        return this.manager.searchResult;
+    }
+
+    /** Room table for the admin: the configured rows plus all panels found. */
+    get roomTable(): { mac: string; name: string }[] {
+        const rows = (this.adapter.config.panels ?? []).map(p => ({ mac: p.mac, name: p.name }));
+        for (const panel of this.manager.found) {
+            if (!rows.some(r => parseMacs(r.mac).has(panel.mac))) {
+                rows.push({ mac: panel.mac, name: panel.name || panel.room });
+            }
+        }
+        return rows;
+    }
+
+    destroy(): void {
+        this.unload = true;
+        if (this.timer) {
+            this.adapter.clearInterval(this.timer);
+        }
+        // the panels must not go on reporting everything
+        this.manager.stopSearch();
+        this.connection?.destroy();
+    }
+}
