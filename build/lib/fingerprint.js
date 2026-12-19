@@ -1,0 +1,251 @@
+"use strict";
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
+var fingerprint_exports = {};
+__export(fingerprint_exports, {
+  FingerprintModel: () => FingerprintModel,
+  MIN_POINTS: () => MIN_POINTS,
+  MIN_RECEIVERS: () => MIN_RECEIVERS,
+  MIN_ROOMS: () => MIN_ROOMS,
+  trustOf: () => trustOf
+});
+module.exports = __toCommonJS(fingerprint_exports);
+const SIGMA_DB = 5;
+const OFFSET_SIGMA_DB = 5;
+const OFFSET_MAX_DB = 10;
+const MAX_DEVIATION = 3;
+const FLOOR_MIN = -95;
+const FLOOR_MAX = -70;
+const MIN_RECEIVERS = 3;
+const MIN_HEARD = 2;
+const MIN_POINTS = 3;
+const MIN_ROOMS = 2;
+const DEVIATION_GOOD = 1.1;
+const DEVIATION_BAD = 1.7;
+const STEPS = [0.25, 0.5, 0.75];
+const MAX_SPAN = 6;
+const PRIOR = 1;
+const SHARPNESS = 2;
+function trustOf(deviation) {
+  return Math.min(Math.max((DEVIATION_BAD - deviation) / (DEVIATION_BAD - DEVIATION_GOOD), 0), 1);
+}
+class FingerprintModel {
+  constructor(points) {
+    this.points = points;
+    this.receivers = [...new Set(points.flatMap((p) => Object.keys(p.signals)))].sort();
+    this.usable = points.length >= MIN_POINTS && new Set(points.map((p) => p.room)).size >= MIN_ROOMS;
+    this.floors = this.receivers.map((r) => {
+      const values = points.flatMap((p) => {
+        var _a;
+        return ((_a = p.signals[r]) == null ? void 0 : _a.heard) ? [p.signals[r].rssi] : [];
+      });
+      return Math.min(Math.max(values.length ? Math.min(...values) : FLOOR_MIN, FLOOR_MIN), FLOOR_MAX);
+    });
+    const single = points.map((p) => ({
+      room: p.room,
+      x: p.x,
+      y: p.y,
+      rssi: this.receivers.map((r) => {
+        const s = p.signals[r];
+        return s === void 0 ? void 0 : s.heard ? s.rssi : NaN;
+      }),
+      variance: this.receivers.map((r) => {
+        const s = p.signals[r];
+        return (s == null ? void 0 : s.heard) ? s.sd ** 2 / Math.max(s.n, 1) : 0;
+      }),
+      parts: [[p, 1]]
+    }));
+    this.references.push(...single);
+    for (let i = 0; i < single.length; i++) {
+      for (let j = i + 1; j < single.length; j++) {
+        const [a, b] = [single[i], single[j]];
+        if (a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
+          this.references.push(...STEPS.map((share) => this.between(a, b, share)));
+        }
+      }
+    }
+  }
+  receivers;
+  floors;
+  references = [];
+  /** enough points and rooms */
+  usable;
+  between(a, b, share) {
+    const mix = (u, v) => u + (v - u) * share;
+    return {
+      room: a.room,
+      x: mix(a.x, b.x),
+      y: mix(a.y, b.y),
+      rssi: a.rssi.map((u, r) => {
+        const v = b.rssi[r];
+        if (u === void 0 || v === void 0) {
+          return void 0;
+        }
+        if (Number.isNaN(u) && Number.isNaN(v)) {
+          return NaN;
+        }
+        const floor = this.floors[r] - 1;
+        const value = mix(Number.isNaN(u) ? floor : u, Number.isNaN(v) ? floor : v);
+        return value <= this.floors[r] ? NaN : value;
+      }),
+      variance: a.variance.map((u, r) => mix(u, b.variance[r])),
+      parts: [
+        [a.parts[0][0], 1 - share],
+        [b.parts[0][0], share]
+      ]
+    };
+  }
+  /**
+   * Deviation of the current signals from a reference, with the common offset that fits best.
+   *
+   * @param reference the place
+   * @param live current signals per receiver index, as in Reference
+   * @returns deviation and number of compared receivers
+   */
+  compare(reference, live) {
+    const heard = [];
+    const oneSided = [];
+    let used = 0;
+    for (let r = 0; r < live.length; r++) {
+      const [now, then] = [live[r], reference.rssi[r]];
+      if (now === void 0 || then === void 0) {
+        continue;
+      }
+      used++;
+      if (!Number.isNaN(now) && !Number.isNaN(then)) {
+        heard.push({ diff: now - then, weight: 1 / (SIGMA_DB ** 2 + reference.variance[r]) });
+      } else if (!Number.isNaN(now)) {
+        oneSided.push([now, this.floors[r], 1]);
+      } else if (!Number.isNaN(then)) {
+        oneSided.push([then, this.floors[r], -1]);
+      }
+    }
+    const cost = (offset) => {
+      let sum = 0;
+      for (const { diff, weight } of heard) {
+        sum += Math.min((diff - offset) ** 2 * weight, MAX_DEVIATION ** 2);
+      }
+      for (const [value, floor, sign] of oneSided) {
+        const above = Math.max(value - sign * offset - floor, 0);
+        sum += Math.min((above / SIGMA_DB) ** 2, MAX_DEVIATION ** 2);
+      }
+      return sum + (offset / OFFSET_SIGMA_DB) ** 2;
+    };
+    let best = cost(0);
+    for (let offset = 1; offset <= OFFSET_MAX_DB; offset++) {
+      best = Math.min(best, cost(offset), cost(-offset));
+    }
+    return { deviation: Math.sqrt((best + PRIOR) / (used + PRIOR)), used };
+  }
+  /**
+   * Compare the current signals with all learned points.
+   *
+   * @param signals current signals; receivers that are offline must be missing
+   * @param exclude leave out this point (and what is interpolated from it)
+   * @returns undefined if there is not enough to compare
+   */
+  match(signals, exclude) {
+    const live = this.receivers.map((r) => {
+      const s = signals[r];
+      return s === void 0 ? void 0 : s.heard ? s.rssi : NaN;
+    });
+    const known = live.filter((v) => v !== void 0);
+    if (!this.usable || known.length < MIN_RECEIVERS || known.filter((v) => !Number.isNaN(v)).length < MIN_HEARD) {
+      return void 0;
+    }
+    const all = [];
+    let receivers = 0;
+    for (const reference of this.references) {
+      if (exclude !== void 0 && reference.parts.some(([p]) => p.id === exclude)) {
+        continue;
+      }
+      const { deviation, used } = this.compare(reference, live);
+      if (used >= MIN_RECEIVERS) {
+        receivers = Math.max(receivers, used);
+        all.push({ reference, deviation });
+      }
+    }
+    if (!all.length) {
+      return void 0;
+    }
+    all.sort((a, b) => a.deviation - b.deviation);
+    const rooms = [];
+    for (const { reference, deviation } of all) {
+      if (!rooms.some((r) => r.room === reference.room)) {
+        rooms.push({ room: reference.room, deviation });
+      }
+    }
+    return { rooms, receivers, estimate: (room) => this.estimate(all, room, receivers) };
+  }
+  /**
+   * Position inside a room: mean of its learned and interpolated points, weighted by how well they fit.
+   *
+   * @param all references with their deviation, best first
+   * @param room the room
+   * @param receivers number of compared receivers
+   * @returns position and expected deviation
+   */
+  estimate(all, room, receivers) {
+    const candidates = all.filter((a) => a.reference.room === room);
+    if (!candidates.length) {
+      return void 0;
+    }
+    const best = candidates[0].deviation;
+    const evidence = receivers * SHARPNESS;
+    const weights = candidates.map((c) => Math.exp(-evidence * (c.deviation ** 2 - best ** 2) / 2));
+    const total = weights.reduce((sum2, w) => sum2 + w, 0);
+    const mean = (value) => candidates.reduce((sum2, c, i) => sum2 + weights[i] * value(c.reference), 0) / total;
+    const x = mean((r) => r.x);
+    const y = mean((r) => r.y);
+    let spread = 0;
+    let sum = 0;
+    for (const { reference, deviation } of all) {
+      const weight = Math.exp(-evidence * (deviation ** 2 - best ** 2) / 2);
+      spread += weight * ((reference.x - x) ** 2 + (reference.y - y) ** 2);
+      sum += weight;
+    }
+    const shares = /* @__PURE__ */ new Map();
+    candidates.forEach(({ reference, deviation }, i) => {
+      var _a;
+      for (const [point, share] of reference.parts) {
+        const entry = (_a = shares.get(point)) != null ? _a : { point, deviation, weight: 0 };
+        if (reference.parts.length === 1) {
+          entry.deviation = deviation;
+        }
+        entry.weight += share * weights[i] / total;
+        shares.set(point, entry);
+      }
+    });
+    return {
+      x,
+      y,
+      uncertainty: Math.sqrt(spread / sum + 1),
+      deviation: best,
+      points: [...shares.values()].sort((a, b) => b.weight - a.weight)
+    };
+  }
+}
+// Annotate the CommonJS export names for ESM import in node:
+0 && (module.exports = {
+  FingerprintModel,
+  MIN_POINTS,
+  MIN_RECEIVERS,
+  MIN_ROOMS,
+  trustOf
+});
+//# sourceMappingURL=fingerprint.js.map

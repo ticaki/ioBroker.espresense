@@ -109,7 +109,7 @@ class PanelBridge extends import_library.BaseClass {
         emit: (topic, message) => {
           adapter.handleMessage(topic, message, true, true).catch((e) => this.log.error(`handleMessage ${topic}: ${e}`));
         },
-        calibrationValue: (device, room, rssi, n) => adapter.addCalibrationValue(device, room, rssi, n),
+        value: (device, room, value) => adapter.onPanelValue(device, room, value),
         prepareRoom: (mac, name) => this.prepareRoom(mac, name),
         setPanelState: (mac, key, value) => this.writePanelState(mac, key, value),
         saveEpoch: (epoch) => {
@@ -131,7 +131,7 @@ class PanelBridge extends import_library.BaseClass {
     const panelRooms = new Set([...this.rooms.values()].map((r) => r.toLowerCase()));
     for (const id of Object.keys(this.library.getStates("^rooms\\."))) {
       const room = (_d = id.split(".")[1]) == null ? void 0 : _d.toLowerCase();
-      if (room && !panelRooms.has(room)) {
+      if (room && !panelRooms.has(room) && !adapter.learning.isStandalone(id.split(".")[1])) {
         this.nodes.add(room);
       }
     }
@@ -238,6 +238,7 @@ class PanelBridge extends import_library.BaseClass {
       return void 0;
     }
     this.rooms.set(mac, room);
+    await this.adapter.receiverAppeared(room);
     this.adapter.setRoomName(room, name);
     await this.library.writedp(`rooms.${room}`, void 0, {
       ...this.library.cloneGenericObject(import_definition.statesObjects.rooms._channel),
@@ -287,12 +288,23 @@ class PanelBridge extends import_library.BaseClass {
     }
     this.adapter.roomDB[to] = this.adapter.roomDB[from];
     delete this.adapter.roomDB[from];
+    this.adapter.learning.renameReceiver(from, to);
     if (![...this.rooms.values()].includes(from)) {
       await this.library.deleteTree(`rooms.${from}`);
     }
   }
   isPanelRoom(room) {
     return this.manager.isPanelRoom(room);
+  }
+  isScanning(room) {
+    return this.manager.isScanning(room);
+  }
+  /** Rooms of all panels in use. */
+  get panelRooms() {
+    return this.manager.rooms;
+  }
+  rxOffset(room) {
+    return this.manager.rxOffset(room);
   }
   /**
    * Extra time for readings of a panel that dropped out.

@@ -77,6 +77,8 @@ class Panel {
   lastMessage = 0;
   infoRequested = 0;
   up;
+  /** the scanner is running, as far as the panel reported it */
+  scanning;
   /** readings before `since` stay valid until `until` */
   hold;
   confirmed = false;
@@ -446,6 +448,7 @@ class PanelManager {
       panel.up = up;
     }
     const on = message.on === 1;
+    panel.scanning = on;
     this.host.setPanelState(panel.mac, "scanning", on);
     this.host.setPanelState(panel.mac, "lost", (_a = num(message.lost)) != null ? _a : 0);
     this.host.emit(`espresense/rooms/${panel.room}/telemetry`, {
@@ -783,7 +786,13 @@ class PanelManager {
     series.n += sample.n;
     series.pending = true;
     series.filter.add(sample);
-    this.host.calibrationValue(identity.id, (_a = panel.room) != null ? _a : "", sample.rssi + panel.settings.rxOffset, sample.n);
+    this.host.value(identity.id, (_a = panel.room) != null ? _a : "", {
+      raw: sample.rssi,
+      rssi: sample.rssi + panel.settings.rxOffset,
+      n: sample.n,
+      t: sample.t,
+      rssi1m: identity.rssi1m
+    });
     this.report(panel, identity.id, series);
   }
   report(panel, id, series) {
@@ -842,6 +851,30 @@ class PanelManager {
       panel.settings = { ...panel.settings, ...change };
     }
     return !!panel;
+  }
+  /**
+   * Offset of a panel.
+   *
+   * @param room cleaned room id
+   * @returns the offset, undefined if the room is no panel
+   */
+  rxOffset(room) {
+    var _a;
+    return (_a = [...this.panels.values()].find((p) => p.room === room)) == null ? void 0 : _a.settings.rxOffset;
+  }
+  /**
+   * Would this panel hear a device?
+   *
+   * @param room cleaned room id
+   * @returns false if its scanner is switched off
+   */
+  isScanning(room) {
+    var _a;
+    return ((_a = [...this.panels.values()].find((p) => p.room === room)) == null ? void 0 : _a.scanning) !== false;
+  }
+  /** Rooms of all panels in use. */
+  get rooms() {
+    return [...this.panels.values()].map((p) => p.room).filter((r) => r !== void 0);
   }
   isPanelRoom(room) {
     return [...this.panels.values()].some((p) => p.room === room);
