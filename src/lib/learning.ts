@@ -11,6 +11,7 @@ import {
     MIN_ROOMS,
     trustOf,
     type Estimate,
+    type FingerprintResult,
     type LearnedPoint,
     type Signals,
 } from './fingerprint';
@@ -566,7 +567,7 @@ export class Learning {
             learned: state.learned,
             trust: state.trust,
             ...positionOf(state.estimate),
-            rooms: result?.rooms.slice(0, 4).map(r => ({ room: r.room, fit: Math.round(trustOf(r.deviation) * 100) })),
+            rooms: result && shares(result),
             points: state.estimate?.points.slice(0, 4).map(p => p.point.id),
         };
     }
@@ -852,6 +853,21 @@ export class Learning {
             error: errors.length ? errors[errors.length >> 1] : undefined,
         };
     }
+}
+
+/**
+ * Best rooms for the admin: how likely they are compared with each other, all low if none fits.
+ *
+ * @param result the comparison
+ * @returns room and share in percent
+ */
+function shares(result: FingerprintResult): { room: string; fit: number }[] {
+    const best = result.rooms[0].deviation;
+    const weights = result.rooms.map(r => Math.exp(-result.receivers * (r.deviation ** 2 - best ** 2)));
+    const total = weights.reduce((sum, w) => sum + w, 0);
+    return result.rooms
+        .slice(0, 4)
+        .map((r, i) => ({ room: r.room, fit: Math.round((100 * trustOf(best) * weights[i]) / total) }));
 }
 
 /**
