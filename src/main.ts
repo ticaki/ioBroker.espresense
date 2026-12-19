@@ -439,7 +439,12 @@ export class Espresense extends utils.Adapter {
 
     private createHouse(): HouseSource {
         return new HouseSource({
-            log: this.log,
+            // the logger does not exist yet when the adapter object is created
+            log: {
+                debug: t => this.log.debug(t),
+                info: t => this.log.info(t),
+                warn: t => this.log.warn(t),
+            },
             projects: async () => {
                 const prefix = 'system.adapter.home3d.';
                 const instances = await this.getObjectViewAsync('system', 'instance', {

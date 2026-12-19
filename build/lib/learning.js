@@ -25,6 +25,7 @@ __export(learning_exports, {
 });
 module.exports = __toCommonJS(learning_exports);
 var import_fingerprint = require("./fingerprint");
+var import_house_plan = require("./house-plan");
 var import_learned_room = require("./learned-room");
 var import_room_assignment = require("./room-assignment");
 var import_rssi_filter = require("./rssi-filter");
@@ -38,6 +39,11 @@ const FEW_PACKETS_SD = 5;
 const MOVED_DB = 8;
 const GOOD_PACKETS = 4;
 const NARROW = 1.15;
+const SMALL_AREA = 1.5;
+function sameName(room, other) {
+  const words = (v) => v.toLowerCase().replace(/ae/g, "\xE4").replace(/oe/g, "\xF6").replace(/ue/g, "\xFC").split(/[^\p{L}\p{N}]+/u).filter((w) => w && w !== "nspanel");
+  return words(room).join(" ") === words(other).join(" ");
+}
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const coordinate = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e3 ? Math.round(v * 100) / 100 : void 0;
 const text = (v) => typeof v === "string" ? v.trim().slice(0, 100) : "";
@@ -58,7 +64,8 @@ function parseLearnData(raw) {
         name: text(r.name) || text(r.id),
         receiver: r.receiver === true,
         size: SIZES.includes(r.size) ? r.size : "medium",
-        target: Math.min(Math.max(Math.round(Number(r.target)) || 0, 0), MAX_TARGET)
+        target: Math.min(Math.max(Math.round(Number(r.target)) || 0, 0), MAX_TARGET),
+        ...text(r.planRoom) ? { planRoom: text(r.planRoom) } : {}
       });
     }
   }
@@ -164,6 +171,8 @@ class Learning {
   watched;
   revision = 1;
   ready = false;
+  /** rooms of the floor plan for the admin, valid for one revision */
+  planRoomCache;
   /**
    * Take over the stored data.
    *
@@ -182,6 +191,7 @@ class Learning {
         `${this.data.points.length} learned points in ${new Set(this.data.points.map((p) => p.room)).size} rooms, ${this.active ? "used for rooms and positions" : "not used"}`
       );
     }
+    this.houseChanged();
   }
   /** Learned points decide on rooms and positions. */
   get active() {
@@ -243,7 +253,13 @@ class Learning {
       room = new import_learned_room.LearnedRoom(this.options);
       this.rooms.set(device, room);
     }
-    return room.update(byDistance, this.model.match(this.tracker.signals(device)), this.host.now());
+    const state = room.update(byDistance, this.model.match(this.tracker.signals(device)), this.host.now());
+    const planRoom = state.estimate && this.planRoomOf(state.room);
+    if (state.estimate && planRoom) {
+      const [x, y] = (0, import_house_plan.clampIntoRoom)([state.estimate.x, state.estimate.y], planRoom);
+      return { ...state, estimate: { ...state.estimate, x, y } };
+    }
+    return state;
   }
   /**
    * Forget a device that is gone.
@@ -375,6 +391,104 @@ class Learning {
     }
     return error ? { error: `learnError_${error}` } : this.status(msg);
   }
+  // ---------------------------------------------------------------- floor plan
+  /**
+   * The learned room in the floor plan.
+   *
+   * @param id room id
+   * @returns the room of the plan, if both are known
+   */
+  planRoomOf(id) {
+    var _a, _b;
+    const planRoom = (_a = this.data.rooms.find((r) => r.id === id)) == null ? void 0 : _a.planRoom;
+    return planRoom === void 0 ? void 0 : (_b = this.host.house()) == null ? void 0 : _b.rooms.find((r) => r.id === planRoom);
+  }
+  /** The floor plan or its place changed: connect the rooms that are the same. */
+  houseChanged() {
+    var _a;
+    const house = this.host.house();
+    this.revision++;
+    if (!house || !this.ready) {
+      return;
+    }
+    let changed = false;
+    const proposals = this.receiversInPlan(house);
+    for (const room of this.data.rooms) {
+      if (house.rooms.some((r) => r.id === room.planRoom)) {
+        continue;
+      }
+      const own = this.data.points.filter((p) => p.room === room.id);
+      const votes = house.rooms.filter((r) => !this.data.rooms.some((o) => o.planRoom === r.id)).map((r) => ({ r, votes: own.filter((p) => (0, import_house_plan.roomAt)(house, [p.x, p.y]) === r).length })).sort((a, b) => b.votes - a.votes);
+      const found = votes[0] && votes[0].votes * 2 > own.length ? votes[0].r : (_a = votes.find(({ r }) => sameName(r.name, room.name) || proposals.get(r.id) === room.id)) == null ? void 0 : _a.r;
+      if (found) {
+        room.planRoom = found.id;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.store(false);
+    }
+  }
+  /**
+   * Receiver of every room: the one with the same name, otherwise one that hangs in it.
+   *
+   * @param house the plan
+   * @returns room of the plan -> receiver
+   */
+  receiversInPlan(house) {
+    const result = /* @__PURE__ */ new Map();
+    const receivers = this.host.receivers();
+    const free = (id) => ![...result.values()].includes(id);
+    for (const room of house.rooms) {
+      const found = receivers.find((r) => free(r.id) && (sameName(room.name, r.name) || sameName(room.name, r.id)));
+      if (found) {
+        result.set(room.id, found.id);
+      }
+    }
+    for (const receiver of receivers) {
+      const room = receiver.position && (0, import_house_plan.roomAt)(house, receiver.position);
+      if (room && free(receiver.id) && !result.has(room.id)) {
+        result.set(room.id, receiver.id);
+      }
+    }
+    return result;
+  }
+  /** Rooms of the floor plan with everything the guided way needs. */
+  planRooms() {
+    var _a;
+    const house = this.host.house();
+    if (!house) {
+      return void 0;
+    }
+    if (((_a = this.planRoomCache) == null ? void 0 : _a.revision) !== this.revision) {
+      const proposals = this.receiversInPlan(house);
+      const positions = this.host.receivers();
+      this.planRoomCache = {
+        revision: this.revision,
+        rooms: house.rooms.map((r) => {
+          const learned = this.data.rooms.find((l) => l.planRoom === r.id);
+          const own = learned ? this.data.points.filter((p) => p.room === learned.id) : [];
+          const proposal = proposals.get(r.id);
+          return {
+            id: r.id,
+            name: r.name,
+            area: round1(r.area),
+            points: (0, import_house_plan.pointsForArea)(r.area),
+            small: r.area < SMALL_AREA,
+            room: learned == null ? void 0 : learned.id,
+            receiver: this.data.rooms.some((l) => l.id === proposal) ? void 0 : proposal,
+            receivers: positions.filter((p) => p.position && (0, import_house_plan.roomAt)(house, p.position) === r).map((p) => p.id),
+            places: learned ? (0, import_house_plan.suggestPlaces)(
+              r,
+              Math.max(learned.target - own.length, 1),
+              own.map((p) => [p.x, p.y])
+            ) : []
+          };
+        })
+      };
+    }
+    return this.planRoomCache.rooms;
+  }
   status(msg) {
     const now = this.host.now();
     const { data, recording } = this;
@@ -417,7 +531,8 @@ class Learning {
           rssi: (s == null ? void 0 : s.heard) ? Math.round(s.rssi) : void 0
         };
       }),
-      live: device && msg.live === true ? this.live(device) : void 0
+      live: device && msg.live === true ? this.live(device) : void 0,
+      planRooms: this.planRooms()
     };
   }
   live(device) {
@@ -452,6 +567,7 @@ class Learning {
     return void 0;
   }
   saveRoom(msg) {
+    var _a;
     const name = text(msg.name);
     const size = SIZES.includes(msg.size) ? msg.size : void 0;
     const target = Number.isFinite(msg.target) ? Math.min(Math.max(Math.round(msg.target), 0), MAX_TARGET) : void 0;
@@ -474,6 +590,15 @@ class Learning {
       return "tooMany";
     }
     const room = { id, name: name || id, receiver: true, size: size != null ? size : "medium", target: target != null ? target : 3 };
+    const planRoom = (_a = this.host.house()) == null ? void 0 : _a.rooms.find((r) => r.id === msg.planRoom);
+    if (planRoom) {
+      if (this.data.rooms.some((r) => r.planRoom === planRoom.id)) {
+        return "roomExists";
+      }
+      room.planRoom = planRoom.id;
+      room.target = (0, import_house_plan.pointsForArea)(planRoom.area);
+      room.size = room.target < 3 ? "small" : room.target < 5 ? "medium" : "large";
+    }
     if (id) {
       if (![...this.tracker.receiverIds, ...this.host.roomIds()].includes(id)) {
         return "noRoom";
@@ -576,6 +701,7 @@ class Learning {
   }
   // ---------------------------------------------------------------- recording
   start(msg) {
+    var _a, _b;
     if (this.recording) {
       return "busy";
     }
@@ -589,9 +715,14 @@ class Learning {
     }
     const x = old ? old.x : coordinate(msg.x);
     const y = old ? old.y : coordinate(msg.y);
-    const room = old ? old.room : text(msg.room);
+    let room = old ? old.room : text(msg.room);
     if (x === void 0 || y === void 0) {
       return "invalid";
+    }
+    const house = old ? void 0 : this.host.house();
+    const planRoom = house && (0, import_house_plan.roomAt)(house, [x, y]);
+    if (planRoom) {
+      room = (_b = (_a = this.data.rooms.find((r) => r.planRoom === planRoom.id)) == null ? void 0 : _a.id) != null ? _b : room;
     }
     if (!this.data.rooms.some((r) => r.id === room)) {
       return "noRoom";

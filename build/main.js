@@ -45,10 +45,14 @@ var import_panel_bridge = require("./lib/panel-bridge.js");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
 var import_signal_tracker = require("./lib/signal-tracker.js");
+var import_json_file = require("./lib/json-file.js");
+var import_house_plan = require("./lib/house-plan.js");
+var import_house_source = require("./lib/house-source.js");
 const RESTART_BONUS_MS = 15e3;
-const LEARN_FILE = "learning/points.json";
-const LEARN_BACKUP = "learning/points.bak.json";
-const LEARN_BROKEN = "learning/points.broken.json";
+const LEARN_FILE = "learning/points";
+const HOUSE_FILE = "floorplan/house";
+const HOUSE_REFRESH_MS = 10 * 6e4;
+const HOME3D_FILE = "data.json";
 const OCCUPANCY_RESET_MS = 6e4;
 class Espresense extends utils.Adapter {
   library;
@@ -79,8 +83,11 @@ class Espresense extends utils.Adapter {
   signalTracker;
   /** Last decision of the learned points per cleaned device id, only while they are used. */
   learnedStates = /* @__PURE__ */ Object.create(null);
-  /** Learned data to be written, and the text written last. */
-  learnSave = { busy: false };
+  learnFile;
+  houseFile;
+  /** Floor plan of home3d, if one was chosen */
+  house;
+  houseWatched;
   /** Room assignment per cleaned device id. */
   roomAssignments = /* @__PURE__ */ Object.create(null);
   /** Latest distance per room (node), per cleaned device id. Kept in memory: the garbage collector resets the states. */
@@ -104,10 +111,14 @@ class Espresense extends utils.Adapter {
     });
     this.library = new import_library.Library(this);
     this.calibrations = this.createCalibrations();
+    this.learnFile = new import_json_file.JsonFile(this, LEARN_FILE);
+    this.houseFile = new import_json_file.JsonFile(this, HOUSE_FILE);
+    this.house = this.createHouse();
     [this.learning, this.signalTracker] = this.createLearning();
     this.on("ready", this.onReady.bind(this));
     this.on("stateChange", this.onStateChange.bind(this));
     this.on("message", this.onMessage.bind(this));
+    this.on("fileChange", this.onFileChange.bind(this));
     this.on("unload", this.onUnload.bind(this));
   }
   /**
@@ -237,6 +248,7 @@ class Espresense extends utils.Adapter {
       }
     }
     this.log.debug(`Rooms: ${JSON.stringify(rooms)}`);
+    await this.loadHouse();
     await this.loadLearning();
     if (this.config.MQTTUseServer) {
       const port = this.config.MQTTServerPort;
@@ -365,7 +377,9 @@ class Espresense extends utils.Adapter {
         later: (callback, ms) => {
           this.setTimeout(callback, ms);
         },
-        save: (data) => this.saveLearning(data),
+        save: (data) => this.learnFile.save(data),
+        house: () => this.house.house,
+        receivers: () => this.receiverInfos(),
         roomId: import_panel_bridge.roomId,
         roomIds: () => [
           ...new Set(Object.keys(this.library.getStates("^rooms\\.")).map((id) => id.split(".")[1]))
@@ -392,30 +406,9 @@ class Espresense extends utils.Adapter {
     return [learning, tracker];
   }
   async loadLearning() {
-    var _a, _b, _c;
     let data;
-    let broken;
     try {
-      for (const file of [LEARN_FILE, LEARN_BACKUP]) {
-        if (!await this.fileExistsAsync(this.namespace, file)) {
-          continue;
-        }
-        const text = (_c = (_b = (_a = await this.readFileAsync(this.namespace, file)) == null ? void 0 : _a.file) == null ? void 0 : _b.toString()) != null ? _c : "";
-        try {
-          data = (0, import_learning.parseLearnData)(JSON.parse(text));
-        } catch {
-          data = void 0;
-        }
-        if (data) {
-          this.learnSave.last = text;
-          break;
-        }
-        broken != null ? broken : broken = text;
-        this.log.warn(`The learned points in ${file} cannot be read`);
-      }
-      if (broken !== void 0) {
-        await this.writeFileAsync(this.namespace, LEARN_BROKEN, broken);
-      }
+      data = await this.learnFile.load(import_learning.parseLearnData);
     } catch (e) {
       this.log.error(`Loading the learned points failed, learning is not available: ${(e == null ? void 0 : e.message) || e}`);
       return;
@@ -427,30 +420,98 @@ class Espresense extends utils.Adapter {
       }
     }
   }
-  /**
-   * Store the learned points, one write after the other.
-   *
-   * @param data all data
-   */
-  saveLearning(data) {
-    this.learnSave.next = JSON.stringify(data);
-    if (this.learnSave.busy) {
-      return;
-    }
-    this.learnSave.busy = true;
-    const write = async () => {
-      while (this.learnSave.next !== void 0) {
-        const text = this.learnSave.next;
-        this.learnSave.next = void 0;
-        if (this.learnSave.last !== void 0) {
-          await this.writeFileAsync(this.namespace, LEARN_BACKUP, this.learnSave.last);
+  createHouse() {
+    return new import_house_source.HouseSource({
+      // the logger does not exist yet when the adapter object is created
+      log: {
+        debug: (t) => this.log.debug(t),
+        info: (t) => this.log.info(t),
+        warn: (t) => this.log.warn(t)
+      },
+      projects: async () => {
+        const prefix = "system.adapter.home3d.";
+        const instances = await this.getObjectViewAsync("system", "instance", {
+          startkey: prefix,
+          endkey: `${prefix}\u9999`
+        });
+        const result = [];
+        for (const { id } of instances.rows) {
+          const instance = id.slice("system.adapter.".length);
+          const entries = await this.readDirAsync(instance, "").catch(() => []);
+          for (const entry of entries.filter((e) => e.isDir)) {
+            if (await this.fileExistsAsync(instance, `${entry.file}/${HOME3D_FILE}`)) {
+              result.push({ instance, project: entry.file });
+            }
+          }
         }
-        await this.writeFileAsync(this.namespace, LEARN_FILE, text);
-        this.learnSave.last = text;
+        return result;
+      },
+      read: async (instance, project) => {
+        var _a, _b, _c;
+        const file = `${project}/${HOME3D_FILE}`;
+        if (!await this.fileExistsAsync(instance, file)) {
+          return void 0;
+        }
+        return (_c = (_b = (_a = await this.readFileAsync(instance, file)) == null ? void 0 : _a.file) == null ? void 0 : _b.toString()) != null ? _c : "";
+      },
+      watch: (source) => {
+        this.watchHouse(source && { instance: source.instance, file: `${source.project}/${HOME3D_FILE}` });
+      },
+      save: (data) => this.houseFile.save(data),
+      changed: () => {
+        this.learning.houseChanged();
+        this.updateAllRooms().catch((e) => this.log.warn(`Room update failed: ${e}`));
+      }
+    });
+  }
+  watchHouse(next) {
+    const before = this.houseWatched;
+    this.houseWatched = next;
+    const apply = async () => {
+      if (before) {
+        await this.unsubscribeForeignFiles(before.instance, before.file);
+      }
+      if (next) {
+        await this.subscribeForeignFiles(next.instance, next.file);
       }
     };
-    write().catch((e) => this.log.error(`Storing the learned points failed: ${e}`)).finally(() => {
-      this.learnSave.busy = false;
+    apply().catch((e) => this.log.debug(`Watching the files of home3d failed: ${e}`));
+  }
+  refreshHouse() {
+    this.house.refresh().catch((e) => this.log.warn(`Reading the floor plan failed: ${e}`));
+  }
+  /**
+   * A file of another instance changed. Only the plan of home3d is subscribed.
+   *
+   * @param id instance
+   * @param fileName path
+   */
+  onFileChange(id, fileName) {
+    var _a;
+    if (id === ((_a = this.houseWatched) == null ? void 0 : _a.instance) && fileName === this.houseWatched.file) {
+      this.refreshHouse();
+    }
+  }
+  async loadHouse() {
+    var _a;
+    try {
+      await this.house.load((_a = await this.houseFile.load(import_house_source.parseHouseData)) != null ? _a : { version: 1 });
+    } catch (e) {
+      this.log.error(`Loading the floor plan failed: ${(e == null ? void 0 : e.message) || e}`);
+      return;
+    }
+    this.setInterval(() => this.refreshHouse(), HOUSE_REFRESH_MS);
+  }
+  /** Names and positions of the receivers, to find their rooms in the floor plan */
+  receiverInfos() {
+    return this.signalTracker.receiverIds.map((id) => {
+      const p = this.roomDB[id];
+      const position = Array.isArray(p) && p.length >= 2 ? [Number(p[0]), Number(p[1])] : void 0;
+      return {
+        id,
+        name: this.namedDevices[id] || id,
+        ...(position == null ? void 0 : position.every((v) => Number.isFinite(v))) ? { position: [...position] } : {}
+      };
     });
   }
   /**
@@ -1247,7 +1308,12 @@ class Espresense extends utils.Adapter {
     if (!raw) {
       return;
     }
-    const position = filter.filter.update(raw.position, raw.quality, now).map((v) => Math.round(v * 100) / 100);
+    const smoothed = filter.filter.update(raw.position, raw.quality, now);
+    const planRoom = learnedRoom && this.learning.planRoomOf(learnedRoom);
+    if (planRoom) {
+      [smoothed[0], smoothed[1]] = (0, import_house_plan.clampIntoRoom)([smoothed[0], smoothed[1]], planRoom);
+    }
+    const position = smoothed.map((v) => Math.round(v * 100) / 100);
     this.log.debug(
       `Position ${device}: raw ${JSON.stringify(raw.position.map((v) => Math.round(v * 100) / 100))} filtered ${JSON.stringify(position)} ${(learned == null ? void 0 : learned.estimate) ? `learned points ${Math.round(trust * 100)} %, \xB1${raw.quality.toFixed(2)} m` : ""}${byDistance ? `rmse ${byDistance.rmse.toFixed(2)} (${byDistance.used} nodes${byDistance.planar ? ", 2D" : ""})` : ""}`
     );
@@ -1473,6 +1539,14 @@ class Espresense extends utils.Adapter {
    */
   onMessage(obj) {
     if (typeof obj === "object" && obj.message) {
+      if (/^house[A-Z]/.test(obj.command)) {
+        this.house.command(obj.command, obj.message).then((answer) => {
+          if (obj.callback) {
+            this.sendTo(obj.from, obj.command, answer, obj.callback);
+          }
+        }).catch((e) => this.log.warn(`${obj.command}: ${e}`));
+        return;
+      }
       if (/^(learn|calibrate)[A-Z]/.test(obj.command)) {
         try {
           this.onLearnMessage(obj);

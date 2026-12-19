@@ -20,6 +20,33 @@ const PLACES = {
     bad: [-73, -60, -84, -90],
 };
 
+/** Plan in the format of home3d: hallway and bathroom, made up for the test */
+const plan = bathroom => ({
+    version: 2,
+    plans: {
+        main: {
+            id: 'main',
+            name: null,
+            building: {
+                version: 1,
+                settings: { wall_exterior: 0.3, wall_interior: 0.1 },
+                floors: [
+                    {
+                        id: 'eg',
+                        name: 'EG',
+                        rooms: [
+                            { id: 'f', name: 'Flur', points: [[0, 0], [4, 0], [4, 8], [0, 8]] },
+                            { id: 'b', name: bathroom, points: [[4, 0], [8, 0], [8, 8], [4, 8]] },
+                        ],
+                        openings: [],
+                        furniture: [],
+                    },
+                ],
+            },
+        },
+    },
+});
+
 /**
  * Learned points as they are stored, without the one minute per point.
  *
@@ -128,6 +155,9 @@ function learnSuite(suite, name, options, defineTests) {
             // the test directory is kept between two runs
             await ctx.harness.objects.unlinkAsync(NS, 'learning/points.json').catch(() => {});
             await ctx.harness.objects.unlinkAsync(NS, 'learning/points.bak.json').catch(() => {});
+            await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.json').catch(() => {});
+            await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.bak.json').catch(() => {});
+            await ctx.harness.objects.delObjectAsync('system.adapter.home3d.0').catch(() => {});
             if (options.data) {
                 await ctx.harness.objects.setObjectAsync(NS, { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
                 await ctx.harness.objects.writeFileAsync(NS, 'learning/points.json', JSON.stringify(options.data));
@@ -176,6 +206,34 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await ctx.file()).to.equal(undefined);
                 expect((await ctx.ids('')).filter(id => /learn/i.test(id))).to.deep.equal([]);
                 expect(ctx.logs().filter(l => /learn/i.test(l))).to.deep.equal([]);
+            });
+
+            it('floor plan of home3d: choose, place, follow changes, keep the last one', async function () {
+                this.timeout(60000);
+                const db = ctx.harness.objects;
+                const source = { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'eg' };
+                const write = text => db.writeFileAsync('home3d.0', 'default/data.json', text);
+                expect(await ctx.send('houseChoices')).to.deep.equal({ choices: [] });
+                await db.setObjectAsync('system.adapter.home3d.0', { type: 'instance', common: { name: 'home3d' }, native: {} });
+                await db.setObjectAsync('home3d.0', { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
+                await write(JSON.stringify(plan('Bad')));
+                expect((await ctx.send('houseChoices')).choices).to.deep.equal([{ ...source, name: 'main: EG' }]);
+                expect((await ctx.send('houseSelect', source)).house.rooms).to.have.length(2);
+                // not used before it was placed
+                expect(await ctx.send('learnGet')).to.not.have.property('planRooms');
+                await ctx.send('housePlace', { x: 1, y: 2, turns: 0 });
+                const names = async () => (await ctx.send('learnGet')).planRooms.map(r => r.name);
+                expect(await names()).to.deep.equal(['Flur', 'Bad']);
+                expect((await ctx.send('learnGet')).planRooms[0].receiver).to.equal('flur');
+                await write(JSON.stringify(plan('Dusche')));
+                await ctx.until(async () => (await names())[1] === 'Dusche', 'changed plan', 10000);
+                await write('{"version": 3}');
+                await ctx.until(async () => (await ctx.send('houseGet')).problem === 'unreadable', 'warning', 10000);
+                expect(await names()).to.deep.equal(['Flur', 'Dusche']);
+                // home3d is only read
+                expect((await db.readFile('home3d.0', 'default/data.json', null)).file.toString()).to.equal('{"version": 3}');
+                await ctx.send('houseRemove');
+                expect(await ctx.send('learnGet')).to.not.have.property('planRooms');
             });
 
             it('record a point without the admin page; every value counts', async function () {

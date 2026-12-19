@@ -266,6 +266,20 @@ The points are stored in the files of the instance (`learning/points.json`) and 
 again if a receiver was moved or furniture changed a lot. If a node gets a new name, learn its room again; renamed NSPanels are
 taken over automatically.
 
+### Floor plan from 3D Home
+
+If you drew your flat in the adapter [home3d](https://github.com/psychoschurik/ioBroker.home3d) (3D Home), it can be used here: *Floorplan* tab →
+*Take over floor plan from 3D Home*, choose the floor, drag it (or enter its lower left corner, turn it by 90°) until walls
+and nodes fit together, then *Fix*. The positions of the nodes stay as they are. The plan replaces the sketch while learning:
+
+- All rooms are offered with their area and a matching number of points; shafts and niches below 1.5 m² are greyed out.
+  A receiver with the same name or hanging in the room belongs to it.
+- Good places for the points are shown, and the room of a point follows from its place.
+- The calculated position stays inside the outline of the recognised room, also if the room is L-shaped.
+
+3D Home is only read, changes there are taken over at once. The file format is internal to that adapter: if it cannot be read, the last
+valid plan stays in use and the log says why. Without 3D Home everything works as before.
+
 Typical gain in a simulation with walls, noise and changing posture (4 receivers, 7 rooms, 3 of them without receiver): the right
 room in 73 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; step 4 shows the
 values of yours.
@@ -528,6 +542,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Learn rooms and positions: guided recording of points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver
 - (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
 - (ticaki) Floorplan: zoom with two fingers and buttons
+- (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, number of points and good places for learning come from it
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required
