@@ -45,6 +45,7 @@ var import_panel_bridge = require("./lib/panel-bridge.js");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
 var import_signal_tracker = require("./lib/signal-tracker.js");
+var import_room_enums = require("./lib/room-enums.js");
 var import_json_file = require("./lib/json-file.js");
 var import_house_plan = require("./lib/house-plan.js");
 var import_house_source = require("./lib/house-source.js");
@@ -83,6 +84,13 @@ class Espresense extends utils.Adapter {
   signalTracker;
   /** Last decision of the learned points per cleaned device id, only while they are used. */
   learnedStates = /* @__PURE__ */ Object.create(null);
+  /** Rooms of ioBroker and the receivers hanging in them */
+  roomEnums;
+  /** all devices present had time to get a room after the start */
+  occupancyKnown = false;
+  enumTimer;
+  /** ioBroker room per device: enum id, '' without one, NOT_HOME while away */
+  effectiveAreas = /* @__PURE__ */ Object.create(null);
   learnFile;
   houseFile;
   /** Floor plan of home3d, if one was chosen */
@@ -111,6 +119,7 @@ class Espresense extends utils.Adapter {
     });
     this.library = new import_library.Library(this);
     this.calibrations = this.createCalibrations();
+    this.roomEnums = this.createRoomEnums();
     this.learnFile = new import_json_file.JsonFile(this, LEARN_FILE);
     this.houseFile = new import_json_file.JsonFile(this, HOUSE_FILE);
     this.house = this.createHouse();
@@ -118,6 +127,7 @@ class Espresense extends utils.Adapter {
     this.on("ready", this.onReady.bind(this));
     this.on("stateChange", this.onStateChange.bind(this));
     this.on("message", this.onMessage.bind(this));
+    this.on("objectChange", this.onObjectChange.bind(this));
     this.on("fileChange", this.onFileChange.bind(this));
     this.on("unload", this.onUnload.bind(this));
   }
@@ -135,7 +145,7 @@ class Espresense extends utils.Adapter {
     await this.library.writedp("rooms", void 0, import_definition.genericStateObjects.rooms);
     await this.library.writedp("settings", void 0, import_definition.genericStateObjects.settings);
     await this.library.writedp("global", void 0, import_definition.genericStateObjects.global);
-    const notGlobal = ["max_distance_ioBroker", "positionsArray", "status", "name", "enroll", "output"];
+    const notGlobal = ["roomEnum", "max_distance_ioBroker", "positionsArray", "status", "name", "enroll", "output"];
     for (const id of notGlobal) {
       if (this.library.readdb(`global.${id}`)) {
         await this.library.deleteTree(`global.${id}`);
@@ -250,6 +260,7 @@ class Espresense extends utils.Adapter {
     this.log.debug(`Rooms: ${JSON.stringify(rooms)}`);
     await this.loadHouse();
     await this.loadLearning();
+    await this.loadRoomEnums();
     if (this.config.MQTTUseServer) {
       const port = this.config.MQTTServerPort;
       const holders = await this.otherInstancesUsingPort(port);
@@ -305,6 +316,8 @@ class Espresense extends utils.Adapter {
       for (const room of this.learning.learnRooms.filter((r) => !r.receiver)) {
         this.writeRoomOccupancy(room.id).catch((e) => this.log.warn(`Room ${room.id}: ${e}`));
       }
+      this.occupancyKnown = true;
+      this.syncAreas().catch((e) => this.log.warn(`Room update failed: ${e}`));
     }, OCCUPANCY_RESET_MS);
   }
   createCalibrations() {
@@ -354,6 +367,152 @@ class Espresense extends utils.Adapter {
     const key = (_b = this.settingsKeyByAlias[rawId]) != null ? _b : rawId;
     return { rawId, key, entry: Object.values(this.settingsConfigs).find((e) => e.key === key) };
   }
+  // ---------------------------------------------------------------- rooms of ioBroker
+  createRoomEnums() {
+    return new import_room_enums.RoomEnums({
+      log: { info: (t) => this.log.info(t), warn: (t) => this.log.warn(t) },
+      read: async () => {
+        var _a, _b;
+        const objects = await this.getForeignObjectsAsync(`${import_room_enums.ENUM_ROOMS}.*`, "enum");
+        const config = await this.getForeignObjectAsync("system.config");
+        return {
+          language: (_b = (_a = config == null ? void 0 : config.common) == null ? void 0 : _a.language) != null ? _b : "en",
+          enums: Object.entries(objects != null ? objects : {}).map(([id, obj]) => {
+            var _a2, _b2;
+            return {
+              id,
+              name: (_a2 = obj == null ? void 0 : obj.common) == null ? void 0 : _a2.name,
+              members: Array.isArray((_b2 = obj == null ? void 0 : obj.common) == null ? void 0 : _b2.members) ? obj.common.members : []
+            };
+          })
+        };
+      },
+      write: (receiver, assignment, states) => {
+        this.roomEnumQueue = this.roomEnumQueue.then(() => this.writeRoomEnum(receiver, assignment, states)).catch((e) => this.log.warn(`Room of ${receiver}: ${e}`));
+      },
+      planEnum: (receiver) => this.learning.planEnumOf(receiver),
+      objectIds: (receiver) => [`${this.namespace}.rooms.${receiver}`],
+      changed: () => {
+        this.onRoomEnums().catch((e) => this.log.warn(`Room update failed: ${e}`));
+      }
+    });
+  }
+  /** one write after the other, otherwise an old selection could win */
+  roomEnumQueue = Promise.resolve();
+  async loadRoomEnums() {
+    var _a;
+    await this.subscribeForeignObjectsAsync(`${import_room_enums.ENUM_ROOMS}.*`);
+    await this.subscribeForeignObjectsAsync("system.config");
+    const stored = {};
+    for (const [id, state] of Object.entries(await this.getStatesAsync("rooms.*.roomEnum"))) {
+      const native = (_a = await this.getForeignObjectAsync(id)) == null ? void 0 : _a.native;
+      stored[id.split(".")[3]] = {
+        value: typeof (state == null ? void 0 : state.val) === "string" ? state.val : "",
+        chosen: (native == null ? void 0 : native.chosen) === true
+      };
+    }
+    await this.roomEnums.load(stored);
+    for (const room of this.learning.learnRooms) {
+      this.roomEnums.register(room.id);
+    }
+  }
+  async writeRoomEnum(receiver, { value, chosen }, states) {
+    var _a, _b, _c;
+    const id = `rooms.${receiver}.roomEnum`;
+    const before = await this.getObjectAsync(id);
+    const obj = {
+      type: "state",
+      common: {
+        name: await this.library.getTranslationObj("room.roomEnum"),
+        type: "string",
+        role: "text",
+        def: "",
+        read: true,
+        write: true,
+        states
+      },
+      native: { noReset: true, chosen }
+    };
+    if (JSON.stringify([(_a = before == null ? void 0 : before.common) == null ? void 0 : _a.states, (_b = before == null ? void 0 : before.native) == null ? void 0 : _b.chosen]) !== JSON.stringify([states, chosen]) || JSON.stringify((_c = before == null ? void 0 : before.common) == null ? void 0 : _c.name) !== JSON.stringify(obj.common.name)) {
+      await this.setObjectAsync(id, {
+        ...obj,
+        ...(before == null ? void 0 : before.acl) ? { acl: before.acl } : {}
+      });
+    }
+    const state = await this.getStateAsync(id);
+    if ((state == null ? void 0 : state.val) !== value || !state.ack) {
+      await this.setStateAsync(id, { val: value, ack: true });
+    }
+    this.library.setdb(id, "state", value, "string", true);
+  }
+  /** Assignments, names or the list of rooms changed. */
+  async onRoomEnums() {
+    this.learning.houseChanged();
+    await this.syncAreas();
+    await this.updateAllRooms();
+  }
+  /** areas.<room>.* for every ioBroker room in use */
+  async syncAreas() {
+    const used = new Map(this.roomEnums.used.map((id) => [this.areaId(id), id]));
+    const existing = new Set(
+      Object.keys(this.library.getStates("^areas\\.")).flatMap((id) => id.split(".").slice(1, 2))
+    );
+    for (const area of existing) {
+      if (!used.has(area)) {
+        await this.library.deleteTree(`areas.${area}`);
+      }
+    }
+    if (used.size) {
+      await this.library.writedp("areas", void 0, import_definition.genericStateObjects.areas);
+    }
+    for (const [area, id] of used) {
+      const name = this.roomEnums.nameOf(id);
+      const obj = { _id: "", type: "channel", common: { name }, native: { enum: id } };
+      await this.library.writedp(`areas.${area}`, void 0, obj);
+      await this.extendObjectAsync(`areas.${area}`, { common: { name }, native: { enum: id } });
+      if (this.occupancyKnown || !this.library.readdb(`areas.${area}.occupancy`)) {
+        await this.writeAreaOccupancy(id);
+      }
+    }
+  }
+  /**
+   * Id below areas. for an ioBroker room, nested rooms keep their whole path.
+   *
+   * @param id enum id
+   * @returns the id
+   */
+  areaId(id) {
+    return this.library.cleandp(id.slice(import_room_enums.ENUM_ROOMS.length + 1).replace(/\./g, "-"), false, true);
+  }
+  async writeAreaOccupancy(id) {
+    const present = Object.keys(this.effectiveAreas).filter((d) => this.effectiveAreas[d] === id).sort();
+    const area = `areas.${this.areaId(id)}`;
+    await this.library.writedp(`${area}.devices`, JSON.stringify(present), import_definition.genericStateObjects.roomDevices);
+    await this.library.writedp(`${area}.occupancy`, present.length, import_definition.genericStateObjects.roomOccupancy);
+  }
+  /**
+   * ioBroker room of a device, always written together with devices.<id>.room.
+   *
+   * @param device cleaned device id below devices.
+   * @param room receiver or learned room, NOT_HOME
+   */
+  async writeArea(device, room) {
+    var _a, _b, _c;
+    const id = room === import_room_assignment.NOT_HOME ? void 0 : this.roomEnums.enumOf(room);
+    const area = room === import_room_assignment.NOT_HOME ? import_room_assignment.NOT_HOME : id != null ? id : "";
+    const before = this.effectiveAreas[device];
+    this.effectiveAreas[device] = area;
+    const name = room === import_room_assignment.NOT_HOME ? "" : id ? this.roomEnums.nameOf(id) : (_c = (_b = (_a = this.learning.learnRooms.find((r) => r.id === room)) == null ? void 0 : _a.name) != null ? _b : this.namedDevices[room]) != null ? _c : room;
+    await this.library.writedp(`devices.${device}.roomName`, name, import_definition.genericStateObjects.roomName);
+    await this.library.writedp(`devices.${device}.roomId`, area, import_definition.genericStateObjects.roomId);
+    if (before !== area) {
+      for (const a of [before, area]) {
+        if (a && a !== import_room_assignment.NOT_HOME && this.roomEnums.used.includes(a)) {
+          await this.writeAreaOccupancy(a);
+        }
+      }
+    }
+  }
   // ---------------------------------------------------------------- learned rooms and positions
   createLearning() {
     var _a;
@@ -386,6 +545,8 @@ class Espresense extends utils.Adapter {
           return Number.isFinite(x) && Number.isFinite(y) ? { x, y, ...Number.isFinite(z) ? { z } : {} } : void 0;
         },
         receivers: () => this.receiverInfos(),
+        enumOf: (id) => this.roomEnums.enumOf(id),
+        assign: (id, enumId) => this.roomEnums.choose(id, enumId),
         roomId: import_panel_bridge.roomId,
         roomIds: () => [
           ...new Set(Object.keys(this.library.getStates("^rooms\\.")).map((id) => id.split(".")[1]))
@@ -465,6 +626,7 @@ class Espresense extends utils.Adapter {
       },
       save: (data) => this.houseFile.save(data),
       changed: () => {
+        this.roomEnums.update();
         this.learning.houseChanged();
         this.updateAllRooms().catch((e) => this.log.warn(`Room update failed: ${e}`));
       }
@@ -536,11 +698,16 @@ class Espresense extends utils.Adapter {
     if (!this.library.readdb(`${id}.occupancy`)) {
       await this.writeRoomOccupancy(room.id);
     }
+    this.roomEnums.register(room.id);
   }
   async removeLearnedRoom(id) {
     await this.updateAllRooms();
     if (!this.learning.learnRooms.some((r) => r.id === id)) {
+      this.roomEnums.forget(id);
+      await this.roomEnumQueue;
       await this.library.deleteTree(`rooms.${id}`);
+      this.roomEnums.update();
+      await this.syncAreas();
     }
   }
   async updateAllRooms() {
@@ -803,6 +970,9 @@ class Espresense extends utils.Adapter {
               import_definition.statesObjects.rooms.positionsArray
             );
             await this.library.writedp(`${typ}.${device}`, void 0, temp);
+            if (!parts.includes("set")) {
+              this.roomEnums.register(device);
+            }
           }
           const data = {};
           const t = parts.join(".");
@@ -984,7 +1154,7 @@ class Espresense extends utils.Adapter {
    * @param device cleaned device id below devices.
    */
   async updateRoom(device) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
+    var _a, _b, _c, _d, _e, _f, _g;
     const readings = [];
     for (const [room2, reading] of Object.entries((_a = this.roomReadings[device]) != null ? _a : {})) {
       const max = this.library.readdb(`rooms.${room2}.max_distance_ioBroker`);
@@ -995,8 +1165,8 @@ class Espresense extends utils.Adapter {
         maxDistance: max && typeof max.val === "number" ? max.val : void 0
       });
     }
-    const assignment = (_c = (_b = this.roomAssignments)[device]) != null ? _c : _b[device] = new import_room_assignment.RoomAssignment(this.roomOptions);
-    const result = assignment.update(readings);
+    const assignment = (_c = (_b = this.roomAssignments)[device]) != null ? _c : _b[device] = new import_room_assignment.GroupedRoomAssignment(this.roomOptions);
+    const result = assignment.update(readings, (r) => this.roomEnums.key(r));
     let room = result.room;
     let roomDistance = result.distance;
     const learned = this.learning.decide(device, result.room);
@@ -1013,11 +1183,14 @@ class Espresense extends utils.Adapter {
     const entryRoom = this.getEntryRoom(device);
     if (entryRoom) {
       const restored = this.library.readdb(`devices.${device}.home`);
-      const presence = (_f = (_e = this.presences)[device]) != null ? _f : _e[device] = new import_presence.Presence(
-        { ...this.presenceOptions, entryRoom },
-        !!(restored && restored.val === true)
-      );
-      const res = presence.update(room);
+      let presence = this.presences[device];
+      if ((presence == null ? void 0 : presence.entryRoom) !== entryRoom) {
+        presence = this.presences[device] = new import_presence.Presence(
+          { ...this.presenceOptions, entryRoom },
+          presence ? presence.home : !!(restored && restored.val === true)
+        );
+      }
+      const res = presence.update(room === import_room_assignment.NOT_HOME ? room : this.roomEnums.key(room));
       await this.library.writedp(`devices.${device}.home`, res.home, import_definition.genericStateObjects.home);
       if (res.event) {
         this.log.info(`Presence ${device}: ${res.event} (${res.reason})`);
@@ -1032,13 +1205,14 @@ class Espresense extends utils.Adapter {
         roomDistance = null;
       }
     }
-    const before = (_g = this.effectiveRooms[device]) != null ? _g : import_room_assignment.NOT_HOME;
+    const before = (_e = this.effectiveRooms[device]) != null ? _e : import_room_assignment.NOT_HOME;
     const changed = room !== before;
     this.effectiveRooms[device] = room;
     const last = this.lastRoomDistance[device];
     const distance = roomDistance === null ? null : Math.round(roomDistance * 100) / 100;
     const writeDistance = changed || distance === null || last === void 0 || last === null || Math.abs(distance - last) >= 0.2 ? distance : last;
     this.lastRoomDistance[device] = writeDistance;
+    await this.writeArea(device, room);
     await this.library.writedp(`devices.${device}.room`, room, import_definition.genericStateObjects.room);
     await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, import_definition.genericStateObjects.roomDistance);
     if (changed) {
@@ -1050,14 +1224,15 @@ class Espresense extends utils.Adapter {
         }
       }
     }
-    if (result.room === import_room_assignment.NOT_HOME && !((_h = this.presences[device]) == null ? void 0 : _h.home)) {
-      const lastSeen = Math.max(0, ...Object.values((_i = this.roomReadings[device]) != null ? _i : {}).map((r) => r.ts));
+    if (result.room === import_room_assignment.NOT_HOME && !((_f = this.presences[device]) == null ? void 0 : _f.home)) {
+      const lastSeen = Math.max(0, ...Object.values((_g = this.roomReadings[device]) != null ? _g : {}).map((r) => r.ts));
       if (Date.now() - lastSeen > 2 * this.roomOptions.staleMs) {
         delete this.roomAssignments[device];
         delete this.roomReadings[device];
         delete this.positionFilters[device];
         delete this.lastRoomDistance[device];
         delete this.effectiveRooms[device];
+        delete this.effectiveAreas[device];
         delete this.presences[device];
         delete this.learnedStates[device];
         this.learning.forget(device);
@@ -1214,7 +1389,7 @@ class Espresense extends utils.Adapter {
    * Only devices selected in the config or with an ESPresense alias take part.
    *
    * @param device cleaned device id below devices.
-   * @returns node id or '' if the feature is not used for this device
+   * @returns ioBroker room or node id, '' if the feature is not used for this device
    */
   getEntryRoom(device) {
     var _a;
@@ -1224,8 +1399,14 @@ class Espresense extends utils.Adapter {
       return "";
     }
     const entry = ((selected == null ? void 0 : selected.entryRoom) || this.config.entryRoom || "").trim();
-    const learned = entry && this.learning.learnRooms.find((r) => r.name === entry && !r.receiver);
-    return learned ? learned.id : entry ? this.library.cleandp(entry, false, true) : "";
+    if (!entry) {
+      return "";
+    }
+    if (entry.startsWith(`${import_room_enums.ENUM_ROOMS}.`)) {
+      return entry;
+    }
+    const learned = this.learning.learnRooms.find((r) => r.name === entry && !r.receiver);
+    return this.roomEnums.key(learned ? learned.id : this.library.cleandp(entry, false, true));
   }
   /**
    * Write rooms.<room>.devices / occupancy from the current (effective) rooms.
@@ -1388,20 +1569,20 @@ class Espresense extends utils.Adapter {
       callback();
     }
   }
-  // If you need to react to object changes, uncomment the following block and the corresponding line in the constructor.
-  // You also need to subscribe to the objects with `this.subscribeObjects`, similar to `this.subscribeStates`.
-  // /**
-  //  * Is called if a subscribed object changes
-  //  */
-  // private onObjectChange(id: string, obj: ioBroker.Object | null | undefined): void {
-  //     if (obj) {
-  //         // The object was changed
-  //         this.log.info(`object ${id} changed: ${JSON.stringify(obj)}`);
-  //     } else {
-  //         // The object was deleted
-  //         this.log.info(`object ${id} deleted`);
-  //     }
-  // }
+  /**
+   * The rooms of ioBroker or the system settings changed.
+   *
+   * @param id object id
+   */
+  onObjectChange(id) {
+    if (id !== "system.config" && !id.startsWith(import_room_enums.ENUM_ROOMS)) {
+      return;
+    }
+    this.clearTimeout(this.enumTimer);
+    this.enumTimer = this.setTimeout(() => {
+      this.roomEnums.refresh().catch((e) => this.log.warn(`Reading the rooms of ioBroker failed: ${e}`));
+    }, 500);
+  }
   /**
    * Is called if a subscribed state changes
    *
@@ -1426,6 +1607,11 @@ class Espresense extends utils.Adapter {
     }
     if (state && !state.ack) {
       id = id.replace(`${this.namespace}.`, "");
+      const assigned = /^rooms\.([^.]+)\.roomEnum$/.exec(id);
+      if (assigned) {
+        this.roomEnums.choose(assigned[1], state.val);
+        return;
+      }
       if (await ((_a = this.panels) == null ? void 0 : _a.onRoomState(id, state.val))) {
         return;
       }
@@ -1476,6 +1662,9 @@ class Espresense extends utils.Adapter {
               this.roomDB[id.split(".")[1]] = JSON.parse(data);
               this.learning.houseChanged();
               await this.library.writedp(id, state.val, void 0, true);
+              if (this.roomEnums.update()) {
+                await this.onRoomEnums();
+              }
             } catch (e) {
               this.log.error(e);
               this.log.error(`Not a array in Room: ${id} data: ${data}`);
@@ -1554,6 +1743,13 @@ class Espresense extends utils.Adapter {
    */
   onMessage(obj) {
     if (typeof obj === "object" && obj.message) {
+      if (obj.command === "roomEnums") {
+        if (obj.callback) {
+          const answer = { rooms: this.roomEnums.list, receivers: this.roomEnums.all };
+          this.sendTo(obj.from, obj.command, answer, obj.callback);
+        }
+        return;
+      }
       if (/^house[A-Z]/.test(obj.command)) {
         this.house.command(obj.command, obj.message).then((answer) => {
           if (obj.callback) {

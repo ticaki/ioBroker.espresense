@@ -17,8 +17,10 @@ import type { ObstacleLevel } from './wall-model';
 
 export type HouseSelection = { instance: string; project: string; plan: string; floor: string };
 
-/** How the plan takes part in the calculation. Everything is off until the user switches it on. */
+/** How a fixed plan takes part in the calculation. */
 export type HouseOptions = {
+    /** switched off: only compare with the learned points, not with the places between and beside them */
+    onlyPoints?: boolean;
     /** estimate the loss of walls, doors and furniture */
     walls?: boolean;
     /** use the plan even if nothing was learned */
@@ -92,6 +94,7 @@ function parseOptions(raw: Record<string, unknown>): HouseOptions {
         ? Object.entries(raw.levels).filter(([, level]) => LEVELS.includes(level as ObstacleLevel))
         : [];
     return {
+        ...(raw.onlyPoints === true ? { onlyPoints: true } : {}),
         ...(raw.walls === true ? { walls: true } : {}),
         ...(raw.withoutPoints === true ? { withoutPoints: true } : {}),
         ...(levels.length ? { levels: Object.fromEntries(levels.slice(0, 500)) as HouseOptions['levels'] } : {}),
@@ -136,8 +139,8 @@ export class HouseSource {
     }
 
     get options(): HouseOptions {
-        const { walls, withoutPoints, levels } = this.data;
-        return { walls, withoutPoints, levels };
+        const { onlyPoints, walls, withoutPoints, levels } = this.data;
+        return { onlyPoints, walls, withoutPoints, levels };
     }
 
     private place(): void {

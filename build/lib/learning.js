@@ -188,7 +188,7 @@ class Learning {
    */
   load(data) {
     this.data = data != null ? data : emptyData();
-    this.model = this.createModel(this.data.points);
+    this.rebuild();
     this.ready = true;
     this.revision = Math.floor(this.host.now() / 1e3);
     if (this.data.recording) {
@@ -207,7 +207,7 @@ class Learning {
   }
   /** Enough was learned to do without the plan. */
   get learned() {
-    const { points } = this.data;
+    const points = this.groupedPoints;
     return points.length >= import_fingerprint.MIN_POINTS && new Set(points.map((p) => p.room)).size >= import_fingerprint.MIN_ROOMS;
   }
   /** The user allowed to use the plan before anything was learned. */
@@ -363,8 +363,7 @@ class Learning {
   store(rebuild = true) {
     this.revision++;
     if (rebuild) {
-      this.model = this.createModel(this.data.points);
-      this.rooms.clear();
+      this.rebuild();
     }
     this.host.save(this.data);
   }
@@ -411,6 +410,43 @@ class Learning {
   }
   // ---------------------------------------------------------------- floor plan
   /**
+   * Learned rooms with the same ioBroker room are one room, e.g. two receivers in the living room.
+   *
+   * @param id learned room
+   * @returns the learned room that stands for all of them
+   */
+  canonical(id) {
+    var _a, _b, _c;
+    const enumId = this.host.enumOf(id);
+    const same = enumId ? this.data.rooms.filter((r) => this.host.enumOf(r.id) === enumId) : [];
+    return (_c = (_b = (_a = same.find((r) => r.receiver)) != null ? _a : same[0]) == null ? void 0 : _b.id) != null ? _c : id;
+  }
+  /** Points with the room that stands for all with the same ioBroker room; the stored ones are not changed. */
+  get groupedPoints() {
+    return this.data.points.map((p) => ({ ...p, room: this.canonical(p.room) }));
+  }
+  rebuild() {
+    this.model = this.createModel(this.groupedPoints);
+    this.rooms.clear();
+  }
+  /**
+   * ioBroker room that home3d knows for a receiver or learned room.
+   *
+   * @param id receiver or learned room
+   * @returns enum id
+   */
+  planEnumOf(id) {
+    var _a, _b, _c;
+    const house = this.host.house();
+    if (!house) {
+      return void 0;
+    }
+    const receiver = this.host.receivers().find((r) => r.id === id);
+    const learned = (_a = this.data.rooms.find((r) => r.id === id)) == null ? void 0 : _a.planRoom;
+    const room = (_c = (_b = house.rooms.find((r) => r.id === learned)) != null ? _b : house.rooms.find((r) => sameName(r.name, id) || receiver && sameName(r.name, receiver.name))) != null ? _c : (receiver == null ? void 0 : receiver.position) && (0, import_house_plan.roomAt)(house, receiver.position);
+    return room == null ? void 0 : room.enumId;
+  }
+  /**
    * The learned room in the floor plan.
    *
    * @param id room id
@@ -419,9 +455,10 @@ class Learning {
   planRoomOf(id) {
     var _a, _b;
     const planRoom = (_a = this.data.rooms.find((r) => r.id === id)) == null ? void 0 : _a.planRoom;
-    return planRoom === void 0 ? void 0 : (_b = this.host.house()) == null ? void 0 : _b.rooms.find((r) => r.id === planRoom);
+    const enumId = this.host.enumOf(id);
+    return (_b = this.host.house()) == null ? void 0 : _b.rooms.find((r) => r.id === planRoom || enumId && r.enumId === enumId);
   }
-  /** The floor plan or its place changed: connect the rooms that are the same. */
+  /** The floor plan, its place or the rooms of ioBroker changed: connect the rooms that are the same. */
   houseChanged() {
     var _a;
     const house = this.host.house();
@@ -430,8 +467,8 @@ class Learning {
     if (!this.ready) {
       return;
     }
+    this.rebuild();
     if (!house) {
-      this.rebuild();
       return;
     }
     let changed = false;
@@ -440,9 +477,11 @@ class Learning {
       if (house.rooms.some((r) => r.id === room.planRoom)) {
         continue;
       }
+      const enumId = this.host.enumOf(room.id);
+      const linked = enumId && house.rooms.find((r) => r.enumId === enumId);
       const own = this.data.points.filter((p) => p.room === room.id);
       const votes = house.rooms.filter((r) => !this.data.rooms.some((o) => o.planRoom === r.id)).map((r) => ({ r, votes: own.filter((p) => (0, import_house_plan.roomAt)(house, [p.x, p.y]) === r).length })).sort((a, b) => b.votes - a.votes);
-      const found = votes[0] && votes[0].votes * 2 > own.length ? votes[0].r : (_a = votes.find(({ r }) => sameName(r.name, room.name) || proposals.get(r.id) === room.id)) == null ? void 0 : _a.r;
+      const found = linked || (votes[0] && votes[0].votes * 2 > own.length ? votes[0].r : (_a = votes.find(({ r }) => sameName(r.name, room.name) || proposals.get(r.id) === room.id)) == null ? void 0 : _a.r);
       if (found) {
         room.planRoom = found.id;
         changed = true;
@@ -453,10 +492,6 @@ class Learning {
     } else {
       this.rebuild();
     }
-  }
-  rebuild() {
-    this.model = this.createModel(this.data.points);
-    this.rooms.clear();
   }
   /**
    * Prepare the comparison. With a floor plan every place of the rooms takes part, not only the learned points.
@@ -469,10 +504,13 @@ class Learning {
   createModel(points, walls = this.host.houseOptions().walls === true, size) {
     const house = this.host.house();
     const rooms = this.data.rooms.flatMap(({ id }) => {
-      const room = this.planRoomOf(id);
+      const room = this.canonical(id) === id ? this.planRoomOf(id) : void 0;
       return room ? [{ id, room }] : [];
     });
     const withoutPoints = this.withoutPoints;
+    if (this.host.houseOptions().onlyPoints && points.length >= import_fingerprint.MIN_POINTS) {
+      return new import_fingerprint.FingerprintModel(points);
+    }
     this.modelReceivers = this.tracker.receiverIds.length;
     if (!house || !rooms.length || !(points.length || withoutPoints)) {
       return new import_fingerprint.FingerprintModel(points);
@@ -502,7 +540,7 @@ class Learning {
     return new import_fingerprint.FingerprintModel(points, model.cells(rooms, size), withoutPoints);
   }
   /**
-   * Receiver of every room: the one with the same name, otherwise one that hangs in it.
+   * Receiver of every room: the one with the same ioBroker room or name, otherwise one that hangs in it.
    *
    * @param house the plan
    * @returns room of the plan -> receiver
@@ -511,7 +549,13 @@ class Learning {
     const result = /* @__PURE__ */ new Map();
     const receivers = this.host.receivers();
     const free = (id) => ![...result.values()].includes(id);
-    for (const room of house.rooms) {
+    for (const room of house.rooms.filter((r) => r.enumId)) {
+      const found = receivers.find((r) => free(r.id) && this.host.enumOf(r.id) === room.enumId);
+      if (found) {
+        result.set(room.id, found.id);
+      }
+    }
+    for (const room of house.rooms.filter((r) => !result.has(r.id))) {
       const found = receivers.find((r) => free(r.id) && (sameName(room.name, r.name) || sameName(room.name, r.id)));
       if (found) {
         result.set(room.id, found.id);
@@ -538,8 +582,10 @@ class Learning {
       this.planRoomCache = {
         revision: this.revision,
         rooms: house.rooms.map((r) => {
-          const learned = this.data.rooms.find((l) => l.planRoom === r.id);
-          const own = learned ? this.data.points.filter((p) => p.room === learned.id) : [];
+          const learned = this.data.rooms.find(
+            (l) => l.planRoom === r.id || !!r.enumId && this.host.enumOf(l.id) === r.enumId
+          );
+          const own = learned ? this.groupedPoints.filter((p) => p.room === this.canonical(learned.id)) : [];
           const proposal = proposals.get(r.id);
           return {
             id: r.id,
@@ -574,7 +620,7 @@ class Learning {
       enabled: data.enabled,
       usable: this.learned,
       needed: { points: import_fingerprint.MIN_POINTS, rooms: import_fingerprint.MIN_ROOMS, receivers: import_fingerprint.MIN_RECEIVERS },
-      rooms: data.rooms,
+      rooms: data.rooms.map((r) => ({ ...r, enumId: this.host.enumOf(r.id) })),
       // the points can be many: only if they changed
       ...msg.rev === this.revision ? {} : { points: data.points },
       session: data.session,
@@ -600,7 +646,8 @@ class Learning {
         return {
           id,
           state: !this.tracker.isOnline(id) ? "offline" : !s ? "waiting" : s.heard ? "heard" : "silent",
-          rssi: (s == null ? void 0 : s.heard) ? Math.round(s.rssi) : void 0
+          rssi: (s == null ? void 0 : s.heard) ? Math.round(s.rssi) : void 0,
+          enumId: this.host.enumOf(id)
         };
       }),
       live: device && msg.live === true ? this.live(device) : void 0,
@@ -663,6 +710,10 @@ class Learning {
     }
     const room = { id, name: name || id, receiver: true, size: size != null ? size : "medium", target: target != null ? target : 3 };
     const planRoom = (_a = this.host.house()) == null ? void 0 : _a.rooms.find((r) => r.id === msg.planRoom);
+    const enumId = text(msg.enumId) || id && this.host.enumOf(id) || (planRoom == null ? void 0 : planRoom.enumId);
+    if (enumId && this.data.rooms.some((r) => this.host.enumOf(r.id) === enumId)) {
+      return "roomExists";
+    }
     if (planRoom) {
       if (this.data.rooms.some((r) => r.planRoom === planRoom.id)) {
         return "roomExists";
@@ -689,6 +740,9 @@ class Learning {
     }
     this.data.rooms.push(room);
     this.store(!!room.planRoom);
+    if (text(msg.enumId) && this.host.enumOf(room.id) !== text(msg.enumId)) {
+      this.host.assign(room.id, text(msg.enumId));
+    }
     return void 0;
   }
   deleteRoom(msg) {
@@ -773,7 +827,7 @@ class Learning {
   }
   // ---------------------------------------------------------------- recording
   start(msg) {
-    var _a, _b;
+    var _a, _b, _c;
     if (this.recording) {
       return "busy";
     }
@@ -794,7 +848,7 @@ class Learning {
     const house = old ? void 0 : this.host.house();
     const planRoom = house && (0, import_house_plan.roomAt)(house, [x, y]);
     if (planRoom) {
-      room = (_b = (_a = this.data.rooms.find((r) => r.planRoom === planRoom.id)) == null ? void 0 : _a.id) != null ? _b : room;
+      room = (_c = (_b = (_a = this.planRooms()) == null ? void 0 : _a.find((r) => r.id === planRoom.id)) == null ? void 0 : _b.room) != null ? _c : room;
     }
     if (!this.data.rooms.some((r) => r.id === room)) {
       return "noRoom";
@@ -868,7 +922,8 @@ class Learning {
     }
     const walls = this.host.houseOptions().walls === true;
     const check = await this.checkVariant(walls);
-    if (this.host.house() && this.data.rooms.some((r) => this.planRoomOf(r.id)) && check.points.length) {
+    const places = this.host.house() && !this.host.houseOptions().onlyPoints;
+    if (places && this.data.rooms.some((r) => this.planRoomOf(r.id)) && check.points.length) {
       const other = await this.checkVariant(!walls);
       const summary = (c) => {
         const checked = c.points.filter((p) => p.found !== void 0);
@@ -886,10 +941,12 @@ class Learning {
     return { check };
   }
   async checkVariant(walls) {
-    const { points, rooms } = this.data;
+    const points = this.groupedPoints;
+    const rooms = this.data.rooms.filter((r) => this.canonical(r.id) === r.id);
     const house = this.host.house();
     const count = (room) => points.filter((p) => p.room === room).length;
-    const checkable = (room) => count(room) > 1 || !!this.planRoomOf(room);
+    const places = !this.host.houseOptions().onlyPoints;
+    const checkable = (room) => count(room) > 1 || places && !!this.planRoomOf(room);
     const plain = house ? void 0 : new import_fingerprint.FingerprintModel(points);
     const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
     const pairs = /* @__PURE__ */ new Map();

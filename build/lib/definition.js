@@ -129,6 +129,40 @@ const genericStateObjects = {
     },
     native: { noReset: true }
   },
+  roomId: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.roomId",
+      type: "string",
+      role: "text",
+      def: "not_home",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  roomName: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.roomName",
+      type: "string",
+      role: "text",
+      def: "",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  areas: {
+    _id: "",
+    type: "folder",
+    common: {
+      name: "areas.folder"
+    },
+    native: {}
+  },
   roomDistance: {
     _id: "",
     type: "state",

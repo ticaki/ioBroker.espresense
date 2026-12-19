@@ -60,6 +60,10 @@ export class Presence {
         this.isHome = initialHome;
     }
 
+    get entryRoom(): string {
+        return this.options.entryRoom;
+    }
+
     /** Current presence. */
     get home(): boolean {
         return this.isHome;

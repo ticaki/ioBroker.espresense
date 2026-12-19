@@ -47,6 +47,17 @@ const plan = bathroom => ({
     },
 });
 
+const LIVING = 'enum.rooms.Haus.second_floor.living_room';
+const ENUMS = {
+    [LIVING]: { en: 'Living room', de: 'Wohnzimmer' },
+    'enum.rooms.hall': { en: 'Hallway', de: 'Flur' },
+    'enum.rooms.bath': 'Bad',
+    'enum.rooms.Haus': 'Haus',
+    'enum.rooms.Haus.second_floor': { en: 'Second floor' },
+};
+const setEnum = (ctx, id, name, members = []) =>
+    ctx.harness.objects.setObjectAsync(id, { type: 'enum', common: { name, members }, native: {} });
+
 /**
  * Learned points as they are stored, without the one minute per point.
  *
@@ -158,6 +169,10 @@ function learnSuite(suite, name, options, defineTests) {
             await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.json').catch(() => {});
             await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.bak.json').catch(() => {});
             await ctx.harness.objects.delObjectAsync('system.adapter.home3d.0').catch(() => {});
+            for (const id of Object.keys(ENUMS)) {
+                await ctx.harness.objects.delObjectAsync(id).catch(() => {});
+            }
+            await options.prepare?.(ctx);
             if (options.data) {
                 await ctx.harness.objects.setObjectAsync(NS, { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
                 await ctx.harness.objects.writeFileAsync(NS, 'learning/points.json', JSON.stringify(options.data));
@@ -277,7 +292,9 @@ tests.integration(path.join(__dirname, '..'), {
 
                 it('the room is no node', async () => {
                     const ids = await ctx.ids('rooms.Gaeste_Bad.');
-                    expect(ids.sort()).to.deep.equal(['rooms.Gaeste_Bad.devices', 'rooms.Gaeste_Bad.occupancy']);
+                    expect(ids.sort()).to.deep.equal(
+                        ['devices', 'occupancy', 'roomEnum'].map(i => `rooms.Gaeste_Bad.${i}`),
+                    );
                     const obj = await ctx.harness.objects.getObjectAsync(`${NS}.rooms.Gaeste_Bad`);
                     expect(obj.common.name).to.equal('Gäste Bad');
                     expect(obj.native.learnedRoom).to.equal(true);
@@ -335,6 +352,112 @@ tests.integration(path.join(__dirname, '..'), {
                     await sleep(46000);
                     const { calibrations } = await ctx.send('calibrateGet');
                     expect(calibrations[0]).to.include({ status: 'failed', error: 'few' });
+                });
+            },
+        );
+
+        learnSuite(
+            suite,
+            'rooms of ioBroker',
+            {
+                native: { entryRoom: 'enum.rooms.hall', MQTTHandleInterval: 0 },
+                prepare: async ctx => {
+                    for (const [id, name] of Object.entries(ENUMS)) {
+                        // the receiver is already a member of this room
+                        await setEnum(ctx, id, name, id === 'enum.rooms.hall' ? [`${NS}.rooms.flur`] : []);
+                    }
+                },
+            },
+            ctx => {
+                const choose = (receiver, val) =>
+                    ctx.harness.states.setStateAsync(`${NS}.rooms.${receiver}.roomEnum`, { val, ack: false });
+                const value = receiver => ctx.state(`rooms.${receiver}.roomEnum`);
+                const full = async id => ctx.harness.states.getStateAsync(`${NS}.${id}`);
+
+                it('filled from the members, selection lists all rooms, no global state', async function () {
+                    this.timeout(60000);
+                    await ctx.until(async () => (await value('flur')) === 'enum.rooms.hall', 'member');
+                    await ctx.until(async () => (await value('wohnen')) === '', 'nothing known');
+                    const obj = await ctx.harness.objects.getObjectAsync(`${NS}.rooms.wohnen.roomEnum`);
+                    expect(obj.common.write).to.equal(true);
+                    expect(Object.keys(obj.common.states)).to.include.members([LIVING, 'enum.rooms.bath']);
+                    expect(obj.common.states[LIVING]).to.match(/^Living room \(Haus › Second floor\)$/);
+                    expect(await ctx.ids('global.roomEnum')).to.deep.equal([]);
+                });
+
+                it('choice works at once, an unknown room is refused', async function () {
+                    this.timeout(60000);
+                    await choose('wohnen', LIVING);
+                    await choose('kueche', LIVING);
+                    await ctx.until(async () => (await full('rooms.kueche.roomEnum')).ack, 'confirmed');
+                    expect(await value('kueche')).to.equal(LIVING);
+                    await choose('kueche', 'enum.rooms.nowhere');
+                    await ctx.until(
+                        async () => (await full('rooms.kueche.roomEnum')).ack && (await value('kueche')) === LIVING,
+                        'old value written back',
+                    );
+                    const info = await ctx.send('roomEnums');
+                    expect(info.receivers.kueche).to.deep.equal({ value: LIVING, chosen: true, valid: true });
+                    expect(info.receivers.flur.chosen).to.equal(false);
+                });
+
+                it('room as id and name, two receivers are one room, presence with an ioBroker room', async function () {
+                    this.timeout(90000);
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) !== undefined, 'seen');
+                    await sleep(3000);
+                    // away until seen in the hall
+                    expect(await ctx.state('devices.phone_tim.roomId')).to.equal('not_home');
+                    expect(await ctx.state('devices.phone_tim.roomName')).to.be.oneOf(['', undefined]);
+                    PLACES.hall = [-85, -50, -80, -85];
+                    ctx.place = 'hall';
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'flur', 'hall');
+                    expect(await ctx.state('devices.phone_tim.home')).to.equal(true);
+                    expect(await ctx.state('devices.phone_tim.roomId')).to.equal('enum.rooms.hall');
+                    expect(await ctx.state('devices.phone_tim.roomName')).to.equal('Hallway');
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'kueche', 'living room');
+                    expect(await ctx.state('devices.phone_tim.roomId')).to.equal(LIVING);
+                    expect(await ctx.state('devices.phone_tim.roomName')).to.equal('Living room');
+                    const area = 'areas.Haus-second_floor-living_room';
+                    expect(JSON.parse(await ctx.state(`${area}.devices`))).to.deep.equal(['phone_tim']);
+                    expect(await ctx.state(`${area}.occupancy`)).to.equal(1);
+                    expect(await ctx.state('areas.hall.occupancy')).to.equal(0);
+                    // the other receiver of the same room
+                    const { lc } = await full('devices.phone_tim.roomId');
+                    PLACES.other = [-75, -85, -88, -50];
+                    ctx.place = 'other';
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'wohnen', 'receiver');
+                    expect((await full('devices.phone_tim.roomId')).lc).to.equal(lc);
+                    expect((await full(`${area}.occupancy`)).val).to.equal(1);
+                });
+
+                it('rooms renamed, deleted and added while running', async function () {
+                    this.timeout(60000);
+                    await setEnum(ctx, LIVING, 'Salon');
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.roomName')) === 'Salon', 'new name');
+                    await ctx.harness.objects.delObjectAsync(LIVING);
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.roomId')) === '', 'room deleted');
+                    // without ioBroker room the name of the receiver
+                    expect(await ctx.state('devices.phone_tim.roomName')).to.equal('wohnen');
+                    expect(await value('wohnen')).to.equal(LIVING);
+                    expect((await ctx.send('roomEnums')).receivers.wohnen.valid).to.equal(false);
+                    expect(await ctx.ids('areas.Haus')).to.deep.equal([]);
+                    expect(ctx.logs().filter(l => l.startsWith('warn') && l.includes('of wohnen no longer'))).to.have.length(1);
+                    await setEnum(ctx, 'enum.rooms.new', 'Neu');
+                    await ctx.until(
+                        async () =>
+                            (await ctx.harness.objects.getObjectAsync(`${NS}.rooms.wohnen.roomEnum`)).common.states[
+                                'enum.rooms.new'
+                            ] === 'Neu',
+                        'new room',
+                    );
+                    await ctx.harness.objects.delObjectAsync('enum.rooms.new');
+                });
+
+                it('the rooms themselves were never changed', async () => {
+                    const obj = await ctx.harness.objects.getObjectAsync('enum.rooms.hall');
+                    expect(obj.common.members).to.deep.equal([`${NS}.rooms.flur`]);
                 });
             },
         );

@@ -31,7 +31,7 @@ interface HouseBarProps {
     onDraft: (draft: HousePlacement | undefined) => void;
     onFix: () => void;
     onRemove: () => void;
-    onOptions: (change: Pick<HouseStatus, 'walls' | 'withoutPoints' | 'levels'>) => void;
+    onOptions: (change: Pick<HouseStatus, 'onlyPoints' | 'walls' | 'withoutPoints' | 'levels'>) => void;
     /** enough was learned, the plan alone is not needed */
     learned: boolean;
     t: Translate;
@@ -209,8 +209,26 @@ export default function HouseBar(props: HouseBarProps): React.JSX.Element | null
                     <FormControlLabel
                         control={
                             <Switch
-                                checked={!!status.walls}
+                                checked={!status.onlyPoints}
                                 disabled={busy}
+                                onChange={e => props.onOptions({ onlyPoints: !e.target.checked })}
+                            />
+                        }
+                        label={t('fhPlacesBetween')}
+                        data-testid="house-places"
+                    />
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                    >
+                        {t('fhPlacesBetweenHint')}
+                    </Typography>
+                    <FormControlLabel
+                        sx={{ mt: 2 }}
+                        control={
+                            <Switch
+                                checked={!!status.walls && !status.onlyPoints}
+                                disabled={busy || status.onlyPoints}
                                 onChange={e => props.onOptions({ walls: e.target.checked })}
                             />
                         }

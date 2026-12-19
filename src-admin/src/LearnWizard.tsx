@@ -5,15 +5,19 @@ import {
     Button,
     Chip,
     CircularProgress,
+    FormControl,
     IconButton,
     LinearProgress,
+    MenuItem,
     Paper,
+    Select,
     Switch,
     TextField,
     ToggleButton,
     ToggleButtonGroup,
     Typography,
 } from '@mui/material';
+import RoomSelect from './RoomSelect';
 import type { CanvasPoint, FloorplanCanvasProps } from './FloorplanCanvas';
 import {
     DEFAULT_TARGET,
@@ -22,6 +26,7 @@ import {
     pointsIn,
     progress,
     roomColor,
+    type EnumInfo,
     type LearnCheck,
     type LearnPoint,
     type LearnRoom,
@@ -52,6 +57,8 @@ interface LearnWizardProps {
     /** the walls of the floor plan are considered */
     walls: boolean;
     onWalls: (walls: boolean) => Promise<boolean>;
+    enums?: EnumInfo;
+    onEnum: (id: string, value: string) => void;
     busy: boolean;
     onRepeat: (point: LearnPoint | undefined) => void;
     onSession: (change: { device?: string; step?: LearnStep; room?: string }) => void;
@@ -265,7 +272,15 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
     const planRooms = (status.planRooms ?? []).filter(p => !p.room);
     // a receiver in a room of the plan is taken over together with the room
     const inPlan = new Set((status.planRooms ?? []).flatMap(p => [...p.receivers, p.receiver]));
-    const open = status.receivers.filter(r => !inPlan.has(r.id) && !status.rooms.some(l => l.id === r.id));
+    const usedEnums = new Set(status.rooms.flatMap(r => (r.enumId ? [r.enumId] : [])));
+    const open = status.receivers.filter(
+        (r, i) =>
+            !inPlan.has(r.id) &&
+            !status.rooms.some(l => l.id === r.id) &&
+            // two receivers in one room: it is learned only once
+            !(r.enumId && (usedEnums.has(r.enumId) || status.receivers.findIndex(o => o.enumId === r.enumId) < i)),
+    );
+    const freeEnums = (props.enums?.rooms ?? []).filter(e => !usedEnums.has(e.id));
     const takePlanRoom = (p: PlanRoom): Promise<boolean> =>
         command('learnRoomSave', { id: p.receiver, name: p.name, planRoom: p.id });
     const take = (id: string): Promise<boolean> =>
@@ -375,6 +390,14 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                         }
                     }}
                     onChange={change => void command('learnRoomSave', { id: room.id, ...change })}
+                    enumSelect={
+                        <RoomSelect
+                            id={room.id}
+                            enums={props.enums}
+                            onChoose={props.onEnum}
+                            t={t}
+                        />
+                    }
                     t={t}
                 />
             ))}
@@ -404,6 +427,43 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                     {t('flAdd')}
                 </Button>
             </Box>
+            {freeEnums.length > 0 && (
+                <FormControl
+                    fullWidth
+                    variant="standard"
+                    sx={{ mt: 1 }}
+                >
+                    <Select
+                        displayEmpty
+                        value=""
+                        disabled={props.busy}
+                        renderValue={() => t('frAddFromList')}
+                        onChange={e => {
+                            const room = freeEnums.find(r => r.id === e.target.value);
+                            if (room) {
+                                void command('learnRoomSave', {
+                                    name: room.name,
+                                    enumId: room.id,
+                                    size: 'medium',
+                                    target: DEFAULT_TARGET.medium,
+                                });
+                            }
+                        }}
+                        SelectDisplayProps={{ 'data-testid': 'learn-add-enum' } as React.HTMLAttributes<HTMLDivElement>}
+                        sx={{ minHeight: 44 }}
+                    >
+                        {freeEnums.map(r => (
+                            <MenuItem
+                                key={r.id}
+                                value={r.id}
+                                sx={{ minHeight: 44 }}
+                            >
+                                {r.label}
+                            </MenuItem>
+                        ))}
+                    </Select>
+                </FormControl>
+            )}
             {total > 0 && (
                 <Alert
                     severity="info"
@@ -436,6 +496,7 @@ function RoomCard(props: {
     confirm: boolean;
     onRemove: () => void;
     onChange: (change: Partial<LearnRoom>) => void;
+    enumSelect: React.JSX.Element;
     t: Translate;
 }): React.JSX.Element {
     const { room, t } = props;
@@ -476,6 +537,7 @@ function RoomCard(props: {
                     {props.confirm ? t('flRemoveConfirm', { n: props.points }) : t('flRemove')}
                 </Button>
             </Box>
+            <Box sx={{ mt: 1 }}>{props.enumSelect}</Box>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 1 }}>
                 <ToggleButtonGroup
                     exclusive
@@ -866,6 +928,7 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
     const missing = [
         ...status.receivers
             .filter(r => r.state !== 'offline' && !inPlan.has(r.id) && !pointsIn(status, r.id))
+            .filter(r => !status.rooms.some(l => l.enumId && l.enumId === r.enumId && pointsIn(status, l.id)))
             .map(r => props.receiverName(r.id)),
         ...(status.planRooms ?? []).filter(p => !p.small && !(p.room && pointsIn(status, p.room))).map(p => p.name),
     ];

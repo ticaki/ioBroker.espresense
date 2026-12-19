@@ -47,6 +47,7 @@ function parseHouseData(raw) {
 function parseOptions(raw) {
   const levels = isRecord(raw.levels) ? Object.entries(raw.levels).filter(([, level]) => LEVELS.includes(level)) : [];
   return {
+    ...raw.onlyPoints === true ? { onlyPoints: true } : {},
     ...raw.walls === true ? { walls: true } : {},
     ...raw.withoutPoints === true ? { withoutPoints: true } : {},
     ...levels.length ? { levels: Object.fromEntries(levels.slice(0, 500)) } : {}
@@ -87,8 +88,8 @@ class HouseSource {
     return this.placedHouse;
   }
   get options() {
-    const { walls, withoutPoints, levels } = this.data;
-    return { walls, withoutPoints, levels };
+    const { onlyPoints, walls, withoutPoints, levels } = this.data;
+    return { onlyPoints, walls, withoutPoints, levels };
   }
   place() {
     const { house, placement } = this.data;

@@ -669,6 +669,21 @@
                     "lg": 12,
                     "xl": 12
                 },
+                "_panelRoomsComponent": {
+                    "type": "custom",
+                    "guiApi": 2,
+                    "i18n": false,
+                    "url": "custom/customComponents.js",
+                    "name": "EspresenseAdminComponents/Components/PanelRooms",
+                    "bundlerType": "module",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
                 "panelsAdvancedHeader": {
                     "newLine": true,
                     "type": "header",

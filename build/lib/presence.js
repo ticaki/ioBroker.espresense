@@ -43,6 +43,9 @@ class Presence {
   seenSince = null;
   doorClosedAt = null;
   seenInsideAfterDoor = false;
+  get entryRoom() {
+    return this.options.entryRoom;
+  }
   /** Current presence. */
   get home() {
     return this.isHome;
