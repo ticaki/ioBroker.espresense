@@ -229,4 +229,40 @@ describe('fingerprint', () => {
         ]);
         expect(model.match(heard(-62, -72, -80, -73))?.rooms[0].room).to.equal('living');
     });
+
+    it('a device lying at a learned point is shown there, not in the middle of the places that fit too', () => {
+        const heard = (values: (number | null)[]): Signals =>
+            Object.fromEntries(
+                values.map((rssi, i) => [
+                    `r${i}`,
+                    rssi === null ? { heard: false } : { heard: true, rssi, sd: 1, n: 20 },
+                ]),
+            );
+        const learned = [
+            { id: 'a', room: 'living', x: 9, y: 10, signals: heard([-86, -83, -84, -82, null]) },
+            { id: 'b', room: 'living', x: 9, y: 6, signals: heard([-86, -60, -79, -72, -90]) },
+            { id: 'c', room: 'kitchen', x: 12, y: 2, signals: heard([-60, -74, -72, -70, -90]) },
+            { id: 'd', room: 'kitchen', x: 12, y: 3, signals: heard([-64, -77, -72, -65, -90]) },
+        ];
+        const places = [4, 5, 6, 7, 8].map((y): ExpectedPlace => ({
+            room: 'living',
+            x: 9,
+            y,
+            expected: Object.fromEntries(
+                [-82, -80, -80, -80, -91].map((rssi, i) => [`r${i}`, { rssi, variance: 30, hidden: 0 }]),
+            ),
+        }));
+        const model = new FingerprintModel(learned, places);
+        const without = new FingerprintModel(learned.slice(1), places);
+        const at = (signals: Signals, from = model): { y: number; uncertainty: number } =>
+            from.match(signals)!.estimate('living')!;
+        const lying = heard([-85.6, -81.8, -83.5, -80.2, null]);
+        expect(model.match(lying)!.rooms[0].room).to.equal('living');
+        expect(at(lying).y).to.be.greaterThan(9);
+        // without the point only the estimated places remain
+        expect(at(lying, without).y).to.be.lessThan(8);
+        expect(at(lying).uncertainty).to.be.lessThan(at(lying, without).uncertainty);
+        // similar, but not this place
+        expect(at(heard([-80, -78, -86, -77, null])).y).to.be.lessThan(8);
+    });
 });

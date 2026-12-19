@@ -75,6 +75,14 @@ export const MIN_ROOMS = 2;
 /** The fit is as good as expected up to the first value and useless from the second one on. */
 const DEVIATION_GOOD = 1.1;
 const DEVIATION_BAD = 1.7;
+/**
+ * A device that lies exactly where a point was recorded repeats its pattern much more precisely than a person carrying it
+ * nearby: expected deviation, allowed common offset (dB), and how far the position then follows the point.
+ */
+const SAME_SPOT_DB = 2.5;
+const SAME_SPOT_OFFSET_DB = 4;
+const SAME_SPOT_RECEIVERS = 4;
+const SAME_SPOT_SHARE = 0.85;
 /** Between two points of a room further ones are interpolated at these places. */
 const STEPS = [0.25, 0.5, 0.75];
 /** Points farther apart are not interpolated, in metres. */
@@ -316,10 +324,100 @@ export class FingerprintModel {
                 rooms.push({ room: reference.room, deviation });
             }
         }
-        if (this.places.length) {
-            this.addUp(all, rooms, receivers);
+        if (!this.places.length) {
+            return { rooms, receivers, estimate: room => this.estimate(all, room, receivers) };
         }
-        return { rooms, receivers, estimate: room => this.estimate(all, room, receivers) };
+        this.addUp(all, rooms, receivers);
+        const spots = this.points
+            .filter(p => p.id !== exclude)
+            .map(point => ({ point, match: this.sameSpot(point, live) }))
+            .filter(s => s.match > 0.05);
+        const best = spots.reduce<(typeof spots)[0] | undefined>(
+            (a, b) => (a && a.match >= b.match ? a : b),
+            undefined,
+        );
+        if (best) {
+            for (const entry of rooms) {
+                if (entry.room !== best.point.room) {
+                    entry.deviation *= 1 + best.match / 2;
+                }
+            }
+            rooms.sort((a, b) => a.deviation - b.deviation);
+        }
+        return {
+            rooms,
+            receivers,
+            estimate: room => {
+                const estimate = this.estimate(all, room, receivers);
+                const own = spots.filter(s => s.point.room === room);
+                return estimate && own.length ? this.follow(estimate, own) : estimate;
+            },
+        };
+    }
+
+    /**
+     * Does the device lie exactly where this point was recorded?
+     *
+     * @param point learned point
+     * @param live current signals per receiver index
+     * @returns 0..1
+     */
+    private sameSpot(point: LearnedPoint, live: (number | undefined)[]): number {
+        const differences: number[] = [];
+        for (let r = 0; r < live.length; r++) {
+            const now = live[r];
+            const then = point.signals[this.receivers[r]];
+            if (now === undefined || !then) {
+                continue;
+            }
+            if (then.heard && !Number.isNaN(now)) {
+                differences.push(now - then.rssi);
+            } else if (then.heard !== !Number.isNaN(now)) {
+                // heard clearly on one side only: another place
+                const value = then.heard ? then.rssi : now;
+                if (value > this.floors[r] + 2 * SAME_SPOT_DB) {
+                    return 0;
+                }
+            }
+        }
+        const n = differences.length;
+        if (n < SAME_SPOT_RECEIVERS) {
+            return 0;
+        }
+        const mean = differences.reduce((sum, d) => sum + d, 0) / n;
+        const offset = Math.min(Math.max(mean, -SAME_SPOT_OFFSET_DB), SAME_SPOT_OFFSET_DB);
+        const variance = differences.reduce((sum, d) => sum + (d - offset) ** 2, 0) / n;
+        // few values fit by chance more easily: they must fit better
+        const expected = SAME_SPOT_DB * Math.min(0.6 + 0.2 * (n - SAME_SPOT_RECEIVERS), 1);
+        return Math.exp((-Math.max(variance / expected ** 2 - 1, 0) * n) / 2);
+    }
+
+    /**
+     * Move an estimate towards the points at which the device seems to lie.
+     *
+     * @param estimate position from all places
+     * @param spots points with their match
+     * @returns the new position
+     */
+    private follow(estimate: Estimate, spots: { point: LearnedPoint; match: number }[]): Estimate {
+        const share = SAME_SPOT_SHARE * Math.max(...spots.map(s => s.match));
+        const total = spots.reduce((sum, s) => sum + s.match ** 2, 0);
+        const mean = (value: (p: LearnedPoint) => number): number =>
+            spots.reduce((sum, s) => sum + s.match ** 2 * value(s.point), 0) / total;
+        const [x, y] = [mean(p => p.x), mean(p => p.y)];
+        const spread = mean(p => (p.x - x) ** 2 + (p.y - y) ** 2);
+        const shares = new Map(estimate.points.map(p => [p.point, { ...p, weight: p.weight * (1 - share) }]));
+        for (const { point, match } of spots) {
+            const entry = shares.get(point) ?? { point, deviation: estimate.deviation, weight: 0 };
+            shares.set(point, { ...entry, weight: entry.weight + (share * match ** 2) / total });
+        }
+        return {
+            ...estimate,
+            x: estimate.x + share * (x - estimate.x),
+            y: estimate.y + share * (y - estimate.y),
+            uncertainty: Math.sqrt((1 - share) * estimate.uncertainty ** 2 + share * (1 + spread)),
+            points: [...shares.values()].sort((a, b) => b.weight - a.weight),
+        };
     }
 
     /**
