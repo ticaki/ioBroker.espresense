@@ -1,0 +1,211 @@
+import { expect } from 'chai';
+import { FingerprintModel, trustOf, type LearnedPoint, type Signals } from './fingerprint';
+import { multilaterate, type Vec3 } from './positioning';
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { Radio, random, randomFlat } = require('../../test/radio-simulation.js');
+
+const sig = (values: Record<string, number | null>): Signals =>
+    Object.fromEntries(
+        Object.entries(values).map(([r, v]) => [
+            r,
+            v === null ? { heard: false } : { heard: true, rssi: v, sd: 3, n: 60 },
+        ]),
+    );
+const point = (
+    id: string,
+    room: string,
+    x: number,
+    y: number,
+    values: Record<string, number | null>,
+): LearnedPoint => ({
+    id,
+    room,
+    x,
+    y,
+    signals: sig(values),
+});
+
+/** Levels measured in a real flat: the strongest receiver is the wrong one in the middle of the hallway */
+const REAL = [
+    point('wohnen', 'wohnen', 2, 10, { kueche: -78, flur: -65, schlafen: -84, wohnen: -48 }),
+    point('kueche', 'kueche', 10, 10, { kueche: -55, flur: -70, schlafen: -86, wohnen: -70 }),
+    point('flur', 'flur', 5, 6, { kueche: -80, flur: -71, schlafen: -66, wohnen: -80 }),
+    point('schlafen', 'schlafen', 3, 2, { kueche: null, flur: -81, schlafen: -67, wohnen: -93 }),
+];
+
+describe('fingerprint', () => {
+    const model = new FingerprintModel(REAL);
+
+    it('recognises the hallway although the bedroom receiver is the strongest', () => {
+        const result = model.match(sig({ kueche: -82, flur: -73, schlafen: -69, wohnen: -79 }))!;
+        expect(result.rooms[0].room).to.equal('flur');
+        expect(trustOf(result.rooms[0].deviation)).to.equal(1);
+    });
+
+    it('a device that is louder or quieter everywhere is still recognised, but not without limit', () => {
+        for (const p of REAL) {
+            for (const offset of [-8, 8]) {
+                const shifted = Object.fromEntries(
+                    Object.entries(p.signals).map(([r, s]) => [r, s.heard ? { ...s, rssi: s.rssi + offset } : s]),
+                );
+                expect(model.match(shifted)!.rooms[0].room, `${p.id} ${offset}`).to.equal(p.room);
+            }
+        }
+        const far = model.match(sig({ kueche: -38, flur: -25, schlafen: -44, wohnen: -8 }))!;
+        expect(trustOf(far.rooms[0].deviation)).to.equal(0);
+    });
+
+    it('a receiver that is offline is ignored, one that does not hear the device counts', () => {
+        const { wohnen: _offline, ...rest } = sig({ kueche: -55, flur: -70, schlafen: -86, wohnen: -70 });
+        const without = model.match(rest)!;
+        expect(without.rooms[0].room).to.equal('kueche');
+        expect(without.rooms[0].deviation).to.be.lessThan(0.6);
+        expect(without.receivers).to.equal(3);
+        const silent = model.match({ ...rest, wohnen: { heard: false } })!;
+        expect(silent.rooms[0].deviation).to.be.greaterThan(without.rooms[0].deviation + 0.3);
+    });
+
+    it('a receiver added later does not change the result as long as no point knows it', () => {
+        const now = sig({ kueche: -80, flur: -71, schlafen: -66, wohnen: -80 });
+        const before = model.match(now)!;
+        const after = model.match({ ...now, bad: { heard: true, rssi: -50, sd: 3, n: 10 } })!;
+        expect(after.rooms).to.deep.equal(before.rooms);
+    });
+
+    it('points with and without the new receiver can be mixed', () => {
+        const mixed = new FingerprintModel([
+            ...REAL,
+            point('bad', 'bad', 8, 6, { kueche: -72, flur: -75, schlafen: -80, wohnen: -84, bad: -50 }),
+        ]);
+        const at = (values: Record<string, number>): string => mixed.match(sig(values))!.rooms[0].room;
+        expect(at({ kueche: -80, flur: -71, schlafen: -66, wohnen: -80, bad: -75 })).to.equal('flur');
+        expect(at({ kueche: -73, flur: -74, schlafen: -81, wohnen: -83, bad: -52 })).to.equal('bad');
+    });
+
+    it('not enough points, rooms or receivers: no result', () => {
+        const live = sig({ kueche: -80, flur: -71, schlafen: -66, wohnen: -80 });
+        expect(new FingerprintModel([]).match(live)).to.equal(undefined);
+        expect(new FingerprintModel(REAL.slice(0, 2)).match(live)).to.equal(undefined);
+        const oneRoom = new FingerprintModel(REAL.map(p => ({ ...p, room: 'flur' })));
+        expect(oneRoom.match(live)).to.equal(undefined);
+        expect(model.match(sig({ kueche: -80, flur: -71 }))).to.equal(undefined);
+        expect(model.match(sig({ kueche: -80, flur: null, schlafen: null, wohnen: null }))).to.equal(undefined);
+    });
+
+    it('a place that was never learned is not trusted', () => {
+        const result = model.match(sig({ kueche: -50, flur: -85, schlafen: -50, wohnen: -85 }))!;
+        expect(trustOf(result.rooms[0].deviation)).to.equal(0);
+    });
+
+    it('the position moves smoothly from one point to the next', () => {
+        const a = { a: -50, b: -80, c: -65 };
+        const b = { a: -75, b: -55, c: -65 };
+        const line = new FingerprintModel([
+            point('1', 'r', 0, 0, a),
+            point('2', 'r', 4, 0, b),
+            point('3', 'other', 9, 9, { a: -90, b: -90, c: -50 }),
+        ]);
+        let last = -Infinity;
+        for (let share = 0; share <= 1.001; share += 0.05) {
+            const now = { a: a.a + (b.a - a.a) * share, b: a.b + (b.b - a.b) * share, c: -65 };
+            const { x, y } = line.match(sig(now))!.estimate('r')!;
+            expect(y).to.be.closeTo(0, 1e-9);
+            expect(x - last, 'monotonous').to.be.greaterThan(0);
+            if (last > -Infinity) {
+                expect(x - last, 'no jump').to.be.lessThan(0.5);
+            }
+            expect(x).to.be.closeTo(4 * share, 0.9);
+            last = x;
+        }
+    });
+
+    it('the position lies in the chosen room, its error grows if another place fits as well', () => {
+        const twins = new FingerprintModel([
+            point('1', 'a', 0, 0, { x: -60, y: -70, z: -80 }),
+            point('2', 'b', 8, 0, { x: -61, y: -70, z: -80 }),
+            point('3', 'c', 0, 9, { x: -80, y: -50, z: -60 }),
+        ]);
+        const result = twins.match(sig({ x: -60, y: -70, z: -80 }))!;
+        expect(result.estimate('a')!.x).to.equal(0);
+        expect(result.estimate('b')!.x).to.equal(8);
+        expect(result.estimate('a')!.uncertainty).to.be.within(4, 7);
+        expect(result.estimate('nowhere')).to.equal(undefined);
+        const clear = twins.match(sig({ x: -80, y: -50, z: -60 }))!;
+        expect(clear.estimate('c')!.uncertainty).to.be.lessThan(1.5);
+    });
+
+    it('simulated flats with walls: rooms and positions are better than by distance', function () {
+        this.timeout(60_000);
+        const collect = (radio: any, place: number[], seconds: number, options: (t: number) => object): Signals => {
+            const values: Record<string, number[]> = {};
+            for (let t = 0; t < seconds; t++) {
+                for (const [r, v] of Object.entries<number[]>(radio.second(place, options(t)))) {
+                    (values[r] ??= []).push(...v);
+                }
+            }
+            return Object.fromEntries(
+                Object.entries(values).map(([r, v]) => [
+                    r,
+                    v.length
+                        ? { heard: true, rssi: v.reduce((a, b) => a + b, 0) / v.length, sd: 4, n: v.length }
+                        : { heard: false },
+                ]),
+            );
+        };
+        const median = (v: number[]): number => v.sort((a, b) => a - b)[v.length >> 1];
+        let total = 0;
+        const right = { learned: 0, distance: 0 };
+        const errors: { learned: number[]; distance: number[] } = { learned: [], distance: [] };
+        for (let i = 0; i < 12; i++) {
+            const flat = randomFlat(random(4000 + i), 4);
+            const radio = new Radio(flat, i);
+            const points: LearnedPoint[] = [];
+            for (const [room, [x0, y0, x1, y1]] of Object.entries<number[]>(flat.rooms)) {
+                const area = (x1 - x0) * (y1 - y0);
+                for (const [x, y] of radio.learnPlaces(room, area > 18 ? 5 : area > 11 ? 3 : 2)) {
+                    const signals = collect(radio, [x, y], 60, t => ({ heading: (t / 60) * 2 * Math.PI }));
+                    points.push({ id: `${points.length}`, room, x, y, signals });
+                }
+            }
+            const learned = new FingerprintModel(points);
+            radio.changeFurniture();
+            const rooms = Object.keys(flat.rooms);
+            for (let n = 0; n < 60; n++) {
+                const room = rooms[n % rooms.length];
+                const place = radio.placeIn(room);
+                const options = { gain: -59 + radio.rnd.gauss(3), heading: radio.rnd.range(0, 6.28), body: 8 };
+                const signals = collect(radio, place, 15, () => options);
+                const result = learned.match(signals);
+                // the calculation by distance gets a perfect calibration of device and receivers
+                const distances = Object.entries(signals)
+                    .flatMap(([r, s]) =>
+                        s.heard
+                            ? [
+                                  {
+                                      r,
+                                      pos: [...flat.receivers[r], 0] as Vec3,
+                                      distance: 10 ** ((options.gain - 4 + radio.offset[r] - s.rssi) / 35),
+                                  },
+                              ]
+                            : [],
+                    )
+                    .sort((a, b) => a.distance - b.distance);
+                const classic = multilaterate(distances);
+                if (!result || !classic) {
+                    continue;
+                }
+                total++;
+                const estimate = result.estimate(result.rooms[0].room)!;
+                right.learned += Number(result.rooms[0].room === room);
+                right.distance += Number(distances[0].r === room);
+                errors.learned.push(Math.hypot(estimate.x - place[0], estimate.y - place[1]));
+                errors.distance.push(Math.hypot(classic.position[0] - place[0], classic.position[1] - place[1]));
+            }
+        }
+        expect(total).to.be.greaterThan(600);
+        expect(right.learned / total, 'rooms by learned points').to.be.greaterThan(0.75);
+        expect(right.learned / total - right.distance / total, 'better than by distance').to.be.greaterThan(0.15);
+        expect(median(errors.learned), 'position error').to.be.lessThan(0.85 * median(errors.distance));
+    });
+});
