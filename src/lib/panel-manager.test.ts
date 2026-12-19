@@ -113,7 +113,7 @@ class World {
                 }
             },
             emit: (topic, message) => this.emitted.push({ topic, message, t: this.time }),
-            calibrationValue: (...args) => this.calibration.push(args),
+            value: (device, room, v) => this.calibration.push([device, room, v.rssi, v.n]),
             prepareRoom: (_mac, suggested) =>
                 Promise.resolve(
                     this.nodes.includes(suggested)

@@ -95,12 +95,25 @@ export type PanelHost = {
     watchLwt(topic: string): void;
     /** message in the form an ESPresense node would send */
     emit(topic: string, message: unknown): void;
-    /** single value for a running calibration, corrected RSSI and number of packets */
-    calibrationValue(device: string, room: string, rssi: number, n: number): void;
+    /** single value of a selected device, before any smoothing */
+    value(device: string, room: string, value: PanelValue): void;
     /** name the room; undefined if the panel must not be used (the host explains why) */
     prepareRoom(mac: string, suggestedName: string): Promise<{ room: string; settings: PanelSettings } | undefined>;
     setPanelState<K extends keyof PanelStateValues>(mac: string, key: K, value: PanelStateValues[K]): void;
     saveEpoch(epoch: number): void;
+};
+
+export type PanelValue = {
+    /** median without correction */
+    raw: number;
+    /** with the offset of the panel */
+    rssi: number;
+    /** number of packets */
+    n: number;
+    /** time of the last packet */
+    t: number;
+    /** RSSI in 1 m used for this device */
+    rssi1m: number;
 };
 
 type PanelInfo = { name: string; ip: string; lwt: string; fw: string; boot?: number; slots?: number };
@@ -135,6 +148,8 @@ class Panel {
     lastMessage = 0;
     infoRequested = 0;
     up: number | undefined;
+    /** the scanner is running, as far as the panel reported it */
+    scanning: boolean | undefined;
     /** readings before `since` stay valid until `until` */
     hold: { since: number; until: number } | undefined;
     confirmed = false;
@@ -587,6 +602,7 @@ export class PanelManager {
             panel.up = up;
         }
         const on = message.on === 1;
+        panel.scanning = on;
         this.host.setPanelState(panel.mac, 'scanning', on);
         this.host.setPanelState(panel.mac, 'lost', num(message.lost) ?? 0);
         this.host.emit(`espresense/rooms/${panel.room}/telemetry`, {
@@ -957,7 +973,13 @@ export class PanelManager {
         series.n += sample.n;
         series.pending = true;
         series.filter.add(sample);
-        this.host.calibrationValue(identity.id, panel.room ?? '', sample.rssi + panel.settings.rxOffset, sample.n);
+        this.host.value(identity.id, panel.room ?? '', {
+            raw: sample.rssi,
+            rssi: sample.rssi + panel.settings.rxOffset,
+            n: sample.n,
+            t: sample.t,
+            rssi1m: identity.rssi1m,
+        });
         this.report(panel, identity.id, series);
     }
 
@@ -1022,6 +1044,31 @@ export class PanelManager {
             panel.settings = { ...panel.settings, ...change };
         }
         return !!panel;
+    }
+
+    /**
+     * Offset of a panel.
+     *
+     * @param room cleaned room id
+     * @returns the offset, undefined if the room is no panel
+     */
+    rxOffset(room: string): number | undefined {
+        return [...this.panels.values()].find(p => p.room === room)?.settings.rxOffset;
+    }
+
+    /**
+     * Would this panel hear a device?
+     *
+     * @param room cleaned room id
+     * @returns false if its scanner is switched off
+     */
+    isScanning(room: string): boolean {
+        return [...this.panels.values()].find(p => p.room === room)?.scanning !== false;
+    }
+
+    /** Rooms of all panels in use. */
+    get rooms(): string[] {
+        return [...this.panels.values()].map(p => p.room).filter(r => r !== undefined);
     }
 
     isPanelRoom(room: string): boolean {

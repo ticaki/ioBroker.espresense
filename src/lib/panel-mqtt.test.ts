@@ -145,7 +145,7 @@ for (const secure of [false, true]) {
                     requestInfo: mac => connection?.requestInfo(mac),
                     watchLwt: t => connection?.watchLwt(t),
                     emit: (topic, message) => emitted.push({ topic, message }),
-                    calibrationValue: () => {},
+                    value: () => {},
                     prepareRoom: (_m, name) =>
                         Promise.resolve({ room: name, settings: { absorption: 2.7, rxOffset: 0, maxDistance: 0 } }),
                     setPanelState: (_mac, key, value) => {

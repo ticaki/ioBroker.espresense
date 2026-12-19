@@ -121,7 +121,7 @@ export class PanelBridge extends BaseClass {
                         .handleMessage(topic, message, true, true)
                         .catch(e => this.log.error(`handleMessage ${topic}: ${e}`));
                 },
-                calibrationValue: (device, room, rssi, n) => adapter.addCalibrationValue(device, room, rssi, n),
+                value: (device, room, value) => adapter.onPanelValue(device, room, value),
                 prepareRoom: (mac, name) => this.prepareRoom(mac, name),
                 setPanelState: (mac, key, value) => this.writePanelState(mac, key, value),
                 saveEpoch: epoch => {
@@ -144,7 +144,7 @@ export class PanelBridge extends BaseClass {
         const panelRooms = new Set([...this.rooms.values()].map(r => r.toLowerCase()));
         for (const id of Object.keys(this.library.getStates('^rooms\\.'))) {
             const room = id.split('.')[1]?.toLowerCase();
-            if (room && !panelRooms.has(room)) {
+            if (room && !panelRooms.has(room) && !adapter.learning.isStandalone(id.split('.')[1])) {
                 this.nodes.add(room);
             }
         }
@@ -270,6 +270,8 @@ export class PanelBridge extends BaseClass {
             return undefined;
         }
         this.rooms.set(mac, room);
+        // before the objects are written: a room learned without receiver becomes the room of this panel
+        await this.adapter.receiverAppeared(room);
         this.adapter.setRoomName(room, name);
         await this.library.writedp(`rooms.${room}`, undefined, {
             ...(this.library.cloneGenericObject(statesObjects.rooms._channel) as ioBroker.DeviceObject),
@@ -320,6 +322,7 @@ export class PanelBridge extends BaseClass {
         }
         this.adapter.roomDB[to] = this.adapter.roomDB[from];
         delete this.adapter.roomDB[from];
+        this.adapter.learning.renameReceiver(from, to);
         // another panel may have taken over the old name in the meantime
         if (![...this.rooms.values()].includes(from)) {
             await this.library.deleteTree(`rooms.${from}`);
@@ -328,6 +331,19 @@ export class PanelBridge extends BaseClass {
 
     isPanelRoom(room: string): boolean {
         return this.manager.isPanelRoom(room);
+    }
+
+    isScanning(room: string): boolean {
+        return this.manager.isScanning(room);
+    }
+
+    /** Rooms of all panels in use. */
+    get panelRooms(): string[] {
+        return this.manager.rooms;
+    }
+
+    rxOffset(room: string): number | undefined {
+        return this.manager.rxOffset(room);
     }
 
     /**

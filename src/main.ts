@@ -10,7 +10,7 @@ import { Library } from './lib/library.js';
 import { MQTTClientClass, MQTTServerClass } from './lib/mqtt.js';
 import { genericStateObjects, statesObjects } from './lib/definition.js';
 import 'source-map-support/register';
-import { multilaterate, PositionFilter, type Measurement } from './lib/positioning.js';
+import { multilaterate, PositionFilter, type Measurement, type Vec3 } from './lib/positioning.js';
 import {
     defaultRoomAssignmentOptions,
     NOT_HOME,
@@ -21,11 +21,22 @@ import {
 import { defaultPresenceOptions, Presence } from './lib/presence.js';
 import { maskIrk } from './lib/ble-identify.js';
 import { fetchPanelAccess } from './lib/panel-access.js';
-import { PanelBridge } from './lib/panel-bridge.js';
-import { weightedMedian } from './lib/rssi-filter.js';
+import { PanelBridge, roomId } from './lib/panel-bridge.js';
+import type { PanelValue } from './lib/panel-manager.js';
+import { Calibrations, type CalibrationError } from './lib/calibration.js';
+import { Learning, parseLearnData, type LearnData, type LearnRoom } from './lib/learning.js';
+import type { LearnedRoomState } from './lib/learned-room.js';
+import { SignalTracker } from './lib/signal-tracker.js';
 
 /** Extra age a reading may have when its node was restarted by the adapter (restart takes ~6 s). */
 const RESTART_BONUS_MS = 15_000;
+/** Learned points, in the files of the instance (part of the ioBroker backup) */
+const LEARN_FILE = 'learning/points.json';
+/** Last version before the current one */
+const LEARN_BACKUP = 'learning/points.bak.json';
+const LEARN_BROKEN = 'learning/points.broken.json';
+/** After this time after the start all devices present have a room again. */
+const OCCUPANCY_RESET_MS = 60_000;
 
 // Load your modules here, e.g.:
 // import * as fs from "node:fs";
@@ -45,15 +56,22 @@ export class Espresense extends utils.Adapter {
     calculateDelayTimeout: { [key: string]: ioBroker.Timeout | undefined } = Object.create(null);
     private mqttHandleIntervalMs: number = 0;
     private unseenTimeMs: number = 0;
-    private positionFilters: { [device: string]: PositionFilter } = Object.create(null);
+    /** Smoothing per device; room = learned room it belongs to, '' = position from distances only. */
+    private positionFilters: { [device: string]: { filter: PositionFilter; room: string } } = Object.create(null);
     /** ESPresense settings per cleaned settings id: original MQTT key and last config JSON. */
     private settingsConfigs: { [cleanId: string]: { key: string; config: Record<string, any> } } = Object.create(null);
     /** Device alias (config.id, e.g. phone:iphone-tim) -> original settings key (e.g. irk:...). */
     private settingsKeyByAlias: { [alias: string]: string } = Object.create(null);
     /** Cleaned device id below devices. -> id as used by ESPresense. */
     private rawDeviceIds: { [cleanId: string]: string } = Object.create(null);
-    /** Running calibrations, key = `${device}.${room}`. */
-    private calibrations: { [key: string]: { value: number; weight: number }[] } = Object.create(null);
+    private calibrations: Calibrations;
+    /** Learned rooms and positions; replaced as soon as the configuration is known. */
+    learning: Learning;
+    private signalTracker: SignalTracker;
+    /** Last decision of the learned points per cleaned device id, only while they are used. */
+    private learnedStates: { [device: string]: LearnedRoomState } = Object.create(null);
+    /** Learned data to be written, and the text written last. */
+    private learnSave: { next?: string; last?: string; busy: boolean } = { busy: false };
     /** Room assignment per cleaned device id. */
     private roomAssignments: { [device: string]: RoomAssignment } = Object.create(null);
     /** Latest distance per room (node), per cleaned device id. Kept in memory: the garbage collector resets the states. */
@@ -78,6 +96,8 @@ export class Espresense extends utils.Adapter {
             name: 'espresense',
         });
         this.library = new Library(this);
+        this.calibrations = this.createCalibrations();
+        [this.learning, this.signalTracker] = this.createLearning();
         this.on('ready', this.onReady.bind(this));
         this.on('stateChange', this.onStateChange.bind(this));
         this.on('message', this.onMessage.bind(this));
@@ -205,6 +225,7 @@ export class Espresense extends utils.Adapter {
             // devices often report to a node only every 5-15 s, so never use a shorter window
             staleMs: Math.max(this.unseenTimeMs, 30_000),
         };
+        [this.learning, this.signalTracker] = this.createLearning();
         // configuration ok
         // refresh states
         if ((this.config.selectedDevices || []).length > 0) {
@@ -229,6 +250,8 @@ export class Espresense extends utils.Adapter {
             }
         }
         this.log.debug(`Rooms: ${JSON.stringify(rooms)}`);
+
+        await this.loadLearning();
 
         if (this.config.MQTTUseServer) {
             const port = this.config.MQTTServerPort;
@@ -284,10 +307,298 @@ export class Espresense extends utils.Adapter {
         this.doDelayedMessage();
         // re-evaluate rooms regularly so devices that stopped reporting become not_home
         this.roomInterval = this.setInterval(() => {
+            this.checkReceivers();
             for (const device of Object.keys(this.roomAssignments)) {
                 this.updateRoom(device).catch(e => this.log.warn(`Room update ${device} failed: ${e}`));
             }
         }, 5000);
+        // the number of devices in a learned room may be left over from before the restart
+        this.setTimeout(() => {
+            for (const room of this.learning.learnRooms.filter(r => !r.receiver)) {
+                this.writeRoomOccupancy(room.id).catch(e => this.log.warn(`Room ${room.id}: ${e}`));
+            }
+        }, OCCUPANCY_RESET_MS);
+    }
+
+    private createCalibrations(): Calibrations {
+        return new Calibrations({
+            log: { info: t => this.log.info(maskIrk(t)), warn: t => this.log.warn(maskIrk(t)) },
+            later: (callback, ms) => {
+                this.setTimeout(callback, ms);
+            },
+            absorption: room => {
+                const value = this.library.readdb(`rooms.${room}.absorption`)?.val;
+                return typeof value === 'number' && value > 0 ? value : 2.7;
+            },
+            panelOffset: room => this.panels?.rxOffset(room),
+            deviceRssi1m: device => {
+                const value = this.deviceSettings(device).entry?.config['rssi@1m'];
+                return typeof value === 'number' ? value : undefined;
+            },
+            connected: () => !!this.mqttClient?.client.connected,
+            applyDevice: async (device, rssi1m) => {
+                const { key, rawId, entry } = this.deviceSettings(device);
+                await this.publishDeviceConfig(key, entry?.config ?? { id: rawId }, rssi1m);
+            },
+            applyOffset: async (room, offset) => {
+                await this.panels?.onRoomState(`rooms.${room}.rx_offset_rssi`, offset);
+            },
+        });
+    }
+
+    /**
+     * ESPresense settings of a device.
+     *
+     * @param device cleaned device id below devices.
+     * @returns its original id, the key of its settings and the settings, if there are any
+     */
+    private deviceSettings(device: string): {
+        rawId: string;
+        key: string;
+        entry?: { key: string; config: Record<string, any> };
+    } {
+        const rawId = this.rawDeviceIds[device] ?? device;
+        const key = this.settingsKeyByAlias[rawId] ?? rawId;
+        return { rawId, key, entry: Object.values(this.settingsConfigs).find(e => e.key === key) };
+    }
+
+    // ---------------------------------------------------------------- learned rooms and positions
+
+    private createLearning(): [Learning, SignalTracker] {
+        const windowMs = Number(this.config?.panelsRssiWindowMs);
+        const tracker = new SignalTracker(
+            this.roomOptions.staleMs,
+            windowMs > 0 ? windowMs : 15_000,
+            room => this.panels?.isScanning(room) ?? true,
+        );
+        const learning = new Learning(
+            {
+                log: {
+                    debug: t => this.log.debug(maskIrk(t)),
+                    info: t => this.log.info(maskIrk(t)),
+                    warn: t => this.log.warn(maskIrk(t)),
+                },
+                now: Date.now,
+                later: (callback, ms) => {
+                    this.setTimeout(callback, ms);
+                },
+                save: data => this.saveLearning(data),
+                roomId,
+                roomIds: () => [
+                    ...new Set(Object.keys(this.library.getStates('^rooms\\.')).map(id => id.split('.')[1])),
+                ],
+                writeRoom: room => {
+                    this.writeLearnedRoom(room).catch(e => this.log.warn(`Room ${room.id}: ${e}`));
+                },
+                removeRoom: room => {
+                    if (!room.receiver) {
+                        this.removeLearnedRoom(room.id).catch(e => this.log.warn(`Room ${room.id}: ${e}`));
+                    }
+                },
+                roomByDistance: device => this.roomAssignments[device]?.room ?? NOT_HOME,
+                changed: () => {
+                    this.updateAllRooms().catch(e => this.log.warn(`Room update failed: ${e}`));
+                },
+            },
+            tracker,
+            { relativeMargin: this.roomOptions.relativeMargin, minDwellMs: this.roomOptions.minDwellMs },
+        );
+        return [learning, tracker];
+    }
+
+    private async loadLearning(): Promise<void> {
+        let data: LearnData | undefined;
+        let broken: string | undefined;
+        try {
+            for (const file of [LEARN_FILE, LEARN_BACKUP]) {
+                if (!(await this.fileExistsAsync(this.namespace, file))) {
+                    continue;
+                }
+                const text = (await this.readFileAsync(this.namespace, file))?.file?.toString() ?? '';
+                try {
+                    data = parseLearnData(JSON.parse(text));
+                } catch {
+                    data = undefined;
+                }
+                if (data) {
+                    this.learnSave.last = text;
+                    break;
+                }
+                broken ??= text;
+                this.log.warn(`The learned points in ${file} cannot be read`);
+            }
+            if (broken !== undefined) {
+                await this.writeFileAsync(this.namespace, LEARN_BROKEN, broken);
+            }
+        } catch (e: any) {
+            // do not go on with empty data: it would overwrite the learned points
+            this.log.error(`Loading the learned points failed, learning is not available: ${e?.message || e}`);
+            return;
+        }
+        this.learning.load(data);
+        for (const room of this.learning.learnRooms) {
+            if (!room.receiver) {
+                await this.writeLearnedRoom(room);
+            }
+        }
+    }
+
+    /**
+     * Store the learned points, one write after the other.
+     *
+     * @param data all data
+     */
+    private saveLearning(data: LearnData): void {
+        this.learnSave.next = JSON.stringify(data);
+        if (this.learnSave.busy) {
+            return;
+        }
+        this.learnSave.busy = true;
+        const write = async (): Promise<void> => {
+            while (this.learnSave.next !== undefined) {
+                const text = this.learnSave.next;
+                this.learnSave.next = undefined;
+                if (this.learnSave.last !== undefined) {
+                    await this.writeFileAsync(this.namespace, LEARN_BACKUP, this.learnSave.last);
+                }
+                await this.writeFileAsync(this.namespace, LEARN_FILE, text);
+                this.learnSave.last = text;
+            }
+        };
+        write()
+            .catch(e => this.log.error(`Storing the learned points failed: ${e}`))
+            .finally(() => {
+                this.learnSave.busy = false;
+            });
+    }
+
+    /**
+     * Objects of a room without receiver. native.learnedRoom tells the admin that it is no node.
+     *
+     * @param room the room
+     */
+    private async writeLearnedRoom(room: LearnRoom): Promise<void> {
+        const id = `rooms.${room.id}`;
+        await this.library.writedp(id, undefined, {
+            ...(this.library.cloneGenericObject(statesObjects.rooms._channel) as ioBroker.DeviceObject),
+            common: { name: room.name },
+            native: { learnedRoom: true },
+        });
+        // writedp does not change an object that exists
+        await this.extendObjectAsync(id, { common: { name: room.name }, native: { learnedRoom: true } });
+        if (!this.library.readdb(`${id}.occupancy`)) {
+            await this.writeRoomOccupancy(room.id);
+        }
+    }
+
+    private async removeLearnedRoom(id: string): Promise<void> {
+        await this.updateAllRooms();
+        // it may have been created again in the meantime
+        if (!this.learning.learnRooms.some(r => r.id === id)) {
+            await this.library.deleteTree(`rooms.${id}`);
+        }
+    }
+
+    private async updateAllRooms(): Promise<void> {
+        for (const device of Object.keys(this.roomAssignments)) {
+            await this.updateRoom(device);
+        }
+    }
+
+    /**
+     * A node or panel uses this room id. If the room was learned without receiver, it is an ordinary room from now on.
+     *
+     * @param room cleaned room id
+     */
+    async receiverAppeared(room: string): Promise<void> {
+        if (this.learning.receiverAppeared(room)) {
+            await this.extendObjectAsync(`rooms.${room}`, { native: { learnedRoom: false } });
+        }
+    }
+
+    /**
+     * Take over everything the learned points need from a message, before messages are merged.
+     *
+     * @param topic espresense/...
+     * @param message parsed payload
+     * @param fromPanel created by the adapter from the data of a panel; its raw values arrive separately
+     */
+    private noteSignals(topic: string, message: any, fromPanel: boolean): void {
+        const [, kind, key, sub, last] = topic.split('/');
+        if (!key || !sub || last !== undefined || message === '') {
+            return;
+        }
+        const appeared = (room: string): void => {
+            this.receiverAppeared(room).catch(e => this.log.warn(`Room ${room}: ${e}`));
+        };
+        if (kind === 'rooms' && key !== '*') {
+            const room = this.library.cleandp(key, false, true);
+            if (sub === 'status') {
+                this.signalTracker.setOnline(room, message === 'online');
+            } else {
+                this.signalTracker.seen(room);
+            }
+            appeared(room);
+            return;
+        }
+        if (kind !== 'devices' || message === null || typeof message !== 'object') {
+            return;
+        }
+        const room = this.library.cleandp(sub, false, true);
+        this.signalTracker.setOnline(room, true);
+        appeared(room);
+        const { rssi, rawRssi } = message;
+        if (fromPanel || typeof rssi !== 'number') {
+            return;
+        }
+        const device = this.library.cleandp(key, false, true);
+        this.calibrations.add(device, room, rssi, 1, message['rssi@1m']);
+        const selected = this.config.selectedDevices ?? [];
+        if (key.startsWith('node:') || (selected.length && !selected.some(d => d.id === key))) {
+            return;
+        }
+        const offset = this.library.readdb(`rooms.${room}.rx_offset_rssi`)?.val;
+        const raw = typeof rawRssi === 'number' ? rawRssi : rssi - (typeof offset === 'number' ? offset : 0);
+        if (raw < 20 && raw >= -127) {
+            this.learning.add(device, room, { rssi: raw, n: 1, t: Date.now() }, true);
+        }
+    }
+
+    /** Without a connection nothing is known about the nodes. They are online again with their next message. */
+    private checkReceivers(): void {
+        if (this.mqttClient && !this.mqttClient.client.connected) {
+            for (const room of this.signalTracker.receiverIds) {
+                if (!this.panels?.isPanelRoom(room)) {
+                    this.signalTracker.setOnline(room, false);
+                }
+            }
+        }
+        this.signalTracker.prune();
+    }
+
+    /**
+     * Requests of the admin for learning and calibration.
+     *
+     * @param obj message from admin
+     */
+    private onLearnMessage(obj: ioBroker.Message): void {
+        const msg = obj.message as { device?: unknown; room?: unknown; target?: unknown };
+        let answer: object;
+        if (obj.command.startsWith('learn')) {
+            answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
+        } else {
+            let error: CalibrationError | undefined;
+            if (obj.command === 'calibrateStart') {
+                error =
+                    typeof msg.device === 'string' && typeof msg.room === 'string'
+                        ? this.calibrations.start(msg.device, msg.room, msg.target === 'offset' ? 'offset' : 'device')
+                        : 'failed';
+            }
+            answer = { error, calibrations: this.calibrations.list, panels: this.panels?.panelRooms ?? [] };
+        }
+        if (obj.callback) {
+            this.sendTo(obj.from, obj.command, answer as ioBroker.MessagePayload, obj.callback);
+        }
     }
 
     private doDelayedMessage(): void {
@@ -334,16 +645,9 @@ export class Espresense extends utils.Adapter {
         if (delayed && !fromPanel) {
             this.panels?.onNodeMessage(topic, message);
         }
-        if (delayed && !fromPanel && typeof message?.rssi === 'number' && Object.keys(this.calibrations).length > 0) {
-            // collect every single reading for a running calibration, before messages are merged
-            const [, kind, dev, room] = topic.split('/');
-            const calibration =
-                kind === 'devices' && dev && room
-                    ? this.calibrations[
-                          `${this.library.cleandp(dev, false, true)}.${this.library.cleandp(room, false, true)}`
-                      ]
-                    : undefined;
-            calibration?.push({ value: message.rssi, weight: 1 });
+        if (delayed) {
+            // every single reading counts for learned points and calibrations, before messages are merged
+            this.noteSignals(topic, message, fromPanel);
         }
         if (delayed && this.mqttHandleIntervalMs > 0) {
             this.delayedMessages[topic] = message;
@@ -645,15 +949,16 @@ export class Espresense extends utils.Adapter {
     }
 
     /**
-     * Value of a panel for a running calibration.
+     * Single value of a panel for a selected device.
      *
      * @param device device id
      * @param room cleaned room id
-     * @param rssi corrected median
-     * @param n number of packets behind it
+     * @param value the value
      */
-    addCalibrationValue(device: string, room: string, rssi: number, n: number): void {
-        this.calibrations[`${this.library.cleandp(device, false, true)}.${room}`]?.push({ value: rssi, weight: n });
+    onPanelValue(device: string, room: string, value: PanelValue): void {
+        const id = this.library.cleandp(device, false, true);
+        this.calibrations.add(id, room, value.rssi, value.n, value.rssi1m);
+        this.learning.add(id, room, { rssi: value.raw, n: value.n, t: value.t }, false);
     }
 
     /**
@@ -675,9 +980,22 @@ export class Espresense extends utils.Adapter {
         const assignment = (this.roomAssignments[device] ??= new RoomAssignment(this.roomOptions));
         const result = assignment.update(readings);
 
-        // Coming home (#74): with an entry room, presence gates the room
+        // learned points decide in which room the device is, but not whether it is there at all
         let room = result.room;
         let roomDistance = result.distance;
+        const learned = this.learning.decide(device, result.room);
+        if (learned) {
+            this.learnedStates[device] = learned;
+            if (learned.learned) {
+                room = learned.room;
+                const reading = readings.find(r => r.room === room && Date.now() - r.ts <= this.roomOptions.staleMs);
+                roomDistance = reading?.distance ?? null;
+            }
+        } else {
+            delete this.learnedStates[device];
+        }
+
+        // Coming home (#74): with an entry room, presence gates the room
         const entryRoom = this.getEntryRoom(device);
         if (entryRoom) {
             const restored = this.library.readdb(`devices.${device}.home`);
@@ -685,7 +1003,7 @@ export class Espresense extends utils.Adapter {
                 { ...this.presenceOptions, entryRoom },
                 !!(restored && restored.val === true),
             ));
-            const res = presence.update(result.room);
+            const res = presence.update(room);
             await this.library.writedp(`devices.${device}.home`, res.home, genericStateObjects.home);
             if (res.event) {
                 this.log.info(`Presence ${device}: ${res.event} (${res.reason})`);
@@ -739,6 +1057,8 @@ export class Espresense extends utils.Adapter {
                 delete this.lastRoomDistance[device];
                 delete this.effectiveRooms[device];
                 delete this.presences[device];
+                delete this.learnedStates[device];
+                this.learning.forget(device);
             }
         }
     }
@@ -913,7 +1233,9 @@ export class Espresense extends utils.Adapter {
             return '';
         }
         const entry = (selected?.entryRoom || this.config.entryRoom || '').trim();
-        return entry ? this.library.cleandp(entry, false, true) : '';
+        // a learned room can be given by its name, its id is different if it contains umlauts or spaces
+        const learned = entry && this.learning.learnRooms.find(r => r.name === entry && !r.receiver);
+        return learned ? learned.id : entry ? this.library.cleandp(entry, false, true) : '';
     }
 
     /**
@@ -957,50 +1279,12 @@ export class Espresense extends utils.Adapter {
     }
 
     /**
-     * Calibrate rssi@1m of a device. The device has to lie 2 m away from the given node
-     * (ESPresense recommends >= 2 m, closer readings are distorted by near-field effects).
-     * Collects the node's RSSI for 45 s and derives rssi@1m with the node's absorption.
-     *
-     * @param device cleaned device id below devices.
-     * @param room cleaned room (node) id
-     */
-    private startCalibration(device: string, room: string): void {
-        const key = `${device}.${room}`;
-        if (this.calibrations[key]) {
-            this.log.warn(`Calibration for ${key} is already running`);
-            return;
-        }
-        this.calibrations[key] = [];
-        this.log.info(`Calibration ${key} started: device must be 2 m away from node ${room}, collecting 45 s`);
-        this.setTimeout(async () => {
-            const samples = this.calibrations[key] ?? [];
-            delete this.calibrations[key];
-            if (samples.length < 5) {
-                this.log.warn(`Calibration ${key} aborted: only ${samples.length} readings received`);
-                return;
-            }
-            const absorptionState = this.library.readdb(`rooms.${room}.absorption`);
-            const absorption =
-                absorptionState && typeof absorptionState.val === 'number' && absorptionState.val > 0
-                    ? absorptionState.val
-                    : 2.7;
-            const middle = weightedMedian(samples);
-            const rssi1m = Math.round(middle + 10 * absorption * Math.log10(2));
-            const rawId = this.rawDeviceIds[device] ?? device;
-            const settingsKey = this.settingsKeyByAlias[rawId] ?? rawId;
-            const entry = Object.values(this.settingsConfigs).find(e => e.key === settingsKey);
-            this.log.info(
-                `Calibration ${key}: ${samples.length} readings, median rssi ${middle.toFixed(1)} dBm, absorption ${absorption} -> rssi@1m ${rssi1m}`,
-            );
-            await this.publishDeviceConfig(settingsKey, entry?.config ?? { id: rawId }, rssi1m);
-        }, 45_000);
-    }
-
-    /**
      * Estimate the position of a device from all nodes with a known position and a fresh distance.
      *
      * Uses weighted least squares (3+ nodes, 2D if the nodes are coplanar) and a Kalman filter per
      * device. positionQuality is the fit residual in metres: 0 = perfect, larger = less reliable.
+     * If learned points are used, the position comes from them and positionQuality is its expected error in metres.
+     * The worse they fit, the more the calculation from the distances counts.
      *
      * @param device cleaned device id below devices.
      */
@@ -1021,14 +1305,50 @@ export class Espresense extends utils.Adapter {
                 distance: state.val,
             });
         }
-        const filter = (this.positionFilters[device] ??= new PositionFilter());
-        const result = multilaterate(measurements, filter.position ?? undefined);
-        if (!result) {
+        const learned = this.learnedStates[device];
+        if (learned?.learned) {
+            this.log.debug(maskIrk(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
+            if (!learned.estimate) {
+                return; // the room is only held, keep the last position in it
+            }
+        }
+        let filter = (this.positionFilters[device] ??= { filter: new PositionFilter(), room: '' });
+        const learnedRoom = learned?.learned ? learned.room : '';
+        if (learnedRoom !== filter.room) {
+            // the way into another room must not lead through the walls
+            filter = this.positionFilters[device] = {
+                filter: learnedRoom ? new PositionFilter() : filter.filter,
+                room: learnedRoom,
+            };
+        }
+        const trust = learned?.estimate ? learned.trust : 0;
+        const byDistance = trust < 1 ? multilaterate(measurements, filter.filter.position ?? undefined) : null;
+        let raw: { position: Vec3; quality: number } | undefined = byDistance
+            ? { position: byDistance.position, quality: byDistance.rmse }
+            : undefined;
+        if (learned?.estimate) {
+            const { x, y, uncertainty } = learned.estimate;
+            const height = this.receiverHeight(learned.room);
+            // the worse the learned points fit, the more the calculation from the distances counts
+            const mix = (a: number, b: number | undefined): number =>
+                b === undefined ? a : a * trust + b * (1 - trust);
+            raw = {
+                position: [
+                    mix(x, raw?.position[0]),
+                    mix(y, raw?.position[1]),
+                    mix(height ?? raw?.position[2] ?? 0, raw?.position[2]),
+                ],
+                quality: mix(uncertainty, raw?.quality),
+            };
+        }
+        if (!raw) {
             return;
         }
-        const position = filter.update(result.position, result.rmse, now).map(v => Math.round(v * 100) / 100);
+        const position = filter.filter.update(raw.position, raw.quality, now).map(v => Math.round(v * 100) / 100);
         this.log.debug(
-            `Position ${device}: raw ${JSON.stringify(result.position.map(v => Math.round(v * 100) / 100))} filtered ${JSON.stringify(position)} rmse ${result.rmse.toFixed(2)} (${result.used} nodes${result.planar ? ', 2D' : ''})`,
+            `Position ${device}: raw ${JSON.stringify(raw.position.map(v => Math.round(v * 100) / 100))} filtered ${JSON.stringify(position)} ${
+                learned?.estimate ? `learned points ${Math.round(trust * 100)} %, ±${raw.quality.toFixed(2)} m` : ''
+            }${byDistance ? `rmse ${byDistance.rmse.toFixed(2)} (${byDistance.used} nodes${byDistance.planar ? ', 2D' : ''})` : ''}`,
         );
         await this.library.writedp(
             `devices.${device}.position`,
@@ -1037,9 +1357,22 @@ export class Espresense extends utils.Adapter {
         );
         await this.library.writedp(
             `devices.${device}.positionQuality`,
-            Math.round(result.rmse * 100) / 100,
+            Math.round(raw.quality * 100) / 100,
             genericStateObjects.positionQuality,
         );
+    }
+
+    /**
+     * Height for a learned position: that of the receiver in the room, otherwise the mean of all receivers.
+     *
+     * @param room cleaned room id
+     * @returns height in m, undefined if no receiver has a position
+     */
+    private receiverHeight(room: string): number | undefined {
+        const own = this.roomDB[room];
+        const positions = own ? [own] : Object.values(this.roomDB).filter(p => Array.isArray(p));
+        const heights = positions.map(p => Number(p?.[2] ?? 0)).filter(z => Number.isFinite(z));
+        return heights.length ? heights.reduce((sum, z) => sum + z, 0) / heights.length : undefined;
     }
 
     /**
@@ -1165,7 +1498,7 @@ export class Espresense extends utils.Adapter {
                     }
                 } else if (id.startsWith('devices.') && id.endsWith('.calibrate2m')) {
                     const [, device, room] = id.split('.');
-                    this.startCalibration(device, room);
+                    this.calibrations.start(device, room);
                 } else if (id.endsWith('.positionsArray') && id.startsWith('rooms.')) {
                     const data = state.val;
                     if (typeof data == 'string') {
@@ -1256,6 +1589,15 @@ export class Espresense extends utils.Adapter {
      */
     private onMessage(obj: ioBroker.Message): void {
         if (typeof obj === 'object' && obj.message) {
+            if (/^(learn|calibrate)[A-Z]/.test(obj.command)) {
+                try {
+                    // not logged: the admin asks every second
+                    this.onLearnMessage(obj);
+                } catch (e) {
+                    this.log.warn(`${obj.command}: ${String(e)}`);
+                }
+                return;
+            }
             this.log.debug(`Message: ${JSON.stringify(obj)}`);
             if (obj.command === 'suggestPort') {
                 this.suggestPort(obj).catch(e => this.log.warn(`suggestPort: ${e}`));

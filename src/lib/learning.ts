@@ -1,0 +1,870 @@
+/**
+ * Learned rooms and positions: recording of points, storage, check and use.
+ *
+ * Everything that touches ioBroker goes through LearningHost, so the logic can be tested with a simulated clock.
+ */
+
+import {
+    FingerprintModel,
+    MIN_POINTS,
+    MIN_RECEIVERS,
+    MIN_ROOMS,
+    trustOf,
+    type Estimate,
+    type LearnedPoint,
+    type Signals,
+} from './fingerprint';
+import { LearnedRoom, type LearnedRoomOptions, type LearnedRoomState } from './learned-room';
+import { NOT_HOME } from './room-assignment';
+import { weightedVariance } from './rssi-filter';
+import type { SignalReport, SignalTracker } from './signal-tracker';
+
+export const RECORD_MS = 60_000;
+const MAX_POINTS = 500;
+const MAX_ROOMS = 100;
+const MAX_TARGET = 20;
+const MAX_SAMPLES = 5000;
+/** Signals of the device chosen in the admin are collected this long after the last request. */
+const WATCH_MS = 120_000;
+/** Standard deviation assumed for very few packets (dB). */
+const FEW_PACKETS_SD = 5;
+/** The pattern changed by more than this between the parts of a recording: the device was moved (dB). */
+const MOVED_DB = 8;
+/** Fewer packets per receiver are too few for a good point. */
+const GOOD_PACKETS = 4;
+/** A second room that fits nearly as well: at most this much worse. */
+const NARROW = 1.15;
+
+export type RoomSize = 'small' | 'medium' | 'large';
+
+export type LearnRoom = {
+    id: string;
+    name: string;
+    /** false: a room without an own receiver, it only exists because of the learned points */
+    receiver: boolean;
+    size: RoomSize;
+    /** planned number of points */
+    target: number;
+};
+
+export type Quality = 'good' | 'few' | 'moved';
+
+export type StoredPoint = LearnedPoint & {
+    time: number;
+    device: string;
+    quality: Quality;
+};
+
+export type LearnStep = 'prepare' | 'rooms' | 'record' | 'check' | 'enable';
+
+/** Place of a recording: fixed from its start on */
+type Place = { room: string; x: number; y: number; /** point that is recorded again */ replaces?: string };
+
+export type LearnData = {
+    version: 1;
+    enabled: boolean;
+    rooms: LearnRoom[];
+    points: StoredPoint[];
+    /** where the guided way was left */
+    session?: { device: string; step: LearnStep; room?: string };
+    /** recorded, waiting for the decision of the user */
+    pending?: StoredPoint & { replaces?: string };
+    /** recording in progress; still there after a restart = interrupted */
+    recording?: Place & { device: string };
+};
+
+export type LearnError =
+    'invalid' | 'noRoom' | 'roomExists' | 'tooMany' | 'busy' | 'nothingPending' | 'noDevice' | 'notEnough' | 'notReady';
+
+export type LearningHost = {
+    log: Pick<ioBroker.Logger, 'debug' | 'info' | 'warn'>;
+    now(): number;
+    later(callback: () => void, ms: number): void;
+    save(data: LearnData): void;
+    /** id for the name of a room; empty if there is none */
+    roomId(name: string): string;
+    /** ids below rooms. that are in use */
+    roomIds(): string[];
+    /** create or rename the objects of a room without receiver */
+    writeRoom(room: LearnRoom): void;
+    /** the room was removed from the list; the objects of a room without receiver have to go */
+    removeRoom(room: LearnRoom): void;
+    /** room by distance, NOT_HOME if the device is not there */
+    roomByDistance(device: string): string;
+    /** rooms, points or the switch changed: evaluate all devices again */
+    changed(): void;
+};
+
+type Sample = SignalReport & { receiver: string };
+type Recording = Place & { device: string; start: number; end: number; samples: Sample[] };
+
+/** Result of leaving out every point once */
+export type CheckResult = {
+    points: { id: string; room: string; found?: string; error?: number; narrow?: string }[];
+    /** rooms that are mixed up, most frequent first */
+    confused: { rooms: [string, string]; count: number; narrow: number }[];
+    /** rooms with a single point: nothing is left to compare */
+    single: string[];
+    /** planned rooms without points */
+    empty: string[];
+    /** receivers that some points do not know, e.g. because they were added later */
+    unknownReceivers: { receiver: string; points: number }[];
+    /** typical (median) position error in metres */
+    error?: number;
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const coordinate = (v: unknown): number | undefined =>
+    typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1000 ? Math.round(v * 100) / 100 : undefined;
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 100) : '');
+const round1 = (v: number): number => Math.round(v * 10) / 10;
+const SIZES: RoomSize[] = ['small', 'medium', 'large'];
+const STEPS: LearnStep[] = ['prepare', 'rooms', 'record', 'check', 'enable'];
+
+const emptyData = (): LearnData => ({ version: 1, enabled: false, rooms: [], points: [] });
+
+/**
+ * Read stored data. Everything unusable is dropped.
+ *
+ * @param raw parsed file
+ * @returns the data, undefined if it is no such file at all
+ */
+export function parseLearnData(raw: unknown): LearnData | undefined {
+    if (!isRecord(raw) || raw.version !== 1 || !Array.isArray(raw.rooms) || !Array.isArray(raw.points)) {
+        return undefined;
+    }
+    const data = emptyData();
+    data.enabled = raw.enabled === true;
+    for (const r of raw.rooms as unknown[]) {
+        if (isRecord(r) && text(r.id) && !data.rooms.some(o => o.id === r.id)) {
+            data.rooms.push({
+                id: text(r.id),
+                name: text(r.name) || text(r.id),
+                receiver: r.receiver === true,
+                size: SIZES.includes(r.size as RoomSize) ? (r.size as RoomSize) : 'medium',
+                target: Math.min(Math.max(Math.round(Number(r.target)) || 0, 0), MAX_TARGET),
+            });
+        }
+    }
+    const point = (p: unknown): StoredPoint | undefined => {
+        if (!isRecord(p) || !text(p.id) || !isRecord(p.signals) || !data.rooms.some(r => r.id === p.room)) {
+            return undefined;
+        }
+        const [x, y] = [coordinate(p.x), coordinate(p.y)];
+        if (x === undefined || y === undefined) {
+            return undefined;
+        }
+        const signals: Signals = {};
+        for (const [receiver, s] of Object.entries(p.signals)) {
+            if (isRecord(s) && s.heard === false) {
+                signals[receiver] = { heard: false };
+            } else if (isRecord(s) && [s.rssi, s.sd, s.n].every(v => typeof v === 'number' && Number.isFinite(v))) {
+                signals[receiver] = { heard: true, rssi: s.rssi as number, sd: s.sd as number, n: s.n as number };
+            }
+        }
+        return {
+            id: text(p.id),
+            room: p.room as string,
+            x,
+            y,
+            signals,
+            time: Number(p.time) || 0,
+            device: text(p.device),
+            quality: p.quality === 'few' || p.quality === 'moved' ? p.quality : 'good',
+        };
+    };
+    data.points = (raw.points as unknown[]).map(point).filter(p => p !== undefined);
+    const pending = point(raw.pending);
+    if (pending) {
+        data.pending = { ...pending, ...replacesOf(raw.pending) };
+    }
+    if (isRecord(raw.session) && text(raw.session.device)) {
+        data.session = {
+            device: text(raw.session.device),
+            step: STEPS.includes(raw.session.step as LearnStep) ? (raw.session.step as LearnStep) : 'prepare',
+            ...(text(raw.session.room) ? { room: text(raw.session.room) } : {}),
+        };
+    }
+    if (isRecord(raw.recording) && data.rooms.some(r => r.id === (raw.recording as Place).room)) {
+        const [x, y] = [coordinate(raw.recording.x), coordinate(raw.recording.y)];
+        if (x !== undefined && y !== undefined) {
+            data.recording = {
+                room: raw.recording.room as string,
+                x,
+                y,
+                device: text(raw.recording.device),
+                ...replacesOf(raw.recording),
+            };
+        }
+    }
+    return data;
+}
+
+function replacesOf(v: unknown): { replaces?: string } {
+    const id = isRecord(v) ? text(v.replaces) : '';
+    return id ? { replaces: id } : {};
+}
+
+/**
+ * Summarise a recording.
+ *
+ * @param samples all reports
+ * @param start start of the recording
+ * @param end its end
+ * @param silent receivers that were working all the time
+ * @returns signals per receiver and the quality
+ */
+export function summarize(
+    samples: Sample[],
+    start: number,
+    end: number,
+    silent: string[],
+): { signals: Signals; quality: Quality } {
+    const signals: Signals = {};
+    for (const receiver of silent) {
+        signals[receiver] = { heard: false };
+    }
+    /** mean per third of the time, receivers with values in all of them */
+    const parts: number[][] = [];
+    const mean = (list: Sample[]): number =>
+        list.reduce((sum, s) => sum + s.rssi * s.n, 0) / list.reduce((sum, s) => sum + s.n, 0);
+    let packets: number[] = [];
+    for (const receiver of new Set(samples.map(s => s.receiver))) {
+        const own = samples.filter(s => s.receiver === receiver);
+        const n = own.reduce((sum, s) => sum + s.n, 0);
+        const sd = Math.sqrt(weightedVariance(own.map(s => ({ value: s.rssi, weight: s.n }))));
+        signals[receiver] = {
+            heard: true,
+            rssi: round1(mean(own)),
+            sd: round1(n < 3 ? Math.max(sd, FEW_PACKETS_SD) : sd),
+            n,
+        };
+        packets.push(n);
+        const thirds = [0, 1, 2].map(i =>
+            own.filter(s => Math.min(Math.floor(((s.t - start) / (end - start)) * 3), 2) === i),
+        );
+        if (thirds.every(list => list.reduce((sum, s) => sum + s.n, 0) >= 2)) {
+            parts.push(thirds.map(mean));
+        }
+    }
+    packets = packets.sort((a, b) => b - a);
+    // turning around changes the values too, but not as much at all receivers as walking to another place
+    const change = (a: number, b: number): number =>
+        Math.sqrt(parts.reduce((sum, p) => sum + (p[a] - p[b]) ** 2, 0) / parts.length);
+    const moved = parts.length >= 2 && Math.max(change(0, 1), change(1, 2), change(0, 2)) > MOVED_DB;
+    const few = packets.length < 2 || packets[1] < GOOD_PACKETS || Object.keys(signals).length < MIN_RECEIVERS;
+    return { signals, quality: few ? 'few' : moved ? 'moved' : 'good' };
+}
+
+export class Learning {
+    private data: LearnData = emptyData();
+    private model = new FingerprintModel([]);
+    private recording: Recording | undefined;
+    private rooms = new Map<string, LearnedRoom>();
+    private watched: { device: string; until: number } | undefined;
+    private revision = 1;
+    private ready = false;
+
+    constructor(
+        private readonly host: LearningHost,
+        private readonly tracker: SignalTracker,
+        private readonly options: LearnedRoomOptions,
+    ) {}
+
+    /**
+     * Take over the stored data.
+     *
+     * @param data the data, undefined if there is none
+     */
+    load(data: LearnData | undefined): void {
+        this.data = data ?? emptyData();
+        this.model = new FingerprintModel(this.data.points);
+        this.ready = true;
+        // random start, so that an open admin page notices a restart
+        this.revision = Math.floor(this.host.now() / 1000);
+        if (this.data.recording) {
+            this.host.log.info('The recording of a point was interrupted by a restart, please repeat it');
+        }
+        if (this.data.points.length) {
+            this.host.log.info(
+                `${this.data.points.length} learned points in ${new Set(this.data.points.map(p => p.room)).size} rooms, ${this.active ? 'used for rooms and positions' : 'not used'}`,
+            );
+        }
+    }
+
+    /** Learned points decide on rooms and positions. */
+    get active(): boolean {
+        return this.data.enabled && this.model.usable;
+    }
+
+    get learnRooms(): readonly LearnRoom[] {
+        return this.data.rooms;
+    }
+
+    /**
+     * Room that has no receiver and only exists because it was learned.
+     *
+     * @param id cleaned room id
+     * @returns true if it is one
+     */
+    isStandalone(id: string): boolean {
+        return this.data.rooms.some(r => r.id === id && !r.receiver);
+    }
+
+    /**
+     * Signals of this device are needed.
+     *
+     * @param device cleaned device id
+     * @returns true if they are
+     */
+    wants(device: string): boolean {
+        return (
+            this.active ||
+            this.recording?.device === device ||
+            (this.watched?.device === device && this.host.now() < this.watched.until)
+        );
+    }
+
+    /**
+     * Report of a receiver, before anything is merged or smoothed by the adapter.
+     *
+     * @param device cleaned device id
+     * @param receiver room id
+     * @param report raw values
+     * @param smoothed the receiver smooths itself
+     */
+    add(device: string, receiver: string, report: SignalReport, smoothed: boolean): void {
+        if (!this.wants(device)) {
+            return;
+        }
+        this.tracker.add(device, receiver, report, smoothed);
+        const recording = this.recording;
+        if (
+            recording?.device === device &&
+            report.t >= recording.start &&
+            report.t <= recording.end &&
+            recording.samples.length < MAX_SAMPLES
+        ) {
+            recording.samples.push({ ...report, receiver });
+        }
+    }
+
+    /**
+     * Room and position of a device from the learned points.
+     *
+     * @param device cleaned device id
+     * @param byDistance room by distance
+     * @returns undefined if the learned points are not used
+     */
+    decide(device: string, byDistance: string): LearnedRoomState | undefined {
+        return this.active ? this.evaluate(device, byDistance) : undefined;
+    }
+
+    private evaluate(device: string, byDistance: string): LearnedRoomState {
+        let room = this.rooms.get(device);
+        if (!room) {
+            room = new LearnedRoom(this.options);
+            this.rooms.set(device, room);
+        }
+        return room.update(byDistance, this.model.match(this.tracker.signals(device)), this.host.now());
+    }
+
+    /**
+     * Forget a device that is gone.
+     *
+     * @param device cleaned device id
+     */
+    forget(device: string): void {
+        this.rooms.delete(device);
+    }
+
+    /**
+     * Explain the current decision for the log.
+     *
+     * @param device cleaned device id
+     * @param state the decision
+     * @returns one line
+     */
+    explain(device: string, state: LearnedRoomState): string {
+        const signals = this.tracker.signals(device);
+        const result = this.model.match(signals);
+        const heard = Object.entries(signals).map(([r, s]) => `${r} ${s.heard ? Math.round(s.rssi) : 'not heard'}`);
+        const rooms = result?.rooms.slice(0, 3).map(r => `${r.room} ${r.deviation.toFixed(2)}`);
+        const points = state.estimate?.points
+            .slice(0, 4)
+            .map(
+                p =>
+                    `${p.point.id} [${p.point.x},${p.point.y}] ${Math.round(p.weight * 100)} % deviation ${p.deviation.toFixed(2)}`,
+            );
+        return `${state.learned ? `room ${state.room}` : 'not used'}, trust ${state.trust.toFixed(2)}; signals: ${heard.join(', ') || 'none'}; rooms: ${rooms?.join(', ') ?? 'not comparable'}; points: ${points?.join(', ') ?? 'none'}`;
+    }
+
+    // ---------------------------------------------------------------- receivers
+
+    /**
+     * A receiver with this room id exists: a room learned without receiver has one now.
+     *
+     * @param id cleaned room id
+     * @returns true if the room was one without receiver
+     */
+    receiverAppeared(id: string): boolean {
+        const room = this.data.rooms.find(r => r.id === id && !r.receiver);
+        if (!room) {
+            return false;
+        }
+        this.host.log.info(`The learned room ${id} has a receiver now`);
+        room.receiver = true;
+        this.store();
+        return true;
+    }
+
+    /**
+     * The room of a receiver got another id.
+     *
+     * @param from old id
+     * @param to new id
+     */
+    renameReceiver(from: string, to: string): void {
+        const { rooms, points, pending, recording, session } = this.data;
+        this.tracker.removeReceiver(from);
+        if (!rooms.some(r => r.id === from) && !points.some(p => p.signals[from])) {
+            return;
+        }
+        if (rooms.some(r => r.id === to)) {
+            this.data.rooms = rooms.filter(r => r.id !== from);
+        }
+        for (const room of rooms) {
+            if (room.id === from) {
+                // the name was the old id or the name of the receiver
+                room.name = room.name === from ? to : room.name;
+                room.id = to;
+            }
+        }
+        for (const point of [...points, ...(pending ? [pending] : [])]) {
+            point.room = point.room === from ? to : point.room;
+            if (point.signals[from]) {
+                point.signals[to] = point.signals[from];
+                delete point.signals[from];
+            }
+        }
+        for (const place of [recording, session, this.recording]) {
+            if (place?.room === from) {
+                place.room = to;
+            }
+        }
+        this.store();
+    }
+
+    // ---------------------------------------------------------------- admin
+
+    private store(rebuild = true): void {
+        this.revision++;
+        if (rebuild) {
+            this.model = new FingerprintModel(this.data.points);
+            this.rooms.clear();
+        }
+        this.host.save(this.data);
+    }
+
+    /**
+     * Command of the admin.
+     *
+     * @param command name of the command
+     * @param message its data
+     * @returns the current state or an error
+     */
+    command(command: string, message: unknown): object {
+        const msg = isRecord(message) ? message : {};
+        let error: LearnError | undefined;
+        if (!this.ready) {
+            error = 'notReady';
+        } else if (command === 'learnSession') {
+            error = this.setSession(msg);
+        } else if (command === 'learnRoomSave') {
+            error = this.saveRoom(msg);
+        } else if (command === 'learnRoomDelete') {
+            error = this.deleteRoom(msg);
+        } else if (command === 'learnStart') {
+            error = this.start(msg);
+        } else if (command === 'learnCancel') {
+            this.cancel();
+        } else if (command === 'learnAccept') {
+            error = this.accept();
+        } else if (command === 'learnDiscard') {
+            this.data.pending = undefined;
+            this.data.recording = undefined;
+            this.store(false);
+        } else if (command === 'learnSkip') {
+            error = this.skip(msg);
+        } else if (command === 'learnPointDelete') {
+            error = this.deletePoint(msg);
+        } else if (command === 'learnReset') {
+            this.reset();
+        } else if (command === 'learnEnable') {
+            error = this.enable(msg.enabled === true);
+        } else if (command === 'learnCheck') {
+            return { check: this.check() };
+        } else if (command !== 'learnGet') {
+            error = 'invalid';
+        }
+        return error ? { error: `learnError_${error}` } : this.status(msg);
+    }
+
+    private status(msg: Record<string, unknown>): object {
+        const now = this.host.now();
+        const { data, recording } = this;
+        const device = text(msg.device) || recording?.device || '';
+        if (device) {
+            this.watched = { device, until: now + WATCH_MS };
+        }
+        const signals = device ? this.tracker.signals(device) : {};
+        return {
+            rev: this.revision,
+            enabled: data.enabled,
+            usable: this.model.usable,
+            needed: { points: MIN_POINTS, rooms: MIN_ROOMS, receivers: MIN_RECEIVERS },
+            rooms: data.rooms,
+            // the points can be many: only if they changed
+            ...(msg.rev === this.revision ? {} : { points: data.points }),
+            session: data.session,
+            pending: data.pending,
+            interrupted: recording ? undefined : data.recording,
+            recording: recording && {
+                room: recording.room,
+                x: recording.x,
+                y: recording.y,
+                replaces: recording.replaces,
+                device: recording.device,
+                remaining: Math.max(Math.ceil((recording.end - now) / 1000), 0),
+                total: RECORD_MS / 1000,
+                packets: Object.fromEntries(
+                    this.tracker.receiverIds.map(r => [
+                        r,
+                        recording.samples.reduce((sum, s) => sum + (s.receiver === r ? s.n : 0), 0),
+                    ]),
+                ),
+            },
+            receivers: this.tracker.receiverIds.map(id => {
+                const s = signals[id];
+                return {
+                    id,
+                    state: !this.tracker.isOnline(id) ? 'offline' : !s ? 'waiting' : s.heard ? 'heard' : 'silent',
+                    rssi: s?.heard ? Math.round(s.rssi) : undefined,
+                };
+            }),
+            live: device && msg.live === true ? this.live(device) : undefined,
+        };
+    }
+
+    private live(device: string): object {
+        const byDistance = this.host.roomByDistance(device);
+        const state = this.evaluate(device, byDistance);
+        const result = this.model.match(this.tracker.signals(device));
+        return {
+            byDistance,
+            room: state.learned ? state.room : byDistance,
+            learned: state.learned,
+            trust: state.trust,
+            ...positionOf(state.estimate),
+            rooms: result?.rooms.slice(0, 4).map(r => ({ room: r.room, fit: Math.round(trustOf(r.deviation) * 100) })),
+            points: state.estimate?.points.slice(0, 4).map(p => p.point.id),
+        };
+    }
+
+    private setSession(msg: Record<string, unknown>): LearnError | undefined {
+        const device = text(msg.device) || this.data.session?.device;
+        if (!device) {
+            return 'noDevice';
+        }
+        const step = STEPS.includes(msg.step as LearnStep) ? (msg.step as LearnStep) : this.data.session?.step;
+        const room = text(msg.room) || this.data.session?.room;
+        this.data.session = {
+            device,
+            step: step ?? 'prepare',
+            ...(room && this.data.rooms.some(r => r.id === room) ? { room } : {}),
+        };
+        this.store(false);
+        return undefined;
+    }
+
+    private saveRoom(msg: Record<string, unknown>): LearnError | undefined {
+        const name = text(msg.name);
+        const size = SIZES.includes(msg.size as RoomSize) ? (msg.size as RoomSize) : undefined;
+        const target = Number.isFinite(msg.target)
+            ? Math.min(Math.max(Math.round(msg.target as number), 0), MAX_TARGET)
+            : undefined;
+        const id = text(msg.id);
+        const known = this.data.rooms.find(r => r.id === id);
+        if (known) {
+            const renamed = !!name && name !== known.name;
+            Object.assign(known, {
+                name: name || known.name,
+                size: size ?? known.size,
+                target: target ?? known.target,
+            });
+            if (renamed && !known.receiver) {
+                this.host.writeRoom(known);
+            }
+            this.store(false);
+            return undefined;
+        }
+        if (this.data.rooms.length >= MAX_ROOMS) {
+            return 'tooMany';
+        }
+        const room: LearnRoom = { id, name: name || id, receiver: true, size: size ?? 'medium', target: target ?? 3 };
+        if (id) {
+            // only a receiver that exists, otherwise its id would be taken over unchecked
+            if (![...this.tracker.receiverIds, ...this.host.roomIds()].includes(id)) {
+                return 'noRoom';
+            }
+        } else {
+            room.receiver = false;
+            room.id = this.host.roomId(name);
+            if (!room.id || room.id === NOT_HOME) {
+                return 'invalid';
+            }
+            const taken = [...this.host.roomIds(), ...this.tracker.receiverIds, ...this.data.rooms.map(r => r.id)];
+            if (taken.some(t => t.toLowerCase() === room.id.toLowerCase())) {
+                return 'roomExists';
+            }
+            this.host.writeRoom(room);
+        }
+        this.data.rooms.push(room);
+        this.store(false);
+        return undefined;
+    }
+
+    private deleteRoom(msg: Record<string, unknown>): LearnError | undefined {
+        const room = this.data.rooms.find(r => r.id === msg.id);
+        if (!room) {
+            return 'noRoom';
+        }
+        if (this.recording?.room === room.id) {
+            return 'busy';
+        }
+        this.dropRooms([room]);
+        return undefined;
+    }
+
+    private dropRooms(rooms: LearnRoom[]): void {
+        const gone = new Set(rooms.map(r => r.id));
+        const { data } = this;
+        data.rooms = data.rooms.filter(r => !gone.has(r.id));
+        data.points = data.points.filter(p => !gone.has(p.room));
+        if (data.pending && gone.has(data.pending.room)) {
+            data.pending = undefined;
+        }
+        if (data.recording && gone.has(data.recording.room)) {
+            data.recording = undefined;
+        }
+        if (data.session?.room && gone.has(data.session.room)) {
+            data.session.room = undefined;
+        }
+        this.store();
+        this.host.changed();
+        for (const room of rooms) {
+            this.host.removeRoom(room);
+        }
+    }
+
+    private reset(): void {
+        this.recording = undefined;
+        this.data.recording = undefined;
+        this.data.pending = undefined;
+        this.data.session = undefined;
+        this.data.enabled = false;
+        this.host.log.info(`All learned points deleted (${this.data.points.length})`);
+        this.dropRooms([...this.data.rooms]);
+    }
+
+    private deletePoint(msg: Record<string, unknown>): LearnError | undefined {
+        const before = this.data.points.length;
+        this.data.points = this.data.points.filter(p => p.id !== msg.id);
+        if (before === this.data.points.length) {
+            return 'invalid';
+        }
+        this.store();
+        this.host.changed();
+        return undefined;
+    }
+
+    private enable(enabled: boolean): LearnError | undefined {
+        if (enabled && !this.model.usable) {
+            return 'notEnough';
+        }
+        if (enabled !== this.data.enabled) {
+            this.data.enabled = enabled;
+            this.host.log.info(`Learned points are ${enabled ? 'used' : 'no longer used'} for rooms and positions`);
+            this.store();
+            this.host.changed();
+        }
+        return undefined;
+    }
+
+    private skip(msg: Record<string, unknown>): LearnError | undefined {
+        const room = this.data.rooms.find(r => r.id === msg.room);
+        if (!room) {
+            return 'noRoom';
+        }
+        const count = this.data.points.filter(p => p.room === room.id).length;
+        const replaces = this.data.pending?.replaces ?? this.data.recording?.replaces;
+        if (!replaces) {
+            room.target = Math.max(count, room.target - 1);
+        }
+        this.data.pending = undefined;
+        this.data.recording = undefined;
+        this.store(false);
+        return undefined;
+    }
+
+    // ---------------------------------------------------------------- recording
+
+    private start(msg: Record<string, unknown>): LearnError | undefined {
+        if (this.recording) {
+            return 'busy';
+        }
+        const device = text(msg.device);
+        if (!device) {
+            return 'noDevice';
+        }
+        const old = msg.replaces === undefined ? undefined : this.data.points.find(p => p.id === msg.replaces);
+        if (msg.replaces !== undefined && !old) {
+            return 'invalid';
+        }
+        // a point that is recorded again stays where it is
+        const x = old ? old.x : coordinate(msg.x);
+        const y = old ? old.y : coordinate(msg.y);
+        const room = old ? old.room : text(msg.room);
+        if (x === undefined || y === undefined) {
+            return 'invalid';
+        }
+        if (!this.data.rooms.some(r => r.id === room)) {
+            return 'noRoom';
+        }
+        if (!old && this.data.points.length >= MAX_POINTS) {
+            return 'tooMany';
+        }
+        const start = this.host.now();
+        const place: Place = { room, x, y, ...(old ? { replaces: old.id } : {}) };
+        const recording: Recording = { ...place, device, start, end: start + RECORD_MS, samples: [] };
+        this.recording = recording;
+        this.data.pending = undefined;
+        this.data.recording = { ...place, device };
+        this.store(false);
+        this.host.log.debug(`Learning ${room} [${x},${y}] with ${device}: recording started`);
+        // a little longer: the last reports are still on their way
+        this.host.later(() => this.finish(recording), RECORD_MS + 1500);
+        return undefined;
+    }
+
+    private cancel(): void {
+        this.recording = undefined;
+        this.data.recording = undefined;
+        this.store(false);
+    }
+
+    private finish(recording: Recording): void {
+        if (this.recording !== recording) {
+            return; // cancelled
+        }
+        this.recording = undefined;
+        this.data.recording = undefined;
+        const { room, x, y, device, start, end, samples, replaces } = recording;
+        const working = this.tracker.receiverIds.filter(r => this.tracker.onlineSince(r, start));
+        const { signals, quality } = summarize(samples, start, end, working);
+        this.data.pending = {
+            id: replaces ?? `p${start.toString(36)}`,
+            room,
+            x,
+            y,
+            signals,
+            quality,
+            time: end,
+            device,
+            ...(replaces ? { replaces } : {}),
+        };
+        this.store(false);
+        this.host.log.debug(
+            `Learning ${room} [${x},${y}]: ${quality}, ${Object.entries(signals)
+                .map(([r, s]) => `${r} ${s.heard ? `${s.rssi} dBm ±${s.sd} (${s.n})` : 'not heard'}`)
+                .join(', ')}`,
+        );
+    }
+
+    private accept(): LearnError | undefined {
+        const { pending } = this.data;
+        if (!pending) {
+            return 'nothingPending';
+        }
+        const { replaces, ...point } = pending;
+        this.data.points = [...this.data.points.filter(p => p.id !== replaces && p.id !== point.id), point];
+        this.data.pending = undefined;
+        this.store();
+        this.host.changed();
+        return undefined;
+    }
+
+    // ---------------------------------------------------------------- check
+
+    /** Leave out every point once and look what the others say about it. */
+    private check(): CheckResult {
+        const { points, rooms } = this.data;
+        const count = (room: string): number => points.filter(p => p.room === room).length;
+        const pairs = new Map<string, { rooms: [string, string]; count: number; narrow: number }>();
+        const note = (a: string, b: string, kind: 'count' | 'narrow'): void => {
+            const pair: [string, string] = a < b ? [a, b] : [b, a];
+            const entry = pairs.get(pair.join('|')) ?? { rooms: pair, count: 0, narrow: 0 };
+            entry[kind]++;
+            pairs.set(pair.join('|'), entry);
+        };
+        const errors: number[] = [];
+        const result = points.map(p => {
+            const match = count(p.room) > 1 ? this.model.match(p.signals, p.id) : undefined;
+            const best = match?.rooms[0];
+            if (!match || !best) {
+                return { id: p.id, room: p.room };
+            }
+            const position = match.estimate(best.room);
+            const error = position && round1(Math.hypot(position.x - p.x, position.y - p.y));
+            if (error !== undefined) {
+                errors.push(error);
+            }
+            const second = match.rooms[1];
+            const narrow =
+                best.room === p.room && second && second.deviation < best.deviation * NARROW ? second.room : undefined;
+            if (best.room !== p.room) {
+                note(p.room, best.room, 'count');
+            } else if (narrow) {
+                note(p.room, narrow, 'narrow');
+            }
+            return { id: p.id, room: p.room, found: best.room, error, narrow };
+        });
+        errors.sort((a, b) => a - b);
+        const receivers = this.tracker.receiverIds.filter(r => this.tracker.isOnline(r));
+        return {
+            points: result,
+            confused: [...pairs.values()].sort((a, b) => b.count - a.count || b.narrow - a.narrow),
+            single: rooms.filter(r => count(r.id) === 1).map(r => r.id),
+            empty: rooms.filter(r => count(r.id) === 0).map(r => r.id),
+            unknownReceivers: receivers
+                .map(receiver => ({ receiver, points: points.filter(p => !p.signals[receiver]).length }))
+                .filter(r => r.points > 0),
+            error: errors.length ? errors[errors.length >> 1] : undefined,
+        };
+    }
+}
+
+/**
+ * Position for the admin.
+ *
+ * @param estimate the estimate, if any
+ * @returns rounded values
+ */
+function positionOf(estimate: Estimate | undefined): { position?: [number, number]; uncertainty?: number } {
+    return estimate
+        ? {
+              position: [round1(estimate.x * 10) / 10, round1(estimate.y * 10) / 10],
+              uncertainty: round1(estimate.uncertainty),
+          }
+        : {};
+}
