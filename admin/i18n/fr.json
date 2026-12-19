@@ -78,7 +78,7 @@
     "fpSketchEditConfirm": "Le croquis est fixé. Modifier maintenant sa taille, sa position ou son orientation ? Rien n'est enregistré tant que vous ne le fixez pas à nouveau.",
     "fpSketchFix": "Fixer",
     "fpSketchHint": "Faites glisser l'image pour la déplacer, un coin pour la redimensionner et la poignée ronde pour la faire pivoter. L'image n'est enregistrée que lorsque vous la fixez.",
-    "fpSketchInvalid": "Cette image ne peut pas être utilisée. Formats autorisés : PNG, JPG, WebP, GIF et SVG.",
+    "fpSketchInvalid": "Cette image ne peut pas être utilisée. Formats autorisés : PNG, JPG, WebP, GIF et SVG (max. 8 MB).",
     "fpSketchRemove": "Supprimer le croquis",
     "fpSketchRemoveConfirm": "Retirer le croquis du plan et supprimer l'image ? Les nodes et les appareils restent inchangés.",
     "fpSketchReplace": "Choisir une autre image",

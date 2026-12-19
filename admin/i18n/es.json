@@ -78,7 +78,7 @@
     "fpSketchEditConfirm": "El croquis está fijado. ¿Cambiar ahora su tamaño, posición u orientación? No se guarda nada hasta que vuelva a fijarlo.",
     "fpSketchFix": "Fijar",
     "fpSketchHint": "Arrastre la imagen para moverla, una esquina para cambiar el tamaño y el control redondo para girarla. La imagen solo se guarda al fijarla.",
-    "fpSketchInvalid": "No se puede usar esta imagen. Se permiten PNG, JPG, WebP, GIF y SVG.",
+    "fpSketchInvalid": "No se puede usar esta imagen. Se permiten PNG, JPG, WebP, GIF y SVG (max. 8 MB).",
     "fpSketchRemove": "Eliminar croquis",
     "fpSketchRemoveConfirm": "¿Quitar el croquis del plano y borrar la imagen? Los nodos y dispositivos no cambian.",
     "fpSketchReplace": "Elegir otra imagen",

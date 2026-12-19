@@ -78,7 +78,7 @@
     "fpSketchEditConfirm": "The sketch is fixed. Change its size, position or orientation now? Nothing is stored until you fix it again.",
     "fpSketchFix": "Fix",
     "fpSketchHint": "Drag the image to move it, a corner to resize it and the round handle to rotate it. The image is only stored when you fix it.",
-    "fpSketchInvalid": "This image cannot be used. Allowed are PNG, JPG, WebP, GIF and SVG.",
+    "fpSketchInvalid": "This image cannot be used. Allowed are PNG, JPG, WebP, GIF and SVG (max. 8 MB).",
     "fpSketchRemove": "Remove sketch",
     "fpSketchRemoveConfirm": "Remove the sketch from the floorplan and delete the image? Nodes and devices stay unchanged.",
     "fpSketchReplace": "Choose another image",

@@ -78,7 +78,7 @@
     "fpSketchEditConfirm": "Szkic jest zablokowany. Zmienić teraz rozmiar, położenie lub orientację? Zmiany zostaną zapisane dopiero po ponownym zablokowaniu.",
     "fpSketchFix": "Zablokuj",
     "fpSketchHint": "Przeciągnij obraz, aby go przesunąć, róg, aby zmienić rozmiar, a okrągły uchwyt, aby obrócić. Obraz zostanie zapisany dopiero po zablokowaniu.",
-    "fpSketchInvalid": "Nie można użyć tego obrazu. Dozwolone formaty: PNG, JPG, WebP, GIF i SVG.",
+    "fpSketchInvalid": "Nie można użyć tego obrazu. Dozwolone formaty: PNG, JPG, WebP, GIF i SVG (max. 8 MB).",
     "fpSketchRemove": "Usuń szkic",
     "fpSketchRemoveConfirm": "Usunąć szkic z planu i skasować obraz? Węzły i urządzenia pozostaną bez zmian.",
     "fpSketchReplace": "Wybierz inny obraz",
