@@ -460,6 +460,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
 - (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
+- (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required

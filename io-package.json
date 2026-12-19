@@ -211,6 +211,15 @@
   "objects": [],
   "instanceObjects": [
     {
+      "_id": "",
+      "type": "meta",
+      "common": {
+        "name": "Files of the instance (sketch of the floorplan)",
+        "type": "meta.user"
+      },
+      "native": {}
+    },
+    {
       "_id": "info",
       "type": "channel",
       "common": {
