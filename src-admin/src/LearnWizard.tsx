@@ -1,0 +1,932 @@
+import React from 'react';
+import {
+    Alert,
+    Box,
+    Button,
+    Chip,
+    CircularProgress,
+    IconButton,
+    LinearProgress,
+    Paper,
+    Switch,
+    TextField,
+    ToggleButton,
+    ToggleButtonGroup,
+    Typography,
+} from '@mui/material';
+import type { CanvasPoint, FloorplanCanvasProps } from './FloorplanCanvas';
+import {
+    DEFAULT_TARGET,
+    LEARN_STEPS,
+    nextRoom,
+    pointsIn,
+    progress,
+    roomColor,
+    type LearnCheck,
+    type LearnPoint,
+    type LearnRoom,
+    type LearnStatus,
+    type LearnStep,
+    type RoomSize,
+    type Translate,
+} from './learn';
+
+/** What the wizard shows on the plan */
+export type LearnCanvas = Pick<FloorplanCanvasProps, 'marker' | 'onMoveMarker' | 'live' | 'locked'>;
+
+interface LearnWizardProps {
+    status: LearnStatus;
+    step: LearnStep;
+    /** cleaned device id */
+    device?: string;
+    devices: { id: string; name: string }[];
+    receiverName: (id: string) => string;
+    roomName: (id: string) => string;
+    /** point that is recorded again at the same place */
+    repeat?: LearnPoint;
+    /** there is a sketch or a placed receiver: the plan is no empty grid */
+    planReady: boolean;
+    busy: boolean;
+    onRepeat: (point: LearnPoint | undefined) => void;
+    onSession: (change: { device?: string; step?: LearnStep; room?: string }) => void;
+    command: (command: string, data?: Record<string, unknown>) => Promise<boolean>;
+    check: () => Promise<LearnCheck | undefined>;
+    onClose: () => void;
+    renderPlan: (canvas: LearnCanvas) => React.JSX.Element;
+    t: Translate;
+}
+
+const BIG = { minHeight: 52, fontSize: 16, textTransform: 'none' } as const;
+const TIPS = ['flTipCentre', 'flTipCorner', 'flTipFavourite', 'flTipDoor'];
+
+/** Point of the legend, same colours as the points on the plan */
+export const toCanvasPoints = (status: LearnStatus, t: Translate, roomName: (id: string) => string): CanvasPoint[] =>
+    status.points.map(p => ({
+        id: p.id,
+        x: p.x,
+        y: p.y,
+        color: roomColor(status, p.room),
+        label: `${roomName(p.room)} (${t(`flQuality_${p.quality}`)})`,
+    }));
+
+/** Guided way: prepare, rooms, record, check, switch on. Everything that must survive a reload is kept by the adapter. */
+export default function LearnWizard(props: LearnWizardProps): React.JSX.Element {
+    const { status, step, t } = props;
+    const index = LEARN_STEPS.indexOf(step);
+    const { done, total } = progress(status);
+    const top = React.useRef<HTMLDivElement>(null);
+    const go = (target: LearnStep): void => {
+        props.onSession({ step: target });
+        top.current?.scrollIntoView({ block: 'start' });
+    };
+    const locked = !!status.recording || !!status.pending;
+
+    return (
+        <Paper
+            ref={top}
+            variant="outlined"
+            sx={{ p: { xs: 1, sm: 2 }, mb: 1 }}
+            data-testid="learn-wizard"
+        >
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Typography variant="h6">{t('flTitle')}</Typography>
+                <Button
+                    size="small"
+                    onClick={props.onClose}
+                    data-testid="learn-close"
+                >
+                    {t('flLater')}
+                </Button>
+            </Box>
+            <Typography
+                variant="body2"
+                color="text.secondary"
+                data-testid="learn-step"
+            >
+                {t('flStep', { n: index + 1, total: LEARN_STEPS.length })}: <b>{t(`flStep_${step}`)}</b>
+                {total > 0 && ` · ${t('flProgress', { done, total })}`}
+            </Typography>
+            <LinearProgress
+                variant="determinate"
+                value={((index + (step === 'record' && total ? done / total : 0)) / (LEARN_STEPS.length - 1)) * 100}
+                sx={{ my: 1, height: 6, borderRadius: 3 }}
+            />
+            {step === 'prepare' && <PrepareStep {...props} />}
+            {step === 'rooms' && <RoomsStep {...props} />}
+            {step === 'record' && <RecordStep {...props} />}
+            {step === 'check' && <CheckStep {...props} />}
+            {step === 'enable' && <EnableStep {...props} />}
+            <Box sx={{ display: 'flex', gap: 1, mt: 2 }}>
+                {index > 0 && (
+                    <Button
+                        variant="outlined"
+                        sx={{ ...BIG, flex: 1 }}
+                        disabled={locked}
+                        onClick={() => go(LEARN_STEPS[index - 1])}
+                    >
+                        {t('flBack')}
+                    </Button>
+                )}
+                {index < LEARN_STEPS.length - 1 ? (
+                    <Button
+                        variant={step === 'record' && done < total ? 'outlined' : 'contained'}
+                        sx={{ ...BIG, flex: 1 }}
+                        disabled={
+                            locked ||
+                            (step === 'prepare' && !props.device) ||
+                            (step === 'rooms' && status.rooms.length < status.needed.rooms)
+                        }
+                        onClick={() => go(LEARN_STEPS[index + 1])}
+                        data-testid="learn-next"
+                    >
+                        {t('flNext')}
+                    </Button>
+                ) : (
+                    <Button
+                        variant="contained"
+                        sx={{ ...BIG, flex: 1 }}
+                        onClick={props.onClose}
+                    >
+                        {t('flFinish')}
+                    </Button>
+                )}
+            </Box>
+        </Paper>
+    );
+}
+
+function ReceiverChips(props: {
+    status: LearnStatus;
+    receiverName: (id: string) => string;
+    t: Translate;
+}): React.JSX.Element {
+    const { status, t } = props;
+    const packets = status.recording?.packets;
+    return (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, my: 1 }}>
+            {status.receivers.map(r => {
+                const heard = packets ? packets[r.id] > 0 : r.state === 'heard';
+                const offline = r.state === 'offline';
+                return (
+                    <Chip
+                        key={r.id}
+                        color={offline ? 'error' : heard ? 'success' : 'default'}
+                        variant={heard && !offline ? 'filled' : 'outlined'}
+                        label={`${props.receiverName(r.id)}: ${
+                            offline
+                                ? t('flOffline')
+                                : packets
+                                  ? heard
+                                      ? t('flValues', { n: packets[r.id] })
+                                      : t('flSilent')
+                                  : r.state === 'heard'
+                                    ? `${r.rssi} dBm`
+                                    : t(r.state === 'waiting' ? 'flWaiting' : 'flSilent')
+                        }`}
+                        data-testid={`learn-receiver-${r.id}`}
+                    />
+                );
+            })}
+        </Box>
+    );
+}
+
+function PrepareStep(props: LearnWizardProps): React.JSX.Element {
+    const { status, device, t } = props;
+    const online = status.receivers.filter(r => r.state !== 'offline').length;
+    const heard = status.receivers.filter(r => r.state === 'heard').length;
+    return (
+        <>
+            <Typography>{t('flPrepareText')}</Typography>
+            <Typography
+                variant="subtitle1"
+                sx={{ mt: 2, fontWeight: 600 }}
+            >
+                {t('flChooseDevice')}
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+                {props.devices.map(d => (
+                    <Button
+                        key={d.id}
+                        variant={d.id === device ? 'contained' : 'outlined'}
+                        sx={{ ...BIG, minHeight: 48 }}
+                        onClick={() => props.onSession({ device: d.id })}
+                        data-testid={`learn-device-${d.id}`}
+                    >
+                        {d.name}
+                    </Button>
+                ))}
+            </Box>
+            {!props.devices.length && <Alert severity="warning">{t('flNoDevices')}</Alert>}
+            {device && (
+                <>
+                    <Typography
+                        variant="subtitle1"
+                        sx={{ mt: 2, fontWeight: 600 }}
+                    >
+                        {t('flReceivers')}
+                    </Typography>
+                    <ReceiverChips {...props} />
+                    {online < status.needed.receivers ? (
+                        <Alert severity="error">
+                            {t('flTooFewReceivers', { n: online, need: status.needed.receivers })}
+                        </Alert>
+                    ) : heard === 0 ? (
+                        <Alert severity="warning">{t('flNotHeard')}</Alert>
+                    ) : online === status.needed.receivers ? (
+                        <Alert severity="info">{t('flFewReceivers', { n: online })}</Alert>
+                    ) : (
+                        <Alert severity="success">{t('flReceiversOk', { n: heard, total: online })}</Alert>
+                    )}
+                </>
+            )}
+            {!props.planReady && (
+                <Alert
+                    severity="warning"
+                    sx={{ mt: 1 }}
+                >
+                    {t('flNoPlan')}
+                </Alert>
+            )}
+        </>
+    );
+}
+
+function RoomsStep(props: LearnWizardProps): React.JSX.Element {
+    const { status, command, t } = props;
+    const [name, setName] = React.useState('');
+    const [remove, setRemove] = React.useState<string | undefined>();
+    const open = status.receivers.filter(r => !status.rooms.some(l => l.id === r.id));
+    const take = (id: string): Promise<boolean> =>
+        command('learnRoomSave', {
+            id,
+            name: props.receiverName(id),
+            size: 'medium',
+            target: DEFAULT_TARGET.medium,
+        });
+    const add = async (): Promise<void> => {
+        if (
+            name.trim() &&
+            (await command('learnRoomSave', { name: name.trim(), size: 'medium', target: DEFAULT_TARGET.medium }))
+        ) {
+            setName('');
+        }
+    };
+    const { total, done } = progress(status);
+    return (
+        <>
+            <Typography>{t('flRoomsText')}</Typography>
+            {open.length > 0 && (
+                <Box sx={{ my: 1 }}>
+                    <Typography variant="subtitle2">{t('flRoomsOfReceivers')}</Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                        {open.map(r => (
+                            <Button
+                                key={r.id}
+                                variant="outlined"
+                                disabled={props.busy}
+                                sx={{ ...BIG, minHeight: 44, fontSize: 15 }}
+                                onClick={() => void take(r.id)}
+                            >
+                                + {props.receiverName(r.id)}
+                            </Button>
+                        ))}
+                        {open.length > 1 && (
+                            <Button
+                                variant="contained"
+                                disabled={props.busy}
+                                sx={{ ...BIG, minHeight: 44, fontSize: 15 }}
+                                onClick={() =>
+                                    void (async () => {
+                                        for (const r of open) {
+                                            await take(r.id);
+                                        }
+                                    })()
+                                }
+                                data-testid="learn-take-all"
+                            >
+                                {t('flTakeAll')}
+                            </Button>
+                        )}
+                    </Box>
+                </Box>
+            )}
+            {status.rooms.map(room => (
+                <RoomCard
+                    key={room.id}
+                    room={room}
+                    points={pointsIn(status, room.id)}
+                    color={roomColor(status, room.id)}
+                    confirm={remove === room.id}
+                    onRemove={() => {
+                        if (remove === room.id) {
+                            setRemove(undefined);
+                            void command('learnRoomDelete', { id: room.id });
+                        } else {
+                            setRemove(room.id);
+                        }
+                    }}
+                    onChange={change => void command('learnRoomSave', { id: room.id, ...change })}
+                    t={t}
+                />
+            ))}
+            <Box sx={{ display: 'flex', gap: 1, mt: 1, alignItems: 'stretch' }}>
+                <TextField
+                    fullWidth
+                    label={t('flNewRoom')}
+                    helperText={t('flNewRoomHelp')}
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                            void add();
+                        }
+                    }}
+                    slotProps={{
+                        htmlInput: { 'data-testid': 'learn-new-room', maxLength: 60, style: { fontSize: 16 } },
+                    }}
+                />
+                <Button
+                    variant="contained"
+                    disabled={!name.trim() || props.busy}
+                    sx={{ height: 56, textTransform: 'none' }}
+                    onClick={() => void add()}
+                    data-testid="learn-add-room"
+                >
+                    {t('flAdd')}
+                </Button>
+            </Box>
+            {total > 0 && (
+                <Alert
+                    severity="info"
+                    sx={{ mt: 1 }}
+                >
+                    {t('flEffort', { total, minutes: Math.ceil((total - done) * 1.5) })}
+                </Alert>
+            )}
+            <Typography
+                variant="subtitle2"
+                sx={{ mt: 1 }}
+            >
+                {t('flWhere')}
+            </Typography>
+            <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
+                {TIPS.map(tip => (
+                    <li key={tip}>
+                        <Typography variant="body2">{t(tip)}</Typography>
+                    </li>
+                ))}
+            </ul>
+        </>
+    );
+}
+
+function RoomCard(props: {
+    room: LearnRoom;
+    points: number;
+    color: string;
+    confirm: boolean;
+    onRemove: () => void;
+    onChange: (change: Partial<LearnRoom>) => void;
+    t: Translate;
+}): React.JSX.Element {
+    const { room, t } = props;
+    const [draft, setDraft] = React.useState<string | undefined>();
+    const rename = (): void => {
+        if (draft?.trim() && draft.trim() !== room.name) {
+            props.onChange({ name: draft.trim() });
+        }
+        setDraft(undefined);
+    };
+    return (
+        <Paper
+            variant="outlined"
+            sx={{ p: 1, my: 1, borderLeft: `6px solid ${props.color}` }}
+            data-testid={`learn-room-${room.id}`}
+        >
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {room.receiver ? (
+                    <Typography sx={{ flex: 1, fontWeight: 600 }}>{room.name}</Typography>
+                ) : (
+                    <TextField
+                        variant="standard"
+                        sx={{ flex: 1 }}
+                        value={draft ?? room.name}
+                        helperText={t('flNoReceiver')}
+                        onChange={e => setDraft(e.target.value)}
+                        onBlur={rename}
+                        onKeyDown={e => e.key === 'Enter' && rename()}
+                        slotProps={{ htmlInput: { maxLength: 60, style: { fontSize: 16, fontWeight: 600 } } }}
+                    />
+                )}
+                <Button
+                    size="small"
+                    color="error"
+                    variant={props.confirm ? 'contained' : 'text'}
+                    onClick={props.onRemove}
+                >
+                    {props.confirm ? t('flRemoveConfirm', { n: props.points }) : t('flRemove')}
+                </Button>
+            </Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 1 }}>
+                <ToggleButtonGroup
+                    exclusive
+                    value={room.size}
+                    onChange={(_e, size: RoomSize | null) =>
+                        size && props.onChange({ size, target: DEFAULT_TARGET[size] })
+                    }
+                >
+                    {(['small', 'medium', 'large'] as const).map(size => (
+                        <ToggleButton
+                            key={size}
+                            value={size}
+                            sx={{ minHeight: 44, textTransform: 'none' }}
+                        >
+                            {t(`flSize_${size}`)}
+                        </ToggleButton>
+                    ))}
+                </ToggleButtonGroup>
+                <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                    <IconButton
+                        sx={{ width: 44, height: 44 }}
+                        aria-label="-"
+                        disabled={room.target <= Math.max(props.points, 1)}
+                        onClick={() => props.onChange({ target: room.target - 1 })}
+                    >
+                        −
+                    </IconButton>
+                    <Typography>{t('flPoints', { n: room.target })}</Typography>
+                    <IconButton
+                        sx={{ width: 44, height: 44 }}
+                        aria-label="+"
+                        onClick={() => props.onChange({ target: room.target + 1 })}
+                    >
+                        +
+                    </IconButton>
+                </Box>
+            </Box>
+        </Paper>
+    );
+}
+
+function RecordStep(props: LearnWizardProps): React.JSX.Element {
+    const { status, command, device, repeat, t } = props;
+    const { recording, pending, interrupted } = status;
+    const [marker, setMarker] = React.useState<{ x: number; y: number } | undefined>();
+    const fixed = recording ?? pending ?? interrupted ?? repeat;
+    const chosen = status.session?.room;
+    const room = fixed?.room ?? chosen ?? nextRoom(status);
+    const info = status.rooms.find(r => r.id === room);
+    const count = info ? pointsIn(status, info.id) : 0;
+    const { done, total } = progress(status);
+    const complete = !!info && count >= info.target;
+    const place = fixed ?? marker;
+    const replaces = (recording ?? pending ?? interrupted)?.replaces ?? repeat?.id;
+
+    const start = (p: { room: string; x: number; y: number; replaces?: string }): void => {
+        void command('learnStart', { device, room: p.room, x: p.x, y: p.y, replaces: p.replaces }).then(ok => {
+            if (ok) {
+                setMarker(undefined);
+                props.onRepeat(undefined);
+            }
+        });
+    };
+    /** after a decision: stay in the room until it is complete */
+    const decide = async (cmd: 'learnAccept' | 'learnSkip'): Promise<void> => {
+        if (!room) {
+            return;
+        }
+        const ok = await command(cmd, { room });
+        // accepted = one point more, skipped = one planned point less: both may complete the room
+        if (ok && info && !replaces && count + 1 >= info.target) {
+            const following = nextRoom(
+                { ...status, rooms: status.rooms.map(r => (r.id === room ? { ...r, target: 0 } : r)) },
+                room,
+            );
+            props.onSession({ room: following ?? room });
+        }
+    };
+
+    let text: string;
+    if (recording) {
+        text = t('flRecording');
+    } else if (repeat) {
+        text = t('flRepeatText');
+    } else if (marker) {
+        text = t('flHold');
+    } else {
+        text = t('flTap');
+    }
+
+    return (
+        <>
+            <Typography
+                variant="subtitle1"
+                sx={{ fontWeight: 600 }}
+                data-testid="learn-progress"
+            >
+                {repeat || replaces
+                    ? t('flRepeatTitle', { room: props.roomName(room ?? '') })
+                    : info
+                      ? t(complete ? 'flRoomComplete' : 'flRoomProgress', {
+                            room: info.name,
+                            n: Math.min(count + 1, Math.max(info.target, 1)),
+                            count: info.target,
+                            done,
+                            total,
+                        })
+                      : t('flChooseRoom')}
+            </Typography>
+            {!fixed && (
+                <Box sx={{ display: 'flex', gap: 1, overflowX: 'auto', py: 1 }}>
+                    {status.rooms.map(r => (
+                        <Chip
+                            key={r.id}
+                            label={`${r.name} ${pointsIn(status, r.id)}/${r.target}`}
+                            variant={r.id === room ? 'filled' : 'outlined'}
+                            sx={{
+                                height: 40,
+                                borderRadius: 20,
+                                flexShrink: 0,
+                                fontSize: 15,
+                                borderColor: roomColor(status, r.id),
+                                ...(r.id === room && {
+                                    bgcolor: roomColor(status, r.id),
+                                    color: '#fff',
+                                    '&&:hover': { bgcolor: roomColor(status, r.id) },
+                                }),
+                            }}
+                            onClick={() => props.onSession({ room: r.id })}
+                            data-testid={`learn-pick-${r.id}`}
+                        />
+                    ))}
+                </Box>
+            )}
+            {!fixed && done >= total && <Alert severity="success">{t('flAllDone')}</Alert>}
+            {interrupted && (
+                <Alert
+                    severity="warning"
+                    data-testid="learn-interrupted"
+                >
+                    {t('flInterrupted')}
+                </Alert>
+            )}
+            {!pending && !interrupted && (
+                <Typography sx={{ my: 1 }}>
+                    {text}
+                    {!recording &&
+                        !repeat &&
+                        !marker &&
+                        !complete &&
+                        ` ${t('flHint')}: ${t(TIPS[count % TIPS.length])}`}
+                </Typography>
+            )}
+            {recording && (
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                    <Box sx={{ position: 'relative', display: 'inline-flex' }}>
+                        <CircularProgress
+                            variant="determinate"
+                            size={92}
+                            thickness={5}
+                            value={(1 - recording.remaining / recording.total) * 100}
+                        />
+                        <Box
+                            sx={{
+                                position: 'absolute',
+                                inset: 0,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                            }}
+                        >
+                            <Typography
+                                variant="h4"
+                                data-testid="learn-countdown"
+                            >
+                                {recording.remaining}
+                            </Typography>
+                        </Box>
+                    </Box>
+                    <Box sx={{ flex: 1 }}>
+                        <ReceiverChips {...props} />
+                    </Box>
+                </Box>
+            )}
+            {pending && (
+                <Alert
+                    severity={pending.quality === 'good' ? 'success' : 'warning'}
+                    sx={{ my: 1 }}
+                    data-testid="learn-result"
+                >
+                    <b>{t(`flQuality_${pending.quality}`)}</b>
+                    <br />
+                    {t(`flResult_${pending.quality}`)}
+                    <Box sx={{ mt: 0.5, fontSize: 13 }}>
+                        {Object.entries(pending.signals)
+                            .map(
+                                ([id, s]) =>
+                                    `${props.receiverName(id)} ${s.heard ? `${Math.round(s.rssi)} dBm` : t('flSilent')}`,
+                            )
+                            .join(' · ')}
+                    </Box>
+                </Alert>
+            )}
+            {props.renderPlan({
+                locked: true,
+                marker: place,
+                onMoveMarker: fixed ? undefined : (x, y) => setMarker({ x, y }),
+            })}
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
+                {pending ? (
+                    <>
+                        <Button
+                            variant={pending.quality === 'good' ? 'contained' : 'outlined'}
+                            sx={BIG}
+                            disabled={props.busy}
+                            onClick={() => void decide('learnAccept')}
+                            data-testid="learn-accept"
+                        >
+                            {t('flAccept')}
+                        </Button>
+                        <Button
+                            variant={pending.quality === 'good' ? 'outlined' : 'contained'}
+                            sx={BIG}
+                            disabled={props.busy}
+                            onClick={() => start(pending)}
+                            data-testid="learn-repeat"
+                        >
+                            {t('flRepeat')}
+                        </Button>
+                        <Button
+                            sx={BIG}
+                            disabled={props.busy}
+                            onClick={() => void decide('learnSkip')}
+                            data-testid="learn-skip"
+                        >
+                            {t(pending.replaces ? 'flKeepOld' : 'flSkip')}
+                        </Button>
+                    </>
+                ) : recording ? (
+                    <Button
+                        variant="outlined"
+                        color="error"
+                        sx={BIG}
+                        disabled={props.busy}
+                        onClick={() => void command('learnCancel')}
+                        data-testid="learn-cancel"
+                    >
+                        {t('flCancel')}
+                    </Button>
+                ) : (
+                    <>
+                        <Button
+                            variant="contained"
+                            sx={BIG}
+                            disabled={!place || !room || !device || props.busy}
+                            onClick={() =>
+                                place &&
+                                room &&
+                                start({
+                                    ...place,
+                                    room,
+                                    replaces,
+                                })
+                            }
+                            data-testid="learn-start"
+                        >
+                            {t(interrupted ? 'flRepeat' : 'flStart')}
+                        </Button>
+                        {interrupted ? (
+                            <Button
+                                sx={BIG}
+                                onClick={() => void command('learnDiscard')}
+                            >
+                                {t('flDiscard')}
+                            </Button>
+                        ) : repeat ? (
+                            <Button
+                                sx={BIG}
+                                onClick={() => props.onRepeat(undefined)}
+                            >
+                                {t('flKeepOld')}
+                            </Button>
+                        ) : (
+                            !complete && (
+                                <Button
+                                    sx={BIG}
+                                    disabled={props.busy || !room}
+                                    onClick={() => void decide('learnSkip')}
+                                >
+                                    {t('flSkip')}
+                                </Button>
+                            )
+                        )}
+                    </>
+                )}
+            </Box>
+        </>
+    );
+}
+
+function LiveView(props: LearnWizardProps): React.JSX.Element {
+    const { status, t, roomName } = props;
+    const { live } = status;
+    const here = live && live.room !== 'not_home';
+    return (
+        <>
+            <Typography
+                variant="subtitle1"
+                sx={{ mt: 2, fontWeight: 600 }}
+            >
+                {t('flLive')}
+            </Typography>
+            <Typography variant="body2">{t('flLiveText')}</Typography>
+            <Paper
+                variant="outlined"
+                sx={{ p: 1.5, my: 1 }}
+                data-testid="learn-live-room"
+            >
+                <Typography variant="h5">{here ? roomName(live.room) : t('flNowhere')}</Typography>
+                {here && (
+                    <Typography variant="body2">
+                        {live.learned ? t('flLiveLearned', { m: live.uncertainty ?? '?' }) : t('flLiveDistance')}
+                        {live.learned && ` · ${t('flWithout', { room: roomName(live.byDistance) })}`}
+                    </Typography>
+                )}
+                {live?.rooms?.map(r => (
+                    <Box
+                        key={r.room}
+                        sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5 }}
+                    >
+                        <Typography
+                            variant="body2"
+                            noWrap
+                            sx={{ width: 110 }}
+                        >
+                            {roomName(r.room)}
+                        </Typography>
+                        <LinearProgress
+                            variant="determinate"
+                            value={r.fit}
+                            sx={{ flex: 1, height: 8, borderRadius: 4 }}
+                        />
+                    </Box>
+                ))}
+            </Paper>
+            {props.renderPlan({
+                locked: true,
+                live:
+                    here && live.position
+                        ? {
+                              x: live.position[0],
+                              y: live.position[1],
+                              r: live.uncertainty ?? 1,
+                              label: roomName(live.room),
+                          }
+                        : undefined,
+            })}
+        </>
+    );
+}
+
+function CheckStep(props: LearnWizardProps): React.JSX.Element {
+    const { status, command, roomName, check, t } = props;
+    const [result, setResult] = React.useState<LearnCheck | undefined>();
+    const key = status.points.map(p => `${p.id}${p.time}`).join();
+    React.useEffect(() => {
+        void check().then(setResult);
+    }, [key]);
+    const more = async (rooms: string[]): Promise<void> => {
+        for (const id of rooms) {
+            const n = pointsIn(status, id);
+            await command('learnRoomSave', { id, target: n + 1 });
+        }
+        props.onSession({ step: 'record', room: rooms[0] });
+    };
+    const checked = result?.points.filter(p => p.found !== undefined) ?? [];
+    const right = checked.filter(p => p.found === p.room).length;
+    // rooms with a receiver that nobody learned: a device in there is searched in the other rooms
+    const missing = status.receivers.filter(r => r.state !== 'offline' && !pointsIn(status, r.id)).map(r => r.id);
+    const suggestion = (id: string, text: string, rooms: string[], severity: 'warning' | 'info'): React.JSX.Element => (
+        <Alert
+            key={id}
+            severity={severity}
+            sx={{ mt: 1 }}
+            data-testid="learn-suggestion"
+        >
+            {text}
+            {rooms.length > 0 && (
+                <Box sx={{ mt: 1 }}>
+                    <Button
+                        variant="outlined"
+                        sx={{ minHeight: 44, textTransform: 'none' }}
+                        onClick={() => void more(rooms)}
+                    >
+                        {t('flMore')}
+                    </Button>
+                </Box>
+            )}
+        </Alert>
+    );
+    const names = (ids: string[]): string => ids.map(roomName).join(', ');
+    return (
+        <>
+            <Typography>{t('flCheckText')}</Typography>
+            {!status.usable ? (
+                <Alert
+                    severity="warning"
+                    sx={{ mt: 1 }}
+                >
+                    {t('flNotEnough', { points: status.needed.points, rooms: status.needed.rooms })}
+                </Alert>
+            ) : (
+                result && (
+                    <>
+                        {checked.length > 0 && (
+                            <Alert
+                                severity={
+                                    right === checked.length
+                                        ? 'success'
+                                        : right / checked.length >= 0.8
+                                          ? 'info'
+                                          : 'warning'
+                                }
+                                sx={{ mt: 1 }}
+                                data-testid="learn-check"
+                            >
+                                {t('flCheckResult', { right, total: checked.length })}
+                                {result.error !== undefined && (
+                                    <>
+                                        <br />
+                                        <b>{t('flCheckError', { m: result.error })}</b>
+                                    </>
+                                )}
+                            </Alert>
+                        )}
+                        {result.confused
+                            .filter(c => c.count > 0)
+                            .slice(0, 4)
+                            .map(c =>
+                                suggestion(
+                                    c.rooms.join('|'),
+                                    t('flConfused', { a: roomName(c.rooms[0]), b: roomName(c.rooms[1]) }),
+                                    c.rooms,
+                                    'warning',
+                                ),
+                            )}
+                        {result.single.length > 0 &&
+                            suggestion('single', t('flSingle', { rooms: names(result.single) }), result.single, 'info')}
+                        {result.unknownReceivers.length > 0 &&
+                            suggestion(
+                                'receivers',
+                                t('flNewReceiver', {
+                                    receivers: result.unknownReceivers
+                                        .map(r => props.receiverName(r.receiver))
+                                        .join(', '),
+                                }),
+                                [],
+                                'info',
+                            )}
+                    </>
+                )
+            )}
+            {missing.length > 0 &&
+                suggestion(
+                    'missing',
+                    t('flMissing', { rooms: missing.map(props.receiverName).join(', ') }),
+                    [],
+                    'info',
+                )}
+            <LiveView {...props} />
+        </>
+    );
+}
+
+function EnableStep(props: LearnWizardProps): React.JSX.Element {
+    const { status, t } = props;
+    return (
+        <>
+            <Typography>{t('flEnableText')}</Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, my: 2 }}>
+                <Switch
+                    checked={status.enabled}
+                    disabled={!status.usable || props.busy}
+                    onChange={e => void props.command('learnEnable', { enabled: e.target.checked })}
+                    slotProps={{ input: { 'aria-label': t('flUse') } }}
+                    data-testid="learn-enable"
+                />
+                <Typography sx={{ fontWeight: 600 }}>{t('flUse')}</Typography>
+            </Box>
+            {status.usable ? (
+                <Alert severity={status.enabled ? 'success' : 'info'}>
+                    {t(status.enabled ? 'flEnabled' : 'flDisabled')}
+                </Alert>
+            ) : (
+                <Alert severity="warning">
+                    {t('flNotEnough', { points: status.needed.points, rooms: status.needed.rooms })}
+                </Alert>
+            )}
+            <LiveView {...props} />
+        </>
+    );
+}

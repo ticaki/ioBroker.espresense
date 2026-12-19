@@ -20,7 +20,26 @@ export interface CanvasDevice {
     distances: Record<string, number>;
 }
 
+/** A learned point. It can be looked at, but never moved: the values belong to this place. */
+export interface CanvasPoint {
+    id: string;
+    x: number;
+    y: number;
+    color: string;
+    label: string;
+}
+
 export interface FloorplanCanvasProps {
+    points?: CanvasPoint[];
+    onSelectPoint?: (id: string) => void;
+    /** nodes, devices and sketch cannot be touched, a tap sets the marker */
+    locked?: boolean;
+    /** place of the next recording */
+    marker?: { x: number; y: number };
+    /** set = the marker may be moved */
+    onMoveMarker?: (x: number, y: number) => void;
+    /** calculated position of the device, radius = expected error in metres */
+    live?: { x: number; y: number; r: number; label: string };
     /** background image */
     sketch?: Sketch;
     /** set = the sketch is being edited; nodes and devices cannot be touched meanwhile */
@@ -49,6 +68,8 @@ interface View {
 }
 
 type Interaction =
+    | { kind: 'pinch'; distance: number; mx: number; my: number; view: View }
+    | { kind: 'marker'; pointerId: number; dx: number; dy: number }
     | { kind: 'pan'; pointerId: number; sx: number; sy: number; view: View; moved: boolean }
     | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number }
     | {
@@ -62,6 +83,11 @@ type Interaction =
           grip: 'move' | 'rotate' | [number, number];
       };
 
+const MARKER_COLOR = '#d81b60';
+/** A finger trembles more than a mouse: up to this many pixels it is a tap. */
+const slop = (e: React.PointerEvent): number => (e.pointerType === 'touch' ? 8 : 3);
+const clampScale = (scale: number): number => Math.min(Math.max(scale, 5), 2000);
+
 export const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d4037', '#c2185b', '#455a64', '#7cb342'];
 
 export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.Element {
@@ -71,6 +97,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     const [view, setView] = useState<View | null>(null);
     const [interaction, setInteraction] = useState<Interaction | null>(null);
     const measured = useRef(false);
+    /** pressed fingers / buttons, for zooming with two fingers */
+    const pointers = useRef(new Map<number, [number, number]>());
 
     const fg = dark ? '#e0e0e0' : '#212121';
     const bg = dark ? '#1e1e1e' : '#fafafa';
@@ -98,6 +126,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     // "show everything": nodes, the sketch and the shown devices including their uncertainty circle
     const fit = useCallback((): void => {
         const points: Vec3[] = positioned.map(n => n.pos as Vec3);
+        points.push(...(props.points ?? []).map((p): Vec3 => [p.x, p.y, 0]));
         for (const d of props.devices) {
             if (d.pos && d.pos.every(v => Number.isFinite(v))) {
                 const r = Math.min(Math.max(d.quality ?? 0, 0), 10);
@@ -112,16 +141,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
         const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
         setView({ scale, ox, oy });
-    }, [positioned, props.devices, sketch, width, height]);
+    }, [positioned, props.devices, props.points, sketch, width, height]);
 
     // fit once, as soon as there is something to show
     const fitted = useRef(false);
     useEffect(() => {
         if (!fitted.current) {
             fit();
-            fitted.current = (positioned.length > 0 || !!sketch) && measured.current;
+            fitted.current = (positioned.length > 0 || !!sketch || !!props.locked) && measured.current;
         }
-    }, [fit, positioned.length, sketch]);
+    }, [fit, positioned.length, sketch, props.locked]);
 
     const v = view ?? { scale: 50, ox: 40, oy: height - 40 };
     const toScreen = (x: number, y: number): [number, number] => [v.ox + x * v.scale, v.oy - y * v.scale];
@@ -146,7 +175,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             setView(old => {
                 const cur = old ?? { scale: 50, ox: 40, oy: height - 40 };
                 const factor = Math.exp(-e.deltaY * 0.0015);
-                const scale = Math.min(Math.max(cur.scale * factor, 5), 2000);
+                const scale = clampScale(cur.scale * factor);
                 const k = scale / cur.scale;
                 return { scale, ox: sx - (sx - cur.ox) * k, oy: sy - (sy - cur.oy) * k };
             });
@@ -154,6 +183,45 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         el.addEventListener('wheel', onWheel, { passive: false });
         return () => el.removeEventListener('wheel', onWheel);
     }, [height]);
+
+    const zoomBy = (factor: number): void => {
+        const scale = clampScale(v.scale * factor);
+        const k = scale / v.scale;
+        setView({ scale, ox: width / 2 - (width / 2 - v.ox) * k, oy: height / 2 - (height / 2 - v.oy) * k });
+    };
+
+    /** Runs before all other handlers: a second finger turns every interaction into zooming. */
+    const onAnyDown = (e: React.PointerEvent): void => {
+        if (e.isPrimary) {
+            pointers.current.clear();
+        }
+        pointers.current.set(e.pointerId, localPoint(e));
+        if (pointers.current.size === 2) {
+            e.stopPropagation();
+            svgRef.current?.setPointerCapture(e.pointerId);
+            const [a, b] = [...pointers.current.values()];
+            setInteraction({
+                kind: 'pinch',
+                distance: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 10),
+                mx: (a[0] + b[0]) / 2,
+                my: (a[1] + b[1]) / 2,
+                view: v,
+            });
+        } else if (pointers.current.size > 2) {
+            e.stopPropagation();
+        }
+    };
+
+    const onMarkerDown = (e: React.PointerEvent): void => {
+        if (e.button !== 0 || !props.marker || !props.onMoveMarker) {
+            return;
+        }
+        e.stopPropagation();
+        const [sx, sy] = localPoint(e);
+        const [mx, my] = toScreen(props.marker.x, props.marker.y);
+        svgRef.current?.setPointerCapture(e.pointerId);
+        setInteraction({ kind: 'marker', pointerId: e.pointerId, dx: mx - sx, dy: my - sy });
+    };
 
     const onBackgroundDown = (e: React.PointerEvent): void => {
         if (e.button !== 0) {
@@ -194,11 +262,33 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     };
 
     const onMove = (e: React.PointerEvent): void => {
+        const [sx, sy] = localPoint(e);
+        if (pointers.current.has(e.pointerId)) {
+            pointers.current.set(e.pointerId, [sx, sy]);
+        }
+        if (interaction?.kind === 'pinch') {
+            const [a, b] = [...pointers.current.values()];
+            if (a && b) {
+                const { view: start, mx, my } = interaction;
+                const scale = clampScale((start.scale * Math.hypot(a[0] - b[0], a[1] - b[1])) / interaction.distance);
+                const k = scale / start.scale;
+                setView({
+                    scale,
+                    ox: (a[0] + b[0]) / 2 - (mx - start.ox) * k,
+                    oy: (a[1] + b[1]) / 2 - (my - start.oy) * k,
+                });
+            }
+            return;
+        }
         if (!interaction || interaction.pointerId !== e.pointerId) {
             return;
         }
-        const [sx, sy] = localPoint(e);
-        const moved = interaction.moved || Math.hypot(sx - interaction.sx, sy - interaction.sy) > 3;
+        if (interaction.kind === 'marker') {
+            const [x, y] = toWorld(sx + interaction.dx, sy + interaction.dy);
+            props.onMoveMarker?.(roundCm(x), roundCm(y));
+            return;
+        }
+        const moved = interaction.moved || Math.hypot(sx - interaction.sx, sy - interaction.sy) > slop(e);
         if (interaction.kind === 'pan') {
             setView({
                 ...interaction.view,
@@ -227,6 +317,11 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     };
 
     const onUp = (e: React.PointerEvent): void => {
+        pointers.current.delete(e.pointerId);
+        if (interaction?.kind === 'pinch') {
+            setInteraction(null);
+            return;
+        }
         if (!interaction || interaction.pointerId !== e.pointerId) {
             return;
         }
@@ -239,7 +334,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         } else if (interaction.kind === 'pan' && !interaction.moved) {
             const [sx, sy] = localPoint(e);
             const [x, y] = toWorld(sx, sy);
-            if (props.placingNode) {
+            if (props.locked) {
+                props.onMoveMarker?.(roundCm(x), roundCm(y));
+            } else if (props.placingNode) {
                 props.onPlaceNode(props.placingNode, roundCm(x), roundCm(y));
             } else {
                 props.onSelectNode(undefined);
@@ -581,6 +678,111 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             );
         });
 
+    // ---- learned points and the place of the next recording ----
+    const pointEls = (props.points ?? []).map(p => {
+        const [x, y] = toScreen(p.x, p.y);
+        return (
+            <g
+                key={`lp_${p.id}`}
+                data-point={p.id}
+                style={{ cursor: 'pointer' }}
+                pointerEvents={props.onSelectPoint ? undefined : 'none'}
+                onPointerDown={e => e.stopPropagation()}
+                onClick={() => props.onSelectPoint?.(p.id)}
+            >
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={14}
+                    fill="transparent"
+                />
+                <rect
+                    x={x - 5}
+                    y={y - 5}
+                    width={10}
+                    height={10}
+                    rx={1.5}
+                    transform={`rotate(45 ${x} ${y})`}
+                    fill={p.color}
+                    stroke={bg}
+                    strokeWidth={1.5}
+                />
+                <title>{p.label}</title>
+            </g>
+        );
+    });
+    let markerEl: React.JSX.Element | null = null;
+    if (props.marker) {
+        const [x, y] = toScreen(props.marker.x, props.marker.y);
+        markerEl = (
+            <g
+                data-testid="learn-marker"
+                style={{ cursor: props.onMoveMarker ? 'grab' : 'default' }}
+                onPointerDown={onMarkerDown}
+            >
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={30}
+                    fill={MARKER_COLOR}
+                    fillOpacity={props.onMoveMarker ? 0.15 : 0.05}
+                />
+                <path
+                    d={`M ${x - 18} ${y} H ${x + 18} M ${x} ${y - 18} V ${y + 18}`}
+                    stroke={MARKER_COLOR}
+                    strokeWidth={1.5}
+                />
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={7}
+                    fill={MARKER_COLOR}
+                    stroke="#fff"
+                    strokeWidth={2}
+                />
+            </g>
+        );
+    }
+    let liveEl: React.JSX.Element | null = null;
+    if (props.live) {
+        const [x, y] = toScreen(props.live.x, props.live.y);
+        liveEl = (
+            <g
+                data-testid="learn-live"
+                pointerEvents="none"
+            >
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={Math.max(props.live.r * v.scale, 8)}
+                    fill="#2196f3"
+                    fillOpacity={0.15}
+                    stroke="#2196f3"
+                    strokeOpacity={0.6}
+                />
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={8}
+                    fill="#2196f3"
+                    stroke="#fff"
+                    strokeWidth={2.5}
+                />
+                <text
+                    x={x}
+                    y={y - 14}
+                    fontSize={13}
+                    fontWeight={700}
+                    textAnchor="middle"
+                    fill={fg}
+                    {...halo}
+                >
+                    {props.live.label}
+                </text>
+            </g>
+        );
+    }
+
     // ---- background sketch ----
     let sketchImage: React.JSX.Element | null = null;
     let sketchGrips: React.JSX.Element | null = null;
@@ -661,6 +863,20 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         }
     }
 
+    const mapButton: React.CSSProperties = {
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: 36,
+        height: 36,
+        padding: 0,
+        borderRadius: '50%',
+        border: `1px solid ${axisColor}`,
+        background: bg,
+        color: fg,
+        boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+    };
     return (
         <div style={{ position: 'relative' }}>
             <svg
@@ -675,16 +891,21 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     borderRadius: 4,
                     touchAction: 'none',
                     userSelect: 'none',
-                    cursor: props.placingNode
-                        ? 'crosshair'
-                        : interaction?.kind === 'pan' && interaction.moved
-                          ? 'grabbing'
-                          : 'default',
+                    cursor:
+                        props.placingNode || (props.locked && props.onMoveMarker)
+                            ? 'crosshair'
+                            : interaction?.kind === 'pan' && interaction.moved
+                              ? 'grabbing'
+                              : 'default',
                 }}
+                onPointerDownCapture={onAnyDown}
                 onPointerDown={onBackgroundDown}
                 onPointerMove={onMove}
                 onPointerUp={onUp}
-                onPointerCancel={() => setInteraction(null)}
+                onPointerCancel={e => {
+                    pointers.current.delete(e.pointerId);
+                    setInteraction(null);
+                }}
             >
                 {sketchImage}
                 {grid}
@@ -721,36 +942,43 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     y
                 </text>
                 <g
-                    pointerEvents={onChangeSketch ? 'none' : undefined}
-                    opacity={onChangeSketch ? 0.6 : 1}
+                    pointerEvents={onChangeSketch || props.locked ? 'none' : undefined}
+                    opacity={onChangeSketch || props.locked ? 0.6 : 1}
                 >
                     {pairs}
                     {distanceCircles}
                     {deviceEls}
                     {nodeEls}
                 </g>
+                {!onChangeSketch && pointEls}
+                {liveEl}
+                {markerEl}
                 {sketchGrips}
             </svg>
             <div style={{ position: 'absolute', right: 8, top: 8, display: 'flex', gap: 4 }}>
+                {(
+                    [
+                        ['+', 1.4, 'fpZoomIn'],
+                        ['−', 1 / 1.4, 'fpZoomOut'],
+                    ] as const
+                ).map(([label, factor, title]) => (
+                    <button
+                        key={label}
+                        type="button"
+                        onClick={() => zoomBy(factor)}
+                        title={t(title)}
+                        aria-label={t(title)}
+                        style={{ ...mapButton, fontSize: 20 }}
+                    >
+                        {label}
+                    </button>
+                ))}
                 <button
                     type="button"
                     onClick={fit}
                     title={`${t('fpFit')}: ${t('fpFitHint')}`}
                     aria-label={t('fpFit')}
-                    style={{
-                        cursor: 'pointer',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        width: 32,
-                        height: 32,
-                        padding: 0,
-                        borderRadius: '50%',
-                        border: `1px solid ${axisColor}`,
-                        background: bg,
-                        color: fg,
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
-                    }}
+                    style={mapButton}
                 >
                     <svg
                         width="18"

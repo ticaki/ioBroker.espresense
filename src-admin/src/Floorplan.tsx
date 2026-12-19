@@ -5,6 +5,10 @@ import {
     Box,
     Button,
     Chip,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogTitle,
     FormControlLabel,
     Grid,
     Paper,
@@ -17,6 +21,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
+import CalibrateDialog from './CalibrateDialog';
 import FloorplanCanvas, { NODE_PALETTE, type CanvasDevice, type CanvasNode } from './FloorplanCanvas';
 import {
     cleanId,
@@ -28,6 +33,16 @@ import {
     roundCm,
     type Vec3,
 } from './geometry';
+import {
+    ask,
+    progress,
+    type CalibrationInfo,
+    type LearnCheck,
+    type LearnPoint,
+    type LearnStatus,
+    type Translate,
+} from './learn';
+import LearnWizard, { toCanvasPoints, type LearnCanvas } from './LearnWizard';
 import NumberInput from './NumberInput';
 import SketchBar from './SketchBar';
 import { deleteSketch, loadSketch, normalizePlacement, prepareImage, saveSketch, type Sketch } from './sketch';
@@ -49,8 +64,25 @@ interface FloorplanState extends ConfigGenericState {
     sketchDraft?: Sketch;
     sketchVisible: boolean;
     sketchBusy: boolean;
+    /** rooms that exist only because of learned points: no nodes */
+    learnedRooms: Record<string, string>;
+    /** undefined = the adapter did not answer yet */
+    learn?: LearnStatus;
+    learnOpen: boolean;
+    learnBusy: boolean;
+    learnPointsVisible: boolean;
+    learnPoint?: string;
+    /** point that is recorded again */
+    learnRepeat?: LearnPoint;
+    /** the user wants to delete: one point or all */
+    learnConfirm?: 'point' | 'all';
+    calibrations: CalibrationInfo[];
+    /** rooms of NSPanels */
+    panelRooms: string[];
+    calibrate?: { device: string; room: string; error?: string };
 }
 
+const POLL_MS = 1000;
 const NODE_STATES = ['positionsArray', 'status', 'absorption', 'rx_offset_rssi'];
 const DEVICE_STATES = ['position', 'positionQuality', 'room'];
 
@@ -83,6 +115,10 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     private subscribed: string[] = [];
     private deviceSubscription: string[] = [];
     private mounted = false;
+    private pollTimer: ReturnType<typeof setInterval> | null = null;
+    private polling = false;
+    /** number of the last command, older answers are out of date */
+    private learnCount = 0;
 
     constructor(props: ConfigGenericProps) {
         super(props);
@@ -95,6 +131,12 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             showPairs: true,
             sketchVisible: true,
             sketchBusy: false,
+            learnedRooms: {},
+            learnOpen: false,
+            learnBusy: false,
+            learnPointsVisible: true,
+            calibrations: [],
+            panelRooms: [],
         };
     }
 
@@ -109,11 +151,21 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     async componentDidMount(): Promise<void> {
         await super.componentDidMount();
         this.mounted = true;
+        // a recording may be running: it belongs to the adapter, not to this page
+        void this.pollLearn(true);
+        void this.pollCalibrations(true);
+        this.pollTimer = setInterval(() => this.poll(), POLL_MS);
+        document.addEventListener('visibilitychange', this.poll);
         await this.load();
     }
 
     componentWillUnmount(): void {
         this.mounted = false;
+        document.removeEventListener('visibilitychange', this.poll);
+        if (this.pollTimer) {
+            clearInterval(this.pollTimer);
+            this.pollTimer = null;
+        }
         this.unsubscribe();
         if (this.flushTimer) {
             clearTimeout(this.flushTimer);
@@ -164,10 +216,11 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 this.socket.getObjectViewSystem('device', `${ns}.devices.`, `${ns}.devices.\u9999`),
             ]);
             const nodeNames: Record<string, string> = {};
+            const learnedRooms: Record<string, string> = {};
             for (const [id, obj] of Object.entries(roomObjs)) {
                 const node = id.slice(`${ns}.rooms.`.length);
                 if (!node.includes('.')) {
-                    nodeNames[node] = this.nameOf(obj, node);
+                    (obj?.native?.learnedRoom ? learnedRooms : nodeNames)[node] = this.nameOf(obj, node);
                 }
             }
             const deviceNames: Record<string, string> = {};
@@ -195,7 +248,13 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             }
             this.subscribed = patterns;
             await this.socket.subscribeState(patterns, this.onStateChange);
-            this.setState({ nodeNames, deviceNames, revision: this.state.revision + 1, error: sketchError });
+            this.setState({
+                nodeNames,
+                learnedRooms,
+                deviceNames,
+                revision: this.state.revision + 1,
+                error: sketchError,
+            });
             if (this.state.selectedDevice) {
                 await this.selectDevice(this.state.selectedDevice);
             }
@@ -334,6 +393,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 ids.add(id.slice(prefix.length).split('.')[0]);
             }
         }
+        for (const id of Object.keys(this.state.learnedRooms)) {
+            ids.delete(id);
+        }
         return [...ids].sort();
     }
 
@@ -389,6 +451,377 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     /** Measured node-to-node distance: node b sees node a as device node:a (and vice versa); averaged. */
     private measuredBetween = (a: string, b: string): number | undefined =>
         mean([this.num(`devices.node_${a}.${b}.distance`), this.num(`devices.node_${b}.${a}.distance`)]);
+
+    // ---------------------------------------------------------------- learned points and calibration
+
+    /** Translation with {placeholders} */
+    private tr: Translate = (key, values = {}) =>
+        Object.entries(values).reduce(
+            (text, [name, value]) => text.split(`{${name}}`).join(String(value)),
+            this.getText(key),
+        );
+
+    private roomName = (id: string): string =>
+        this.state.learn?.rooms.find(r => r.id === id)?.name ??
+        this.state.learnedRooms[id] ??
+        this.state.nodeNames[id] ??
+        id;
+
+    private poll = (): void => {
+        if (document.visibilityState === 'hidden') {
+            return;
+        }
+        if (this.state.learnOpen || !this.state.learn) {
+            void this.pollLearn();
+        }
+        if (this.state.calibrate || this.state.calibrations.some(c => c.status === 'running')) {
+            void this.pollCalibrations();
+        }
+    };
+
+    private takeLearn(answer: LearnStatus & { panels?: string[] }): void {
+        this.setState(state => ({
+            // the points are only sent if they changed
+            learn: { ...answer, points: answer.points ?? state.learn?.points ?? [] },
+            panelRooms: answer.panels ?? [],
+            learnedRooms: {
+                ...state.learnedRooms,
+                ...Object.fromEntries(answer.rooms.filter(r => !r.receiver).map(r => [r.id, r.name])),
+            },
+        }));
+    }
+
+    private learnRequest(data: Record<string, unknown> = {}): Record<string, unknown> {
+        const { learn } = this.state;
+        return {
+            rev: learn?.rev,
+            live: learn?.session?.step === 'check' || learn?.session?.step === 'enable',
+            ...data,
+            device: data.device ?? learn?.session?.device,
+        };
+    }
+
+    private async pollLearn(first = false): Promise<void> {
+        if (this.polling || !this.props.alive || this.state.learnBusy) {
+            return;
+        }
+        this.polling = true;
+        const count = this.learnCount;
+        try {
+            const answer = await ask<LearnStatus>(this.socket, this.ns, 'learnGet', this.learnRequest());
+            if (this.mounted && count === this.learnCount) {
+                this.takeLearn(answer);
+                if (first && (answer.recording || answer.pending || answer.interrupted)) {
+                    this.setState({ learnOpen: true });
+                }
+            }
+        } catch {
+            // the next request follows in a second
+        }
+        this.polling = false;
+    }
+
+    private learnCommand = async (command: string, data: Record<string, unknown> = {}): Promise<boolean> => {
+        this.learnCount++;
+        this.setState({ learnBusy: true });
+        let ok = false;
+        try {
+            const answer = await ask<LearnStatus>(this.socket, this.ns, command, this.learnRequest(data));
+            if (this.mounted) {
+                this.takeLearn(answer);
+                this.setState({ error: undefined });
+            }
+            ok = true;
+        } catch (e) {
+            if (this.mounted) {
+                this.setState({ error: this.getText((e as Error).message) });
+            }
+        }
+        if (this.mounted) {
+            this.setState({ learnBusy: false });
+        }
+        return ok;
+    };
+
+    private learnCheck = async (): Promise<LearnCheck | undefined> => {
+        try {
+            return (await ask<{ check: LearnCheck }>(this.socket, this.ns, 'learnCheck', { get: true })).check;
+        } catch (e) {
+            this.setState({ error: this.getText((e as Error).message) });
+            return undefined;
+        }
+    };
+
+    private async pollCalibrations(first = false): Promise<void> {
+        if (!this.props.alive) {
+            return;
+        }
+        try {
+            const answer = await ask<{ calibrations: CalibrationInfo[]; panels: string[] }>(
+                this.socket,
+                this.ns,
+                'calibrateGet',
+                { first },
+            );
+            if (this.mounted) {
+                this.setState({ calibrations: answer.calibrations, panelRooms: answer.panels });
+            }
+        } catch {
+            // shown as soon as the adapter answers
+        }
+    }
+
+    private async startCalibration(target: 'device' | 'offset'): Promise<void> {
+        const { calibrate } = this.state;
+        if (!calibrate) {
+            return;
+        }
+        const { device, room } = calibrate;
+        let error: string | undefined;
+        try {
+            const answer = await ask<{ calibrations: CalibrationInfo[] }>(this.socket, this.ns, 'calibrateStart', {
+                device,
+                room,
+                target,
+            });
+            this.setState({ calibrations: answer.calibrations });
+        } catch (e) {
+            error = (e as Error).message;
+            error = error.startsWith('learnError') ? error : `calError_${error}`;
+        }
+        this.setState({ calibrate: { device, room, error } });
+    }
+
+    private renderLearnBar(): React.JSX.Element | null {
+        const { learn } = this.state;
+        if (!learn) {
+            return null;
+        }
+        const { done, total } = progress(learn);
+        const count = learn.points.length;
+        return (
+            <Paper
+                variant="outlined"
+                sx={{ p: 1, mb: 1, display: 'flex', alignItems: 'center', columnGap: 2, rowGap: 1, flexWrap: 'wrap' }}
+            >
+                <Button
+                    variant="contained"
+                    sx={{ minHeight: 48, textTransform: 'none', fontSize: 16 }}
+                    onClick={() => this.setState({ learnOpen: true, placingNode: undefined, selectedNode: undefined })}
+                    data-testid="learn-open"
+                >
+                    {count || learn.rooms.length ? this.tr('flContinue', { done, total }) : this.getText('flTitle')}
+                </Button>
+                {count === 0 ? (
+                    <Typography
+                        variant="body2"
+                        sx={{ flex: '1 1 260px' }}
+                    >
+                        {this.getText('flIntro')}
+                    </Typography>
+                ) : (
+                    <>
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={learn.enabled}
+                                    disabled={this.state.learnBusy || (!learn.usable && !learn.enabled)}
+                                    onChange={e => void this.learnCommand('learnEnable', { enabled: e.target.checked })}
+                                />
+                            }
+                            label={this.getText('flUse')}
+                            data-testid="learn-use"
+                        />
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={this.state.learnPointsVisible}
+                                    onChange={e => this.setState({ learnPointsVisible: e.target.checked })}
+                                />
+                            }
+                            label={`${this.getText('flShowPoints')} (${count})`}
+                        />
+                        <Button
+                            color="error"
+                            sx={{ textTransform: 'none' }}
+                            onClick={() => this.setState({ learnConfirm: 'all' })}
+                            data-testid="learn-reset"
+                        >
+                            {this.getText('flDeleteAll')}
+                        </Button>
+                    </>
+                )}
+            </Paper>
+        );
+    }
+
+    /** A learned point can be looked at, deleted or recorded again at the same place, nothing else. */
+    private renderPointDialog(): React.JSX.Element | null {
+        const { learn, learnConfirm } = this.state;
+        const point = learn?.points.find(p => p.id === this.state.learnPoint);
+        const t = this.tr;
+        const close = (): void => this.setState({ learnPoint: undefined, learnConfirm: undefined });
+        if (learnConfirm === 'all' && learn) {
+            return (
+                <Dialog
+                    open
+                    onClose={close}
+                >
+                    <DialogContent>{t('flDeleteAllConfirm', { n: learn.points.length })}</DialogContent>
+                    <DialogActions>
+                        <Button
+                            autoFocus
+                            onClick={close}
+                        >
+                            {t('fpSketchCancel')}
+                        </Button>
+                        <Button
+                            color="error"
+                            data-testid="learn-reset-confirm"
+                            onClick={() => {
+                                close();
+                                void this.learnCommand('learnReset');
+                            }}
+                        >
+                            {t('flDeleteAll')}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+            );
+        }
+        if (!point || !learn) {
+            return null;
+        }
+        const lang = this.props.oContext.systemConfig?.language ?? 'en';
+        return (
+            <Dialog
+                open
+                fullWidth
+                maxWidth="xs"
+                onClose={close}
+                data-testid="learn-point"
+            >
+                <DialogTitle>{this.roomName(point.room)}</DialogTitle>
+                <DialogContent>
+                    {learnConfirm === 'point' ? (
+                        <Alert severity="warning">{t('flDeletePointConfirm')}</Alert>
+                    ) : (
+                        <>
+                            <Typography>
+                                {t('flPointInfo', {
+                                    device: this.state.deviceNames[point.device] ?? point.device,
+                                    time: new Date(point.time).toLocaleString(lang),
+                                })}
+                            </Typography>
+                            <Typography>
+                                {t(`flQuality_${point.quality}`)} · x {point.x.toFixed(2)} m, y {point.y.toFixed(2)} m
+                            </Typography>
+                            <Table size="small">
+                                <TableBody>
+                                    {Object.entries(point.signals).map(([id, s]) => (
+                                        <TableRow key={id}>
+                                            <TableCell>{this.roomName(id)}</TableCell>
+                                            <TableCell>
+                                                {s.heard
+                                                    ? `${Math.round(s.rssi)} dBm (${t('flValues', { n: s.n })})`
+                                                    : t('flSilent')}
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button
+                        color="error"
+                        data-testid="learn-point-delete"
+                        onClick={() => {
+                            if (learnConfirm === 'point') {
+                                close();
+                                void this.learnCommand('learnPointDelete', { id: point.id });
+                            } else {
+                                this.setState({ learnConfirm: 'point' });
+                            }
+                        }}
+                    >
+                        {t('flDeletePoint')}
+                    </Button>
+                    {learnConfirm !== 'point' && (
+                        <Button
+                            disabled={!learn.session?.device || !!learn.recording || !!learn.pending}
+                            data-testid="learn-point-repeat"
+                            onClick={() => {
+                                close();
+                                this.setState({ learnOpen: true, learnRepeat: point });
+                                void this.learnCommand('learnSession', { step: 'record', room: point.room });
+                            }}
+                        >
+                            {t('flRecordAgain')}
+                        </Button>
+                    )}
+                    <Button onClick={close}>{t(learnConfirm === 'point' ? 'fpSketchCancel' : 'fpClose')}</Button>
+                </DialogActions>
+            </Dialog>
+        );
+    }
+
+    private renderLearnPlan(nodes: CanvasNode[], canvas: LearnCanvas): React.JSX.Element {
+        const { learn } = this.state;
+        return (
+            <FloorplanCanvas
+                sketch={this.state.sketch}
+                nodes={nodes}
+                devices={[]}
+                points={learn ? toCanvasPoints(learn, this.tr, this.roomName) : []}
+                onSelectPoint={
+                    canvas.marker || canvas.onMoveMarker ? undefined : id => this.setState({ learnPoint: id })
+                }
+                measuredBetween={() => undefined}
+                showPairs={false}
+                dark={this.props.oContext.themeType === 'dark'}
+                height={Math.round(Math.min(Math.max(window.innerHeight * 0.5, 280), 520))}
+                onSelectNode={() => {}}
+                onSelectDevice={() => {}}
+                onMoveNode={() => {}}
+                onPlaceNode={() => {}}
+                t={this.tr}
+                {...canvas}
+            />
+        );
+    }
+
+    private renderWizard(learn: LearnStatus, nodes: CanvasNode[], devices: CanvasDevice[]): React.JSX.Element {
+        const device = learn.session?.device;
+        return (
+            <LearnWizard
+                status={learn}
+                step={
+                    learn.recording || learn.pending || learn.interrupted
+                        ? 'record'
+                        : (learn.session?.step ?? 'prepare')
+                }
+                device={device}
+                devices={devices.map(d => ({ id: d.id, name: d.name }))}
+                receiverName={id => this.state.nodeNames[id] ?? id}
+                roomName={this.roomName}
+                repeat={this.state.learnRepeat}
+                planReady={!!this.state.sketch || nodes.some(n => n.pos)}
+                busy={this.state.learnBusy}
+                onRepeat={learnRepeat => this.setState({ learnRepeat })}
+                onSession={change => void this.learnCommand('learnSession', change)}
+                command={this.learnCommand}
+                check={this.learnCheck}
+                onClose={() => {
+                    this.setState({ learnOpen: false, learnRepeat: undefined });
+                    void this.load();
+                }}
+                renderPlan={canvas => this.renderLearnPlan(nodes, canvas)}
+                t={this.tr}
+            />
+        );
+    }
 
     private renderNodeTable(nodes: ReturnType<Floorplan['nodes']>): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
@@ -604,6 +1037,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     const m = sel.distances[n.id];
                                     const fromPos = sel.pos && n.pos ? distance3(sel.pos, n.pos) : undefined;
                                     const rssi = this.num(`devices.${sel.id}.${n.id}.rssi`);
+                                    const running = this.state.calibrations.find(
+                                        c => c.device === sel.id && c.room === n.id && c.status === 'running',
+                                    );
                                     return (
                                         <TableRow key={n.id}>
                                             <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -621,15 +1057,17 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                                         <Button
                                                             size="small"
                                                             variant="outlined"
-                                                            disabled={m === undefined || !this.props.alive}
-                                                            onClick={() =>
-                                                                void this.write(
-                                                                    `devices.${sel.id}.${n.id}.calibrate2m`,
-                                                                    true,
-                                                                )
+                                                            disabled={
+                                                                (m === undefined && !running) || !this.props.alive
                                                             }
+                                                            onClick={() =>
+                                                                this.setState({
+                                                                    calibrate: { device: sel.id, room: n.id },
+                                                                })
+                                                            }
+                                                            data-testid={`calibrate-${n.id}`}
                                                         >
-                                                            {t('fpCalibrate2m')}
+                                                            {running ? `${running.remaining} s` : t('fpCalibrate2m')}
                                                         </Button>
                                                     </span>
                                                 </Tooltip>
@@ -658,6 +1096,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         const allDevices = this.devices(nodes.map(n => n.id));
         const devices = this.state.showAllDevices ? allDevices : allDevices.filter(d => d.named);
         const dark = this.props.oContext.themeType === 'dark';
+        const { learn, calibrate } = this.state;
         return (
             <Box
                 sx={{ width: '100%' }}
@@ -680,77 +1119,114 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         {this.state.error}
                     </Alert>
                 )}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 1 }}>
-                    <Typography variant="body2">{t('fpIntro')}</Typography>
-                    <FormControlLabel
-                        control={
-                            <Switch
-                                size="small"
-                                checked={this.state.showPairs}
-                                onChange={e => this.setState({ showPairs: e.target.checked })}
-                            />
-                        }
-                        label={t('fpShowPairs')}
+                {this.renderPointDialog()}
+                {calibrate && (
+                    <CalibrateDialog
+                        key={`${calibrate.device}.${calibrate.room}`}
+                        deviceName={this.state.deviceNames[calibrate.device] ?? calibrate.device}
+                        roomName={this.state.nodeNames[calibrate.room] ?? calibrate.room}
+                        panel={this.state.panelRooms.includes(calibrate.room)}
+                        info={this.state.calibrations.find(
+                            c => c.device === calibrate.device && c.room === calibrate.room,
+                        )}
+                        error={calibrate.error}
+                        onStart={target => void this.startCalibration(target)}
+                        onClose={() => this.setState({ calibrate: undefined })}
+                        t={this.tr}
                     />
-                    <Button
-                        size="small"
-                        onClick={() => void this.load()}
-                    >
-                        {t('fpReload')}
-                    </Button>
-                    <Box sx={{ display: 'flex', gap: 1, fontSize: 12 }}>
-                        <span style={{ color: deviationColor.good }}>■ &lt;15%</span>
-                        <span style={{ color: deviationColor.warn }}>■ &lt;35%</span>
-                        <span style={{ color: deviationColor.bad }}>■ ≥35%</span>
-                        <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
-                    </Box>
-                </Box>
-                <SketchBar
-                    sketch={this.state.sketch}
-                    draft={this.state.sketchDraft}
-                    visible={this.state.sketchVisible}
-                    busy={this.state.sketchBusy}
-                    onVisible={sketchVisible => this.setState({ sketchVisible })}
-                    onFile={file => void this.editSketch(file)}
-                    onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
-                    onChange={this.changeSketch}
-                    onFix={() => void this.fixSketch()}
-                    onCancel={() => this.setState({ sketchDraft: undefined })}
-                    onRemove={() => void this.removeSketch()}
-                    t={t}
-                />
-                <FloorplanCanvas
-                    sketch={this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)}
-                    onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
-                    nodes={nodes}
-                    devices={devices}
-                    measuredBetween={this.measuredBetween}
-                    selectedNode={this.state.selectedNode}
-                    selectedDevice={this.state.selectedDevice}
-                    placingNode={this.state.placingNode}
-                    showPairs={this.state.showPairs}
-                    dark={dark}
-                    height={520}
-                    onSelectNode={id => this.setState({ selectedNode: id })}
-                    onSelectDevice={id => void this.selectDevice(id)}
-                    onMoveNode={(id, x, y) => {
-                        const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
-                        this.writePosition(id, [x, y, z]);
-                    }}
-                    onPlaceNode={(id, x, y) => {
-                        this.writePosition(id, [x, y, 0]);
-                        this.setState({ placingNode: undefined, selectedNode: id });
-                    }}
-                    t={t}
-                />
-                <Grid
-                    container
-                    spacing={1}
-                    sx={{ mt: 1 }}
-                >
-                    <Grid size={{ xs: 12, lg: 7 }}>{this.renderNodeTable(nodes)}</Grid>
-                    <Grid size={{ xs: 12, lg: 5 }}>{this.renderDevicePanel(devices, allDevices.length, nodes)}</Grid>
-                </Grid>
+                )}
+                {learn && this.state.learnOpen ? (
+                    this.renderWizard(
+                        learn,
+                        nodes,
+                        allDevices.filter(d => d.named),
+                    )
+                ) : (
+                    <>
+                        {this.props.alive && !this.state.sketchDraft && this.renderLearnBar()}
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 1 }}>
+                            <Typography variant="body2">{t('fpIntro')}</Typography>
+                            <FormControlLabel
+                                control={
+                                    <Switch
+                                        size="small"
+                                        checked={this.state.showPairs}
+                                        onChange={e => this.setState({ showPairs: e.target.checked })}
+                                    />
+                                }
+                                label={t('fpShowPairs')}
+                            />
+                            <Button
+                                size="small"
+                                onClick={() => void this.load()}
+                            >
+                                {t('fpReload')}
+                            </Button>
+                            <Box sx={{ display: 'flex', gap: 1, fontSize: 12 }}>
+                                <span style={{ color: deviationColor.good }}>■ &lt;15%</span>
+                                <span style={{ color: deviationColor.warn }}>■ &lt;35%</span>
+                                <span style={{ color: deviationColor.bad }}>■ ≥35%</span>
+                                <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
+                            </Box>
+                        </Box>
+                        <SketchBar
+                            sketch={this.state.sketch}
+                            draft={this.state.sketchDraft}
+                            visible={this.state.sketchVisible}
+                            busy={this.state.sketchBusy}
+                            onVisible={sketchVisible => this.setState({ sketchVisible })}
+                            onFile={file => void this.editSketch(file)}
+                            onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
+                            onChange={this.changeSketch}
+                            onFix={() => void this.fixSketch()}
+                            onCancel={() => this.setState({ sketchDraft: undefined })}
+                            onRemove={() => void this.removeSketch()}
+                            t={t}
+                        />
+                        <FloorplanCanvas
+                            sketch={
+                                this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)
+                            }
+                            onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
+                            nodes={nodes}
+                            devices={devices}
+                            points={
+                                learn && this.state.learnPointsVisible
+                                    ? toCanvasPoints(learn, this.tr, this.roomName)
+                                    : []
+                            }
+                            onSelectPoint={id => this.setState({ learnPoint: id })}
+                            measuredBetween={this.measuredBetween}
+                            selectedNode={this.state.selectedNode}
+                            selectedDevice={this.state.selectedDevice}
+                            placingNode={this.state.placingNode}
+                            showPairs={this.state.showPairs}
+                            dark={dark}
+                            height={520}
+                            onSelectNode={id => this.setState({ selectedNode: id })}
+                            onSelectDevice={id => void this.selectDevice(id)}
+                            onMoveNode={(id, x, y) => {
+                                const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
+                                this.writePosition(id, [x, y, z]);
+                            }}
+                            onPlaceNode={(id, x, y) => {
+                                this.writePosition(id, [x, y, 0]);
+                                this.setState({ placingNode: undefined, selectedNode: id });
+                            }}
+                            t={t}
+                        />
+                        <Grid
+                            container
+                            spacing={1}
+                            sx={{ mt: 1 }}
+                        >
+                            <Grid size={{ xs: 12, lg: 7 }}>{this.renderNodeTable(nodes)}</Grid>
+                            <Grid size={{ xs: 12, lg: 5 }}>
+                                {this.renderDevicePanel(devices, allDevices.length, nodes)}
+                            </Grid>
+                        </Grid>
+                    </>
+                )}
             </Box>
         );
     }

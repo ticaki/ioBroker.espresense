@@ -1,0 +1,152 @@
+/** Answers of the adapter about learned points, see src/lib/learning.ts and src/lib/calibration.ts */
+
+export type RoomSize = 'small' | 'medium' | 'large';
+export type Quality = 'good' | 'few' | 'moved';
+export type LearnStep = 'prepare' | 'rooms' | 'record' | 'check' | 'enable';
+export const LEARN_STEPS: LearnStep[] = ['prepare', 'rooms', 'record', 'check', 'enable'];
+
+export interface LearnRoom {
+    id: string;
+    name: string;
+    receiver: boolean;
+    size: RoomSize;
+    target: number;
+}
+
+export type Signals = Record<string, { heard: true; rssi: number; sd: number; n: number } | { heard: false }>;
+
+export interface LearnPoint {
+    id: string;
+    room: string;
+    x: number;
+    y: number;
+    signals: Signals;
+    time: number;
+    device: string;
+    quality: Quality;
+}
+
+interface Place {
+    room: string;
+    x: number;
+    y: number;
+    device: string;
+    replaces?: string;
+}
+
+export interface LearnLive {
+    byDistance: string;
+    room: string;
+    learned: boolean;
+    trust: number;
+    position?: [number, number];
+    uncertainty?: number;
+    /** best rooms, fit in percent */
+    rooms?: { room: string; fit: number }[];
+}
+
+export interface LearnStatus {
+    rev: number;
+    enabled: boolean;
+    usable: boolean;
+    needed: { points: number; rooms: number; receivers: number };
+    rooms: LearnRoom[];
+    points: LearnPoint[];
+    session?: { device: string; step: LearnStep; room?: string };
+    pending?: LearnPoint & { replaces?: string };
+    interrupted?: Place;
+    recording?: Place & { remaining: number; total: number; packets: Record<string, number> };
+    receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number }[];
+    live?: LearnLive;
+}
+
+export interface LearnCheck {
+    points: { id: string; room: string; found?: string; error?: number; narrow?: string }[];
+    confused: { rooms: [string, string]; count: number; narrow: number }[];
+    single: string[];
+    empty: string[];
+    unknownReceivers: { receiver: string; points: number }[];
+    error?: number;
+}
+
+export interface CalibrationInfo {
+    device: string;
+    room: string;
+    target: 'device' | 'offset';
+    status: 'running' | 'done' | 'failed';
+    remaining: number;
+    total: number;
+    readings: number;
+    before?: number;
+    after?: number;
+    error?: string;
+}
+
+export const DEFAULT_TARGET: Record<RoomSize, number> = { small: 2, medium: 3, large: 6 };
+
+export const pointsIn = (status: LearnStatus, room: string): number =>
+    status.points.filter(p => p.room === room).length;
+
+/** Progress over all rooms; additional points of one room do not hide missing ones in another. */
+export function progress(status: LearnStatus): { done: number; total: number } {
+    let done = 0;
+    let total = 0;
+    for (const room of status.rooms) {
+        done += Math.min(pointsIn(status, room.id), room.target);
+        total += room.target;
+    }
+    return { done, total };
+}
+
+/** Room for the next point: the given one as long as something is missing there, then the next one. */
+export function nextRoom(status: LearnStatus, current?: string): string | undefined {
+    const open = (id: string): boolean => {
+        const room = status.rooms.find(r => r.id === id);
+        return !!room && pointsIn(status, id) < room.target;
+    };
+    if (current && open(current)) {
+        return current;
+    }
+    const index = status.rooms.findIndex(r => r.id === current);
+    const order = [...status.rooms.slice(index + 1), ...status.rooms.slice(0, index + 1)];
+    return order.find(r => open(r.id))?.id;
+}
+
+const COLORS = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#6d4c41', '#c0ca33', '#f06292'];
+export const roomColor = (status: LearnStatus, room: string): string =>
+    COLORS[
+        Math.max(
+            0,
+            status.rooms.findIndex(r => r.id === room),
+        ) % COLORS.length
+    ];
+
+/** Translate and fill in {placeholders}. */
+export type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+const ANSWER_MS = 6000;
+
+/** sendTo that always ends: a phone that was asleep never gets some answers. Throws the error key of the adapter. */
+export async function ask<T>(
+    socket: { sendTo(instance: string, command: string, data: unknown): Promise<unknown> },
+    instance: string,
+    command: string,
+    data: Record<string, unknown> = {},
+): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const answer = await Promise.race([
+        socket.sendTo(instance, command, data).catch(() => undefined),
+        new Promise<undefined>(resolve => {
+            timer = setTimeout(() => resolve(undefined), ANSWER_MS);
+        }),
+    ]);
+    clearTimeout(timer);
+    if (!answer || typeof answer !== 'object') {
+        throw new Error('learnError_noAnswer');
+    }
+    const error = (answer as { error?: unknown }).error;
+    if (typeof error === 'string') {
+        throw new Error(error);
+    }
+    return answer as T;
+}
