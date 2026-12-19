@@ -1,7 +1,16 @@
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { House } from '../../src/lib/house-plan';
-import { bounds, classifyDeviation, deviationColor, distance3, gridStep, roundCm, type Vec3 } from './geometry';
+import {
+    bounds,
+    classifyDeviation,
+    deviationColor,
+    distance3,
+    gridStep,
+    labelEvery,
+    roundCm,
+    type Vec3,
+} from './geometry';
 import { insidePolygon, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
@@ -446,6 +455,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     const [wx1, wy0] = toWorld(width, height);
     const grid: React.JSX.Element[] = [];
     const decimals = step < 1 ? 2 : 0;
+    const every = labelEvery(step * v.scale);
+    const numbered = (value: number): boolean => Math.round(value / step) % every === 0;
     for (let x = Math.ceil(wx0 / step) * step; x <= wx1; x += step) {
         const [sx] = toScreen(x, 0);
         const isAxis = Math.abs(x) < step / 1000;
@@ -460,17 +471,19 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 strokeWidth={isAxis ? 1.5 : 1}
             />,
         );
-        grid.push(
-            <text
-                key={`tx${x.toFixed(3)}`}
-                x={sx + 2}
-                y={height - 4}
-                fontSize={10}
-                fill={axisColor}
-            >
-                {x.toFixed(decimals)}
-            </text>,
-        );
+        if (numbered(x)) {
+            grid.push(
+                <text
+                    key={`tx${x.toFixed(3)}`}
+                    x={sx + 2}
+                    y={height - 4}
+                    fontSize={10}
+                    fill={axisColor}
+                >
+                    {x.toFixed(decimals)}
+                </text>,
+            );
+        }
     }
     for (let y = Math.ceil(wy0 / step) * step; y <= wy1; y += step) {
         const [, sy] = toScreen(0, y);
@@ -486,17 +499,19 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 strokeWidth={isAxis ? 1.5 : 1}
             />,
         );
-        grid.push(
-            <text
-                key={`ty${y.toFixed(3)}`}
-                x={3}
-                y={sy - 3}
-                fontSize={10}
-                fill={axisColor}
-            >
-                {y.toFixed(decimals)}
-            </text>,
-        );
+        if (numbered(y)) {
+            grid.push(
+                <text
+                    key={`ty${y.toFixed(3)}`}
+                    x={3}
+                    y={sy - 3}
+                    fontSize={10}
+                    fill={axisColor}
+                >
+                    {y.toFixed(decimals)}
+                </text>,
+            );
+        }
     }
     const [osx, osy] = toScreen(0, 0);
 

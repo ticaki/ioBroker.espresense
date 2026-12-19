@@ -62,14 +62,17 @@ export const deviationColor: Record<Deviation, string> = {
     none: '#9e9e9e',
 };
 
-/** Grid step in metres so that grid lines are at least ~40 px apart. */
+/** Grid step in metres: 1 m, other steps only if the lines would be very close together or hardly any visible. */
 export function gridStep(pxPerMetre: number): number {
-    for (const step of [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50]) {
-        if (step * pxPerMetre >= 40) {
-            return step;
-        }
+    if (pxPerMetre >= 8) {
+        return pxPerMetre <= 250 ? 1 : pxPerMetre <= 500 ? 0.5 : 0.1;
     }
-    return 100;
+    return [5, 10, 20, 50].find(step => step * pxPerMetre >= 8) ?? 100;
+}
+
+/** Only every n-th line gets a number, so that the numbers do not overlap. */
+export function labelEvery(stepPx: number): number {
+    return [1, 2, 5, 10].find(n => n * stepPx >= 30) ?? 20;
 }
 
 /** Bounding box of positions, at least 1 m wide, with margin. */
