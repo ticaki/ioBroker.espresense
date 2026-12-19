@@ -39,6 +39,7 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 - [Position](#position)
 - [Calibration](#calibration)
 - [iPhones and other Apple devices](#iphones-and-other-apple-devices)
+- [NSPanels as receivers](#nspanels-as-receivers)
 - [States](#states)
 - [Troubleshooting / FAQ](#troubleshooting--faq)
 
@@ -288,6 +289,46 @@ reported with a stable id such as `phone:<name>` and appear below `devices.<id>`
 [Apple](https://espresense.com/apple/) and [Enrolling devices](https://espresense.com/guides/enrolling-devices/).
 Then select the device in the adapter's device table.
 
+## NSPanels as receivers
+
+NSPanels running a Tasmota image with the BLE driver (`nlui-ble`) can be used as receivers next to or instead of
+additional ESPresense nodes. Every panel becomes a room. The panels only deliver raw values; the adapter recognises the
+devices and calculates the distance, with the same device ids as the ESPresense nodes. This is a second, optional MQTT
+connection (tab *NSPanels*, off by default). The first connection stays required, the device list and the keys of
+enrolled phones come from there.
+
+1. Enable *Connect to the NSPanels*, save. In the settings of the NSPanel adapter press the button for the MQTT access,
+   then select the instance here, press *Get access* and **save** (the password is sent only once). With an external
+   broker or an older NSPanel adapter enter the data by hand. The internal broker uses a self-signed certificate:
+   switch off *Check the certificate*.
+2. Switch on the BLE scanner and save. Until then the adapter only listens. No other program may control the scanner of
+   the panels at the same time.
+3. Only the devices in the device table are reported, everything else is filtered on the panel. **With an empty table the
+   panels report nothing** (unlike ESPresense nodes). *Search devices* shows everything the panels recognise for 5
+   minutes, strongest signal first; mark the devices, take them over and save. Entries marked *not unique* change or are
+   shared by many devices.
+4. Optional: room names. Without an entry the name of the panel is used. A room must not have the name of a real node.
+
+To stop, switch off the scanner and save **before** you disable the connection or delete the instance, otherwise the panels
+go on scanning.
+
+`rooms.<panel>.*` of a panel only contains states that have an effect: `absorption` (default 2.7), `rx_offset_rssi`
+(default 0, reception behind the display), `max_distance` (default 0 = off), `max_distance_ioBroker`, `positionsArray`, status
+and telemetry. Calibration with `calibrate2m` works as for nodes. `global.*` commands do not reach panels.
+
+After an outage of a panel or its broker (e.g. a restart of the NSPanel adapter) the last values stay valid for 60 s. The
+log level *debug* shows for every device which id, distance and room was chosen and why; keys are never logged.
+
+| State | Description |
+|---|---|
+| `info.panelConnection` | Connected to the MQTT broker of the panels |
+| `panels.epoch` | Number of the last configuration sent to the panels |
+| `panels.<mac>.name`, `room`, `ip`, `firmware` | Panel and its room |
+| `panels.<mac>.online`, `scanning` | Panel reports / BLE scanner is running |
+| `panels.<mac>.configConfirmed` | The panel uses the configuration of this adapter; `false` for minutes: another program controls it |
+| `panels.<mac>.scannerRequested` | The scanner was switched on by this adapter |
+| `panels.<mac>.lost` | BLE packets lost since the last report |
+
 ## States
 
 `<id>` is the ESPresense device id and `<node>` the node (room) name; characters not allowed in ioBroker ids are
@@ -417,6 +458,8 @@ use `calibrate2m`, which creates the settings entry.
 ### **WORK IN PROGRESS**
 - (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
+- (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
+- (ticaki) Identity resolving keys (IRK) are no longer written to the log
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required

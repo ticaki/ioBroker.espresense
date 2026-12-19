@@ -121,7 +121,7 @@
     "panelError_notConnected": "Es besteht noch keine Verbindung zum MQTT-Broker der Panels. Gleich erneut versuchen, sonst ins Log sehen.",
     "panelError_scannerOff": "Der BLE-Scanner ist ausgeschaltet. Einschalten, speichern und erneut versuchen.",
     "panelKind_apple": "Apple-Gerät (ohne Schlüssel)",
-    "panelKind_exp": "Handy (Corona-Warnfunktion)",
+    "panelKind_exp": "Handy (Expositionsbenachrichtigung)",
     "panelKind_irk": "iPhone, iPad, Uhr … (über Schlüssel)",
     "panelKind_known": "Bekannte MAC-Adresse",
     "panelKind_mac": "Gerät mit fester Adresse",

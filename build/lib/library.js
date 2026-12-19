@@ -41,6 +41,7 @@ __export(library_exports, {
 module.exports = __toCommonJS(library_exports);
 var import_node_fs = __toESM(require("node:fs"));
 var import_definition = require("./definition");
+var import_ble_identify = require("./ble-identify");
 var _adapter, _prefix;
 class BaseClass {
   unload = false;
@@ -69,16 +70,16 @@ class CustomLog {
     return __privateGet(this, _prefix);
   }
   debug(log, log2 = "") {
-    __privateGet(this, _adapter).log.debug(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`);
+    __privateGet(this, _adapter).log.debug((0, import_ble_identify.maskIrk)(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`));
   }
   info(log, log2 = "") {
-    __privateGet(this, _adapter).log.info(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`);
+    __privateGet(this, _adapter).log.info((0, import_ble_identify.maskIrk)(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`));
   }
   warn(log, log2 = "") {
-    __privateGet(this, _adapter).log.warn(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`);
+    __privateGet(this, _adapter).log.warn((0, import_ble_identify.maskIrk)(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`));
   }
   error(log, log2 = "") {
-    __privateGet(this, _adapter).log.error(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`);
+    __privateGet(this, _adapter).log.error((0, import_ble_identify.maskIrk)(log2 ? `[${log}] ${log2}` : `[${__privateGet(this, _prefix)}] ${log}`));
   }
   setLogPrefix(text) {
     __privateSet(this, _prefix, text);

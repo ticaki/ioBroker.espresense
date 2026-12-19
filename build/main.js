@@ -39,6 +39,10 @@ var import_register = require("source-map-support/register");
 var import_positioning = require("./lib/positioning.js");
 var import_room_assignment = require("./lib/room-assignment.js");
 var import_presence = require("./lib/presence.js");
+var import_ble_identify = require("./lib/ble-identify.js");
+var import_panel_access = require("./lib/panel-access.js");
+var import_panel_bridge = require("./lib/panel-bridge.js");
+var import_rssi_filter = require("./lib/rssi-filter.js");
 const RESTART_BONUS_MS = 15e3;
 class Espresense extends utils.Adapter {
   library;
@@ -78,6 +82,8 @@ class Espresense extends utils.Adapter {
   restartedAt = /* @__PURE__ */ Object.create(null);
   firmwareWarned = /* @__PURE__ */ new Set();
   roomInterval = void 0;
+  /** NSPanels as BLE receivers, only if the panel connection is enabled */
+  panels;
   constructor(options = {}) {
     super({
       ...options,
@@ -93,6 +99,7 @@ class Espresense extends utils.Adapter {
    * Is called when databases are connected and adapter received configuration.
    */
   async onReady() {
+    var _a;
     await this.setState("info.connection", false, true);
     await this.library.init();
     this.log.info(`Starting ${this.name} adapter v${this.version}`);
@@ -241,6 +248,13 @@ class Espresense extends utils.Adapter {
       }
       await this.registerPort(port);
     }
+    if (this.config.panelsEnabled === true) {
+      this.panels = new import_panel_bridge.PanelBridge(this);
+    } else if (Object.values(this.library.getStates("^panels\\..*\\.scannerRequested$")).some((s) => (s == null ? void 0 : s.val) === true)) {
+      this.log.warn(
+        "The connection to the NSPanels is disabled, but their BLE scanner was not switched off before. Enable the connection, switch the scanner off and save"
+      );
+    }
     await this.delay(200);
     this.mqttClient = new import_mqtt.MQTTClientClass(
       this,
@@ -249,6 +263,7 @@ class Espresense extends utils.Adapter {
       this.config.MQTTUsername,
       this.config.MQTTPassword
     );
+    await ((_a = this.panels) == null ? void 0 : _a.start());
     await this.applyNodeTuning();
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
@@ -273,31 +288,48 @@ class Espresense extends utils.Adapter {
         Object.entries(this.delayedMessages).filter(([_, v]) => v != void 0)
       );
       await this.delay(100);
-      await this.library.garbageColleting(
-        "devices.",
-        this.unseenTimeMs,
-        false,
-        (id, ts) => this.restartBonus(id.split(".")[2], ts)
-      );
+      await this.library.garbageColleting("devices.", this.unseenTimeMs, false, (id, ts) => {
+        var _a;
+        const [, device, room] = id.split(".");
+        const rooms = room === "presense" && this.panels ? Object.keys((_a = this.roomReadings[device]) != null ? _a : {}) : [];
+        return Math.max(
+          this.readingBonus(room, ts, this.unseenTimeMs),
+          ...rooms.map((r) => {
+            var _a2, _b;
+            return (_b = (_a2 = this.panels) == null ? void 0 : _a2.holdBonus(r, ts, this.unseenTimeMs)) != null ? _b : 0;
+          })
+        );
+      });
       this.doDelayedMessage();
     }, this.mqttHandleIntervalMs);
   }
-  async handleMessage(topic, message, delayed = true) {
-    var _a, _b, _c, _d;
+  /**
+   * Process a message of an ESPresense node, or of a panel in the same form.
+   *
+   * @param topic espresense/...
+   * @param message parsed payload
+   * @param delayed collect messages for the configured interval; false when called from there
+   * @param fromPanel created by the adapter from the data of a panel
+   */
+  async handleMessage(topic, message, delayed = true, fromPanel = false) {
+    var _a, _b, _c, _d, _e, _f;
     if (!topic || message == void 0 || this.unload) {
       return;
     }
-    if (delayed && typeof (message == null ? void 0 : message.rssi) === "number" && Object.keys(this.calibrations).length > 0) {
+    if (delayed && !fromPanel) {
+      (_a = this.panels) == null ? void 0 : _a.onNodeMessage(topic, message);
+    }
+    if (delayed && !fromPanel && typeof (message == null ? void 0 : message.rssi) === "number" && Object.keys(this.calibrations).length > 0) {
       const [, kind, dev, room] = topic.split("/");
       const calibration = kind === "devices" && dev && room ? this.calibrations[`${this.library.cleandp(dev, false, true)}.${this.library.cleandp(room, false, true)}`] : void 0;
-      calibration == null ? void 0 : calibration.push(message.rssi);
+      calibration == null ? void 0 : calibration.push({ value: message.rssi, weight: 1 });
     }
     if (delayed && this.mqttHandleIntervalMs > 0) {
       this.delayedMessages[topic] = message;
       return;
     }
     this.log.debug(
-      `${topic}: ${typeof message} - ${typeof message == "object" ? JSON.stringify(message) : message}`
+      (0, import_ble_identify.maskIrk)(`${topic}: ${typeof message} - ${typeof message == "object" ? JSON.stringify(message) : message}`)
     );
     const parts = topic.split("/");
     parts.shift();
@@ -351,7 +383,9 @@ class Espresense extends utils.Adapter {
           }
         }
         if (this.library.readdb(`settings.${device}`)) {
-          this.log.info(`ESPresense settings for ${rawDevice} were removed, deleting settings.${device}`);
+          this.log.info(
+            (0, import_ble_identify.maskIrk)(`ESPresense settings for ${rawDevice} were removed, deleting settings.${device}`)
+          );
           await this.library.deleteTree(`settings.${device}`);
         }
       }
@@ -398,7 +432,7 @@ class Espresense extends utils.Adapter {
           }
           const data = {};
           const t = parts.join(".");
-          const numbered = /^(input|output|led|ds18b20_temperature)_(\d+)$/.exec((_a = parts[0]) != null ? _a : "");
+          const numbered = /^(input|output|led|ds18b20_temperature)_(\d+)$/.exec((_b = parts[0]) != null ? _b : "");
           if (numbered && parts.length === 1 && device !== "*") {
             const defKey = numbered[1] === "led" ? "led_1" : numbered[1];
             try {
@@ -415,7 +449,9 @@ class Espresense extends utils.Adapter {
           }
           data[t] = message;
           try {
-            data.restart = false;
+            if (!((_c = this.panels) == null ? void 0 : _c.isPanelRoom(device))) {
+              data.restart = false;
+            }
             await this.library.writeFromJson(path, typ, import_definition.statesObjects, data);
           } catch (e) {
             this.log.error(e);
@@ -432,7 +468,7 @@ class Espresense extends utils.Adapter {
             if (message.id) {
               this.settingsKeyByAlias[message.id] = rawDevice;
             }
-            message.rssi_at_1m = (_b = message["rssi@1m"]) != null ? _b : null;
+            message.rssi_at_1m = (_d = message["rssi@1m"]) != null ? _d : null;
             delete message["rssi@1m"];
           }
           data[parts.join(".")] = message;
@@ -494,7 +530,7 @@ class Espresense extends utils.Adapter {
         );
         if (!rawDevice.startsWith("node:")) {
           if (typeof message.distanceConverted === "number" && message.distanceConverted >= 0) {
-            ((_d = (_c = this.roomReadings)[device]) != null ? _d : _c[device] = {})[subDevice] = {
+            ((_f = (_e = this.roomReadings)[device]) != null ? _f : _e[device] = {})[subDevice] = {
               distance: message.distanceConverted,
               ts: Date.now()
             };
@@ -535,6 +571,40 @@ class Espresense extends utils.Adapter {
     return restarted > 0 && ts <= restarted ? RESTART_BONUS_MS : 0;
   }
   /**
+   * Extra time a reading of a room may be old: restart sent by the adapter or a panel that dropped out.
+   *
+   * @param room cleaned room id
+   * @param ts time of the reading
+   * @param validMs normal validity
+   * @returns bonus in ms
+   */
+  readingBonus(room, ts, validMs) {
+    var _a, _b;
+    return Math.max(this.restartBonus(room, ts), room ? (_b = (_a = this.panels) == null ? void 0 : _a.holdBonus(room, ts, validMs)) != null ? _b : 0 : 0);
+  }
+  /**
+   * Name a room that is no ESPresense node (a panel).
+   *
+   * @param room cleaned room id
+   * @param name name for the user
+   */
+  setRoomName(room, name) {
+    this.namedDevices[room] = name;
+    this.namedDevices[`node:${room}`] = name;
+  }
+  /**
+   * Value of a panel for a running calibration.
+   *
+   * @param device device id
+   * @param room cleaned room id
+   * @param rssi corrected median
+   * @param n number of packets behind it
+   */
+  addCalibrationValue(device, room, rssi, n) {
+    var _a;
+    (_a = this.calibrations[`${this.library.cleandp(device, false, true)}.${room}`]) == null ? void 0 : _a.push({ value: rssi, weight: n });
+  }
+  /**
    * Re-evaluate the room of a device (with hysteresis) and write device/room states on change.
    *
    * @param device cleaned device id below devices.
@@ -547,7 +617,7 @@ class Espresense extends utils.Adapter {
       readings.push({
         room: room2,
         distance: reading.distance,
-        ts: reading.ts + this.restartBonus(room2, reading.ts),
+        ts: reading.ts + this.readingBonus(room2, reading.ts, this.roomOptions.staleMs),
         maxDistance: max && typeof max.val === "number" ? max.val : void 0
       });
     }
@@ -587,7 +657,8 @@ class Espresense extends utils.Adapter {
     await this.library.writedp(`devices.${device}.room`, room, import_definition.genericStateObjects.room);
     await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, import_definition.genericStateObjects.roomDistance);
     if (changed) {
-      this.log.debug(`Room ${device}: ${before} -> ${room}`);
+      const details = this.panels ? ` (${readings.map((r) => `${r.room} ${r.distance.toFixed(2)} m, ${Math.max(0, Math.round((Date.now() - r.ts) / 1e3))} s old`).join("; ")})` : "";
+      this.log.debug((0, import_ble_identify.maskIrk)(`Room ${device}: ${before} -> ${room}${details}`));
       for (const r of [before, room]) {
         if (r !== import_room_assignment.NOT_HOME) {
           await this.writeRoomOccupancy(r);
@@ -796,7 +867,7 @@ class Espresense extends utils.Adapter {
     if (!payload.id) {
       payload.id = key;
     }
-    this.log.info(`Set ESPresense config for ${key}: ${JSON.stringify(payload)}`);
+    this.log.info((0, import_ble_identify.maskIrk)(`Set ESPresense config for ${key}: ${JSON.stringify(payload)}`));
     await ((_a = this.mqttClient) == null ? void 0 : _a.publish(`espresense/settings/${key}/config`, JSON.stringify(payload), {
       retain: true
     }));
@@ -827,12 +898,13 @@ class Espresense extends utils.Adapter {
       }
       const absorptionState = this.library.readdb(`rooms.${room}.absorption`);
       const absorption = absorptionState && typeof absorptionState.val === "number" && absorptionState.val > 0 ? absorptionState.val : 2.7;
-      const rssi1m = Math.round((0, import_positioning.median)(samples) + 10 * absorption * Math.log10(2));
+      const middle = (0, import_rssi_filter.weightedMedian)(samples);
+      const rssi1m = Math.round(middle + 10 * absorption * Math.log10(2));
       const rawId = (_b = this.rawDeviceIds[device]) != null ? _b : device;
       const settingsKey = (_c = this.settingsKeyByAlias[rawId]) != null ? _c : rawId;
       const entry = Object.values(this.settingsConfigs).find((e) => e.key === settingsKey);
       this.log.info(
-        `Calibration ${key}: ${samples.length} readings, median rssi ${(0, import_positioning.median)(samples).toFixed(1)} dBm, absorption ${absorption} -> rssi@1m ${rssi1m}`
+        `Calibration ${key}: ${samples.length} readings, median rssi ${middle.toFixed(1)} dBm, absorption ${absorption} -> rssi@1m ${rssi1m}`
       );
       await this.publishDeviceConfig(settingsKey, (_d = entry == null ? void 0 : entry.config) != null ? _d : { id: rawId }, rssi1m);
     }, 45e3);
@@ -889,8 +961,10 @@ class Espresense extends utils.Adapter {
    * @param callback Invoked once teardown is complete; ioBroker waits for it before killing the process.
    */
   onUnload(callback) {
+    var _a;
     try {
       this.unload = true;
+      (_a = this.panels) == null ? void 0 : _a.destroy();
       if (this.mqttClient) {
         this.mqttClient.destroy();
       }
@@ -933,7 +1007,7 @@ class Espresense extends utils.Adapter {
    * @param state The new state object, or null/undefined when the state has been deleted.
    */
   async onStateChange(id, state) {
-    var _a;
+    var _a, _b;
     if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
       if (state.lc !== void 0 && state.lc !== state.ts) {
         return;
@@ -950,6 +1024,9 @@ class Espresense extends utils.Adapter {
     }
     if (state && !state.ack) {
       id = id.replace(`${this.namespace}.`, "");
+      if (await ((_a = this.panels) == null ? void 0 : _a.onRoomState(id, state.val))) {
+        return;
+      }
       const dbEntry = this.library.readdb(id);
       if (dbEntry && dbEntry.obj && dbEntry.obj.common && dbEntry.obj.common.write) {
         const native = dbEntry.obj.native;
@@ -1017,14 +1094,14 @@ class Espresense extends utils.Adapter {
             } else if (led[3].startsWith("color.")) {
               const base = `rooms.${led[1]}.${led[2]}.color`;
               const c = (k) => {
-                var _a2, _b;
-                return Number((_b = (_a2 = this.library.readdb(`${base}.${k}`)) == null ? void 0 : _a2.val) != null ? _b : 0);
+                var _a2, _b2;
+                return Number((_b2 = (_a2 = this.library.readdb(`${base}.${k}`)) == null ? void 0 : _a2.val) != null ? _b2 : 0);
               };
               cmd.color = { r: c("r"), g: c("g"), b: c("b"), [led[3].slice(6)]: Number(val) };
             }
             payload = JSON.stringify(cmd);
           }
-          const key = led ? led[2] : (_a = id.split(".").pop()) != null ? _a : "";
+          const key = led ? led[2] : (_b = id.split(".").pop()) != null ? _b : "";
           const neverRetain = ["restart", "update", "enroll", "cancelEnroll"].includes(key) || /^(output|led)_\d+$/.test(key);
           if (key === "update" && !payload.trim()) {
             this.log.warn(`${id}: empty value ignored (the node would restart without updating)`);
@@ -1045,6 +1122,26 @@ class Espresense extends utils.Adapter {
       }
     }
   }
+  /**
+   * Requests of the panel tab in the admin.
+   *
+   * @param obj message from admin
+   */
+  async onPanelMessage(obj) {
+    let answer;
+    if (obj.command === "panelAccess") {
+      answer = await (0, import_panel_access.fetchPanelAccess)(this, obj.message.instance);
+    } else if (!this.panels) {
+      answer = { error: "panelError_disabled" };
+    } else if (obj.command === "panelRooms") {
+      answer = { native: { panels: this.panels.roomTable } };
+    } else {
+      answer = this.panels.onAdminCommand(obj.command, obj.message);
+    }
+    if (obj.callback) {
+      this.sendTo(obj.from, obj.command, answer, obj.callback);
+    }
+  }
   //If you need to accept messages in your adapter, uncomment the following block and the corresponding line in the constructor.
   /**
    * Some message was sent to this instance over message box. Used by email, pushover, text2speech, ...
@@ -1057,6 +1154,12 @@ class Espresense extends utils.Adapter {
       this.log.debug(`Message: ${JSON.stringify(obj)}`);
       if (obj.command === "suggestPort") {
         this.suggestPort(obj).catch((e) => this.log.warn(`suggestPort: ${e}`));
+        return;
+      }
+      if (["panelAccess", "panelRooms", "panelSearchStart", "panelSearchStop", "panelSearchGet"].includes(
+        obj.command
+      )) {
+        this.onPanelMessage(obj).catch((e) => this.log.warn(`${obj.command}: ${e}`));
         return;
       }
       switch (obj.command) {
