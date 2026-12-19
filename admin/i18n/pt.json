@@ -78,7 +78,7 @@
     "fpSketchEditConfirm": "O esboço está fixado. Alterar agora o tamanho, a posição ou a orientação? Nada é guardado até o fixar novamente.",
     "fpSketchFix": "Fixar",
     "fpSketchHint": "Arraste a imagem para a mover, um canto para alterar o tamanho e a pega redonda para a rodar. A imagem só é guardada quando a fixar.",
-    "fpSketchInvalid": "Esta imagem não pode ser usada. São permitidos PNG, JPG, WebP, GIF e SVG.",
+    "fpSketchInvalid": "Esta imagem não pode ser usada. São permitidos PNG, JPG, WebP, GIF e SVG (max. 8 MB).",
     "fpSketchRemove": "Remover esboço",
     "fpSketchRemoveConfirm": "Remover o esboço da planta e eliminar a imagem? Os nodes e dispositivos não são alterados.",
     "fpSketchReplace": "Escolher outra imagem",
