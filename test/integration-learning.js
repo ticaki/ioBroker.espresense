@@ -421,9 +421,14 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(await ctx.state('devices.phone_tim.roomId')).to.equal(LIVING);
                     expect(await ctx.state('devices.phone_tim.roomName')).to.equal('Living room');
                     const area = 'areas.Haus-second_floor-living_room';
-                    expect(JSON.parse(await ctx.state(`${area}.devices`))).to.deep.equal(['phone_tim']);
-                    expect(await ctx.state(`${area}.occupancy`)).to.equal(1);
-                    expect(await ctx.state('areas.hall.occupancy')).to.equal(0);
+                    // the lists of the rooms are written right after the room of the device
+                    await ctx.until(
+                        async () =>
+                            (await ctx.state(`${area}.devices`)) === '["phone_tim"]' &&
+                            (await ctx.state(`${area}.occupancy`)) === 1 &&
+                            (await ctx.state('areas.hall.occupancy')) === 0,
+                        'lists of the rooms',
+                    );
                     // the other receiver of the same room
                     const { lc } = await full('devices.phone_tim.roomId');
                     PLACES.other = [-75, -85, -88, -50];
