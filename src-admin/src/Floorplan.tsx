@@ -866,7 +866,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 void this.learnCommand('learnSession', { step: 'record', room: point.room });
                             }}
                         >
-                            {t('flRecordAgain')}
+                            {t('flChangePoint')}
                         </Button>
                     )}
                     <Button onClick={close}>{t(learnConfirm === 'point' ? 'fpSketchCancel' : 'fpClose')}</Button>
@@ -885,8 +885,11 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 nodes={nodes}
                 devices={[]}
                 points={learn ? toCanvasPoints(learn, this.tr, this.roomName) : []}
+                // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
-                    canvas.marker || canvas.onMoveMarker ? undefined : id => this.setState({ learnPoint: id })
+                    learn?.recording || learn?.pending || learn?.interrupted || this.state.learnRepeat
+                        ? undefined
+                        : id => this.setState({ learnPoint: id })
                 }
                 measuredBetween={() => undefined}
                 showPairs={false}

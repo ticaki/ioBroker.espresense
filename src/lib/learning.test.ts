@@ -268,11 +268,11 @@ describe('learning', () => {
         expect(JSON.stringify(w.data.points)).to.equal(points);
     });
 
-    it('a learned point cannot be moved, only deleted or recorded again at the same place', () => {
+    it('a learned point is recorded again at the same or another place, or deleted', () => {
         const w = new World();
         w.learnAll();
         const point = w.data.points[2];
-        w.send('learnStart', { replaces: point.id, room: 'bad', x: 99, y: 99 });
+        w.send('learnStart', { replaces: point.id });
         w.stay('flur2', 62);
         expect(w.data.points).to.deep.include(point);
         w.send('learnAccept');
@@ -280,8 +280,29 @@ describe('learning', () => {
         expect(again).to.include({ room: point.room, x: point.x, y: point.y });
         expect(again.time).to.be.greaterThan(point.time);
         expect(w.data.points).to.have.length(7);
+        w.send('learnStart', { replaces: point.id, x: 7, y: 8 });
+        w.stay('flur2', 62);
+        w.send('learnAccept');
+        expect(w.data.points.find(p => p.id === point.id)).to.include({ room: point.room, x: 7, y: 8 });
+        expect(w.data.points).to.have.length(7);
         w.send('learnPointDelete', { id: point.id });
         expect(w.data.points).to.have.length(6);
+    });
+
+    it('a wrong place is corrected without a new recording, before and after taking the point over', () => {
+        const w = new World();
+        w.learnAll();
+        const point = w.data.points[2];
+        expect(w.send('learnPointMove', { id: point.id, x: 4.321, y: 5 }).error).to.equal(undefined);
+        expect(w.data.points[2]).to.deep.equal({ ...point, x: 4.32, y: 5 });
+        expect(w.send('learnPointMove', { id: 'unknown', x: 1, y: 1 }).error).to.equal('learnError_invalid');
+        expect(w.send('learnPointMove', { id: point.id, x: 'a', y: 1 }).error).to.equal('learnError_invalid');
+        expect(w.data.points[2]).to.include({ x: 4.32, y: 5 });
+        w.send('learnStart', { room: 'flur', x: 1, y: 1 });
+        w.stay('flur2', 62);
+        w.send('learnAccept', { x: 2, y: 3 });
+        expect(w.data.points.at(-1)).to.include({ room: 'flur', x: 2, y: 3 });
+        expect(w.data.points).to.have.length(8);
     });
 
     it('skip reduces the planned points, reset deletes everything', () => {

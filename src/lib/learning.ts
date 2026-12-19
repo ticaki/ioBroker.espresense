@@ -596,7 +596,7 @@ export class Learning {
         } else if (command === 'learnCancel') {
             this.cancel();
         } else if (command === 'learnAccept') {
-            error = this.accept();
+            error = this.accept(msg);
         } else if (command === 'learnDiscard') {
             this.data.pending = undefined;
             this.data.recording = undefined;
@@ -605,6 +605,8 @@ export class Learning {
             error = this.skip(msg);
         } else if (command === 'learnPointDelete') {
             error = this.deletePoint(msg);
+        } else if (command === 'learnPointMove') {
+            error = this.movePoint(msg);
         } else if (command === 'learnReset') {
             this.reset();
         } else if (command === 'learnEnable') {
@@ -1035,6 +1037,46 @@ export class Learning {
         return undefined;
     }
 
+    /**
+     * Place and room of a point. The floor plan knows better than the choice in which room the place lies.
+     *
+     * @param msg x, y and room as chosen by the user
+     * @returns the place or why it cannot be used
+     */
+    private placeOf(msg: Record<string, unknown>): { room: string; x: number; y: number } | LearnError {
+        const x = coordinate(msg.x);
+        const y = coordinate(msg.y);
+        if (x === undefined || y === undefined) {
+            return 'invalid';
+        }
+        const house = this.host.house();
+        const planRoom = house && roomAt(house, [x, y]);
+        const room = (planRoom && this.planRooms()?.find(r => r.id === planRoom.id)?.room) ?? text(msg.room);
+        return this.data.rooms.some(r => r.id === room) ? { room, x, y } : 'noRoom';
+    }
+
+    /**
+     * The user was at another place than marked: the values stay, only the place is corrected.
+     *
+     * @param msg id, x, y
+     * @returns error
+     */
+    private movePoint(msg: Record<string, unknown>): LearnError | undefined {
+        const point = this.data.points.find(p => p.id === msg.id);
+        if (!point) {
+            return 'invalid';
+        }
+        const place = this.placeOf({ ...msg, room: point.room });
+        if (typeof place === 'string') {
+            return place;
+        }
+        this.data.points = this.data.points.map(p => (p === point ? { ...p, ...place } : p));
+        this.host.log.debug(`Learned point ${point.id} moved to ${place.room} [${place.x},${place.y}]`);
+        this.store();
+        this.host.changed();
+        return undefined;
+    }
+
     private enable(enabled: boolean): LearnError | undefined {
         if (enabled && !this.learned) {
             return 'notEnough';
@@ -1078,22 +1120,12 @@ export class Learning {
         if (msg.replaces !== undefined && !old) {
             return 'invalid';
         }
-        // a point that is recorded again stays where it is
-        const x = old ? old.x : coordinate(msg.x);
-        const y = old ? old.y : coordinate(msg.y);
-        let room = old ? old.room : text(msg.room);
-        if (x === undefined || y === undefined) {
-            return 'invalid';
+        // a point that is recorded again stays where it is unless another place is given
+        const chosen = old && msg.x === undefined ? old : this.placeOf(old ? { ...msg, room: old.room } : msg);
+        if (typeof chosen === 'string') {
+            return chosen;
         }
-        const house = old ? undefined : this.host.house();
-        const planRoom = house && roomAt(house, [x, y]);
-        if (planRoom) {
-            // the plan knows in which room the place lies
-            room = this.planRooms()?.find(r => r.id === planRoom.id)?.room ?? room;
-        }
-        if (!this.data.rooms.some(r => r.id === room)) {
-            return 'noRoom';
-        }
+        const { room, x, y } = chosen;
         if (!old && this.data.points.length >= MAX_POINTS) {
             return 'tooMany';
         }
@@ -1144,12 +1176,18 @@ export class Learning {
         );
     }
 
-    private accept(): LearnError | undefined {
+    private accept(msg: Record<string, unknown>): LearnError | undefined {
         const { pending } = this.data;
         if (!pending) {
             return 'nothingPending';
         }
-        const { replaces, ...point } = pending;
+        // the marker may still be corrected before the point is taken over
+        const place = msg.x === undefined ? pending : this.placeOf({ ...msg, room: pending.room });
+        if (typeof place === 'string') {
+            return place;
+        }
+        const { replaces, ...recorded } = pending;
+        const point = { ...recorded, room: place.room, x: place.x, y: place.y };
         this.data.points = [...this.data.points.filter(p => p.id !== replaces && p.id !== point.id), point];
         this.data.pending = undefined;
         this.store();

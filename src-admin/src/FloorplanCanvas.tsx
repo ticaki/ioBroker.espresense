@@ -22,7 +22,7 @@ export interface CanvasDevice {
     distances: Record<string, number>;
 }
 
-/** A learned point. It can be looked at, but never moved: the values belong to this place. */
+/** A learned point. A tap selects it; it is never dragged directly, so it cannot be moved by accident. */
 export interface CanvasPoint {
     id: string;
     x: number;

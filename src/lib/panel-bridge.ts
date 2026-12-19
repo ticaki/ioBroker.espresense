@@ -4,7 +4,8 @@ import { DeviceDirectory } from './ble-identify';
 import { BaseClass } from './library';
 import { PanelConnection } from './panel-mqtt';
 import {
-    defaultPanelOptions, panelReportMs,
+    defaultPanelOptions,
+    panelReportMs,
     defaultPanelSettings,
     PanelManager,
     type PanelSettings,
