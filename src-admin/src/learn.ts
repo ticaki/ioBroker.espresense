@@ -13,6 +13,8 @@ export interface LearnRoom {
     receiver: boolean;
     size: RoomSize;
     target: number;
+    /** room of ioBroker */
+    enumId?: string;
 }
 
 export type Signals = Record<string, { heard: true; rssi: number; sd: number; n: number } | { heard: false }>;
@@ -92,9 +94,15 @@ export interface LearnStatus {
     pending?: LearnPoint & { replaces?: string };
     interrupted?: Place;
     recording?: Place & { remaining: number; total: number; packets: Record<string, number> };
-    receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number }[];
+    receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number; enumId?: string }[];
     live?: LearnLive;
     planRooms?: PlanRoom[];
+}
+
+/** Rooms of ioBroker and the receivers in them, see src/lib/room-enums.ts */
+export interface EnumInfo {
+    rooms: { id: string; name: string; label: string }[];
+    receivers: Record<string, { value: string; chosen: boolean; valid: boolean }>;
 }
 
 export interface LearnCheck {

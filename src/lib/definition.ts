@@ -38,6 +38,9 @@ export const genericStateObjects: {
     positionQuality: ioBroker.StateObject;
     room: ioBroker.StateObject;
     roomDistance: ioBroker.StateObject;
+    roomId: ioBroker.StateObject;
+    roomName: ioBroker.StateObject;
+    areas: ioBroker.FolderObject;
     roomDevices: ioBroker.StateObject;
     roomOccupancy: ioBroker.StateObject;
     home: ioBroker.StateObject;
@@ -138,6 +141,40 @@ export const genericStateObjects: {
             write: false,
         },
         native: { noReset: true },
+    },
+    roomId: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.roomId',
+            type: 'string',
+            role: 'text',
+            def: 'not_home',
+            read: true,
+            write: false,
+        },
+        native: { noReset: true },
+    },
+    roomName: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.roomName',
+            type: 'string',
+            role: 'text',
+            def: '',
+            read: true,
+            write: false,
+        },
+        native: { noReset: true },
+    },
+    areas: {
+        _id: '',
+        type: 'folder',
+        common: {
+            name: 'areas.folder',
+        },
+        native: {},
     },
     roomDistance: {
         _id: '',

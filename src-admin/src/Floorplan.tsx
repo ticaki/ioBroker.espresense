@@ -37,6 +37,7 @@ import {
     ask,
     progress,
     type CalibrationInfo,
+    type EnumInfo,
     type HouseChoice,
     type HouseStatus,
     type LearnCheck,
@@ -48,6 +49,7 @@ import HouseBar from './HouseBar';
 import { placeHouse, roomAt, type House, type HousePlacement } from '../../src/lib/house-plan';
 import LearnWizard, { toCanvasPoints, type LearnCanvas } from './LearnWizard';
 import NumberInput from './NumberInput';
+import RoomSelect from './RoomSelect';
 import SketchBar from './SketchBar';
 import { deleteSketch, loadSketch, normalizePlacement, prepareImage, saveSketch, type Sketch } from './sketch';
 
@@ -86,6 +88,7 @@ interface FloorplanState extends ConfigGenericState {
     houseBusy: boolean;
     /** placement being edited, only stored by "fix" */
     houseDraft?: HousePlacement;
+    enums?: EnumInfo;
     calibrations: CalibrationInfo[];
     /** rooms of NSPanels */
     panelRooms: string[];
@@ -93,7 +96,7 @@ interface FloorplanState extends ConfigGenericState {
 }
 
 const POLL_MS = 1000;
-const NODE_STATES = ['positionsArray', 'status', 'absorption', 'rx_offset_rssi'];
+const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi'];
 const DEVICE_STATES = ['position', 'positionQuality', 'room'];
 
 /** Small colour square, same colour as the node marker / distance circle in the floorplan. */
@@ -212,6 +215,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private async load(): Promise<void> {
         const ns = this.ns;
+        void this.loadEnums();
         if (!this.state.houseDraft) {
             void this.houseCommand('houseGet', { get: true });
         }
@@ -280,6 +284,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private onStateChange = (id: string, state: ioBroker.State | null | undefined): void => {
         this.values[id] = state ? state.val : null;
+        if (id.endsWith('.roomEnum')) {
+            void this.loadEnums();
+        }
         // batch updates: devices may report many times per second
         this.flushTimer ??= setTimeout(() => {
             this.flushTimer = null;
@@ -607,6 +614,24 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         this.setState({ calibrate: { device, room, error } });
     }
 
+    private async loadEnums(): Promise<void> {
+        if (!this.props.alive) {
+            return;
+        }
+        try {
+            const enums = await ask<EnumInfo>(this.socket, this.ns, 'roomEnums', { get: true });
+            if (this.mounted) {
+                this.setState({ enums });
+            }
+        } catch {
+            // the column stays empty
+        }
+    }
+
+    private chooseEnum = (id: string, value: string): void => {
+        void this.write(`rooms.${id}.roomEnum`, value).then(() => setTimeout(() => void this.loadEnums(), 600));
+    };
+
     private houseCommand = async (command: string, data: Record<string, unknown>): Promise<boolean> => {
         if (!this.props.alive) {
             return false;
@@ -901,6 +926,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 roomAtPlace={this.learnRoomAt}
                 repeat={this.state.learnRepeat}
                 planReady={!!this.state.sketch || !!this.shownHouse() || nodes.some(n => n.pos)}
+                enums={this.state.enums}
+                onEnum={this.chooseEnum}
                 busy={this.state.learnBusy}
                 onRepeat={learnRepeat => this.setState({ learnRepeat })}
                 onSession={change => void this.learnCommand('learnSession', change)}
@@ -929,6 +956,11 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     <TableHead>
                         <TableRow>
                             <TableCell>{t('fpNode')}</TableCell>
+                            <TableCell>
+                                <Tooltip title={t('frHint')}>
+                                    <span>{t('frRoom')}</span>
+                                </Tooltip>
+                            </TableCell>
                             <TableCell>x (m)</TableCell>
                             <TableCell>y (m)</TableCell>
                             <TableCell>z (m)</TableCell>
@@ -1016,6 +1048,15 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                             </Button>
                                         )}
                                     </TableCell>
+                                    <TableCell>
+                                        <RoomSelect
+                                            id={n.id}
+                                            enums={this.state.enums}
+                                            disabled={!this.props.alive}
+                                            onChoose={this.chooseEnum}
+                                            t={this.tr}
+                                        />
+                                    </TableCell>
                                     {([0, 1, 2] as const).map(axis => (
                                         <TableCell key={axis}>
                                             <NumberInput
@@ -1051,7 +1092,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         })}
                         {!nodes.length && (
                             <TableRow>
-                                <TableCell colSpan={7}>{t('fpNoNodes')}</TableCell>
+                                <TableCell colSpan={8}>{t('fpNoNodes')}</TableCell>
                             </TableRow>
                         )}
                     </TableBody>

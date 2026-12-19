@@ -35,6 +35,7 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 - [Setup](#setup)
 - [Configuration](#configuration)
 - [Room assignment](#room-assignment)
+- [Rooms of ioBroker](#rooms-of-iobroker)
 - [Coming home](#coming-home)
 - [Position](#position)
 - [Learning rooms and positions](#learning-rooms-and-positions)
@@ -100,7 +101,7 @@ See [Room assignment](#room-assignment).
 
 | Option | Default | Description |
 |---|---|---|
-| Entry room (`entryRoom`) | empty | Node name at the entrance (e.g. the node next to the front door). Default for all devices; can be overridden per device in the device table. Empty = feature off. |
+| Entry room (`entryRoom`) | empty | Node name at the entrance (e.g. the node next to the front door) or ioBroker room (`enum.rooms.…`). Default for all devices; can be overridden per device in the device table. Empty = feature off. |
 | Door contact (`doorSensorId`) | empty | Optional state of the front door contact. |
 | Away after not seen inside (`presenceLeaveTimeout`) | 15 min | A device that was home and vanished inside (not via the entry) is marked away after this time. |
 | Door check window (`presenceDoorWindow`) | 120 s | After the door closed: time in which the device has to show up in another room to stay home. |
@@ -158,6 +159,31 @@ rooms. Therefore:
 `rooms.<node>.max_distance_ioBroker` limits the range of a node inside the adapter. Unlike ESPresense's own
 `max_distance`, the device is still reported, so the adapter notices when it leaves the range. It also controls the
 legacy `presense` states (see [States](#states)).
+
+## Rooms of ioBroker
+
+Nodes are named after themselves, not necessarily after a room of your ioBroker. Assign every receiver (node or NSPanel) to a
+room from `enum.rooms.*`; the assignment then identifies the room, whatever the receiver is called.
+
+- **Where:** in the admin in the table of the *Floorplan* tab and, for panels, in the tab *NSPanels*, or directly in the state
+  `rooms.<receiver>.roomEnum` (full id, e.g. `enum.rooms.living_room`; the state offers all rooms for selection). It is the same
+  value and takes effect at once. An id that does not exist is refused and the old value is written back. Empty = no room.
+- **Filled automatically** until you choose something: from the room in which the object `espresense.<n>.rooms.<receiver>` is a
+  member, otherwise from the room linked in the [floor plan of 3D Home](#floor-plan-from-3d-home). The rooms of ioBroker are never changed.
+- **Result per device:** `devices.<id>.roomId` and `devices.<id>.roomName` (in the language of the system). **Recommended for new
+  scripts**; `devices.<id>.room` stays as it was and contains the id of the receiver or learned room.
+- **Several receivers in one room** count as one room: the nearest one speaks for the room, and a change between them is no change
+  of the room. `areas.<room>.devices` and `areas.<room>.occupancy` list the devices per ioBroker room.
+- Learned rooms without receiver have the same selection. Points already learned stay valid.
+- Renaming a room changes `roomName` at once. If a room is deleted, the assignment is shown as invalid and logged once.
+
+| `room` | `roomId` | `roomName` |
+|---|---|---|
+| receiver with ioBroker room | `enum.rooms.…` | name of the ioBroker room |
+| receiver or learned room without one | empty | name of the receiver or learned room |
+| `not_home` | `not_home` | empty |
+
+Without any assignment everything works as before.
 
 ## Coming home
 
@@ -258,7 +284,7 @@ How it works:
 - Whether a device is there at all (`not_home`) is still decided by the distances and `max_distance_ioBroker`.
 
 `positionQuality` then is the **expected error in metres** (1 = about one metre, the smallest value); without learned points it
-remains the residual of the fit. A room without receiver only has `rooms.<id>.devices` and `rooms.<id>.occupancy`,
+remains the residual of the fit. A room without receiver only has `rooms.<id>.roomEnum`, `rooms.<id>.devices` and `rooms.<id>.occupancy`,
 `devices.<id>.roomDistance` is empty there. It can also be the entry room (enter its name). On log level *debug* every position
 is explained with signals, best rooms and the points used.
 
@@ -413,6 +439,8 @@ replaced.
 |---|---|---|---|---|
 | `presense` | boolean | | – | `true` while at least one node reports the device (within `max_distance_ioBroker` if set); reset to `false` after unseenTime. Role `indicator.reachable`, kept for compatibility — use `room` / `home` for new setups. |
 | `room` | string | | – | Current room (node name) or `not_home` |
+| `roomId` | string | | – | Current [ioBroker room](#rooms-of-iobroker) (`enum.rooms.…`), `not_home`, or empty if the room has none. Recommended |
+| `roomName` | string | | – | Name of the current room in the language of the system; empty if `not_home`. Recommended |
 | `roomDistance` | number | m | – | Distance to the node of the current room (updated on room change or change >= 0.2 m) |
 | `home` | boolean | | – | Coming-home presence (only with an entry room) |
 | `presenceEvent` | string | | – | Last presence event: `arrived` or `left` (only with an entry room) |
@@ -444,6 +472,7 @@ replaced.
 | `restart` | boolean (button) | | yes | Restart the node |
 | `positionsArray` | array (JSON) | m | yes | Node coordinates `[x,y,z]` for the position calculation (adapter only) |
 | `max_distance_ioBroker` | number | m | yes | Range limit inside the adapter for room assignment and `presense`; `-1` = off (adapter only) |
+| `roomEnum` | string | | yes | [ioBroker room](#rooms-of-iobroker) of this receiver (`enum.rooms.…`), empty = none (adapter only) |
 | `devices` | array (JSON) | | – | Ids of the devices currently in this room |
 | `occupancy` | number | | – | Number of devices in this room |
 | `absorption` | number | | yes | See [Node settings](#node-settings) |
@@ -475,7 +504,12 @@ replaced.
 | `motion`, `switch`, `button`, `button_1`, `*_timeout` | | | – | ESPresense v4 only (v5 uses `input_<n>`) |
 | `telemetry.*` | | | – | Node telemetry: `ip`, `uptime`, `firm`, `rssi`, `ver`, `count`, `adverts`, `seen`, `reported`, `freeHeap`, `maxHeap`, `scanStack`, `loopStack`, `bleStack` |
 
-A [learned room](#learning-rooms-and-positions) without receiver only has `devices` and `occupancy`.
+A [learned room](#learning-rooms-and-positions) without receiver only has `roomEnum`, `devices` and `occupancy`.
+
+### `areas.<room>.*`
+
+One channel per [ioBroker room](#rooms-of-iobroker) in use, dots of nested ids are replaced by `-`: `devices` (JSON array) and
+`occupancy` (number) of all its receivers together.
 
 ### `settings.<id>.config.*`
 
@@ -543,6 +577,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
 - (ticaki) Floorplan: zoom with two fingers and buttons
 - (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, number of points and good places for learning come from it
+- (ticaki) Receivers can be assigned to rooms of ioBroker (`rooms.<receiver>.roomEnum`, also in the admin); new states `devices.<id>.roomId` and `devices.<id>.roomName`, devices per room below `areas.*`; several receivers in one room count as one room
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required

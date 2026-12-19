@@ -163,6 +163,7 @@ function readHouse(raw, planId, floorId) {
       name: typeof room.name === "string" && room.name.trim() ? room.name.trim().slice(0, 100) : id,
       points,
       area: polygonArea(points),
+      ...typeof room.area_id === "string" && room.area_id.startsWith("enum.rooms.") ? { enumId: room.area_id.slice(0, 200) } : {},
       thickness: points.map(
         (_p, i) => typeof thickness[i] === "number" ? num(thickness[i], "wall_thickness", 0, 2) : void 0
       ),
@@ -193,7 +194,7 @@ function readHouse(raw, planId, floorId) {
     (f) => obstacleOf(record(f, "furniture"))
   );
   return normalize({
-    rooms: rooms.map(({ id, name, points, area }) => ({ id, name, points, area })),
+    rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
     walls,
     openings: openings.filter((o) => o !== void 0),
     obstacles

@@ -27,6 +27,7 @@ class World {
     byDistance = 'schlafen';
     offline = new Set<string>();
     house: House | undefined;
+    enums: Record<string, string> = {};
     positions: Record<string, [number, number]> = {};
     private timers: { at: number; run: () => void }[] = [];
     tracker!: SignalTracker;
@@ -60,6 +61,8 @@ class World {
                 removeRoom: room => this.removed.push(room.id),
                 roomByDistance: () => this.byDistance,
                 house: () => this.house,
+                enumOf: id => this.enums[id],
+                assign: (id, enumId) => !!(this.enums[id] = enumId),
                 receivers: () => RECEIVERS.map(id => ({ id, name: id, position: this.positions[id] })),
                 changed: () => {},
             },
@@ -390,6 +393,59 @@ describe('learning', () => {
             const { estimate } = w.learning.decide('phone', 'flur')!;
             expect(roomAt(w.house, [estimate!.x, estimate!.y])?.id).to.equal('a');
         }
+    });
+
+    it('two receivers in one ioBroker room are learned as one room, stored points stay valid', () => {
+        const w = new World();
+        for (const id of ['kueche', 'flur', 'wohnen']) {
+            w.send('learnRoomSave', { id, name: id, target: 2 });
+        }
+        w.record('kueche', 'kueche', 10, 10);
+        w.record('flur', 'flur', 5, 5);
+        w.record('flur2', 'wohnen', 5, 7);
+        w.send('learnEnable', { enabled: true });
+        const points = JSON.stringify(w.data.points);
+        // the user says later that both receivers hang in the same room
+        w.enums = { flur: 'enum.rooms.hall', wohnen: 'enum.rooms.hall', schlafen: 'enum.rooms.hall' };
+        w.learning.houseChanged();
+        w.stay('flur2', 40);
+        expect(w.room()).to.equal('flur');
+        w.stay('flur', 40);
+        expect(w.room()).to.equal('flur');
+        w.send('learnSession', { step: 'check' });
+        expect(JSON.stringify(w.data.points)).to.equal(points);
+        // the third receiver of the room cannot be learned again
+        expect(w.send('learnRoomSave', { id: 'schlafen' }).error).to.equal('learnError_roomExists');
+        expect(w.send('learnRoomSave', { name: 'Diele', enumId: 'enum.rooms.hall' }).error).to.equal(
+            'learnError_roomExists',
+        );
+        w.send('learnRoomSave', { name: 'Bad', enumId: 'enum.rooms.bath' });
+        expect(w.enums.Bad).to.equal('enum.rooms.bath');
+    });
+
+    it('home3d knows the ioBroker room: it connects learned rooms and receivers', () => {
+        const w = new World();
+        w.learnAll();
+        const plan = testPlan();
+        const rooms = plan.plans.main.building.floors[0].rooms;
+        rooms[3].name = 'Raum 4';
+        rooms[3].area_id = 'enum.rooms.Haus.bath';
+        rooms[0].area_id = 'not an enum';
+        w.house = placeHouse(readHouse(plan, 'main', 'eg'), { x: 100, y: 0, turns: 0 });
+        expect(w.house.rooms.map(r => r.enumId)).to.deep.equal([
+            undefined,
+            undefined,
+            undefined,
+            'enum.rooms.Haus.bath',
+            undefined,
+        ]);
+        w.positions = { wohnen: [105, 1] };
+        expect(w.learning.planEnumOf('wohnen')).to.equal('enum.rooms.Haus.bath');
+        expect(w.learning.planEnumOf('flur')).to.equal(undefined);
+        w.enums = { Gaeste_Bad: 'enum.rooms.Haus.bath' };
+        w.learning.houseChanged();
+        expect(w.data.rooms.find(r => r.id === 'Gaeste_Bad')?.planRoom).to.equal('r4');
+        expect(w.send('learnGet').planRooms[3].room).to.equal('Gaeste_Bad');
     });
 
     it('unusable stored data is dropped', () => {

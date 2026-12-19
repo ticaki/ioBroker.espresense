@@ -7,7 +7,15 @@
 
 export type Point = [number, number];
 
-export type HouseRoom = { id: string; name: string; points: Point[]; /** m² */ area: number };
+export type HouseRoom = {
+    id: string;
+    name: string;
+    points: Point[];
+    /** m² */
+    area: number;
+    /** room of ioBroker (enum.rooms.*), if one is linked in home3d */
+    enumId?: string;
+};
 
 export type HouseWall = {
     a: Point;
@@ -247,6 +255,9 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
             name: typeof room.name === 'string' && room.name.trim() ? room.name.trim().slice(0, 100) : id,
             points,
             area: polygonArea(points),
+            ...(typeof room.area_id === 'string' && room.area_id.startsWith('enum.rooms.')
+                ? { enumId: room.area_id.slice(0, 200) }
+                : {}),
             thickness: points.map((_p, i) =>
                 typeof thickness[i] === 'number' ? num(thickness[i], 'wall_thickness', 0, 2) : undefined,
             ),
@@ -277,7 +288,7 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
         obstacleOf(record(f, 'furniture')),
     );
     return normalize({
-        rooms: rooms.map(({ id, name, points, area }) => ({ id, name, points, area })),
+        rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
         walls,
         openings: openings.filter(o => o !== undefined),
         obstacles,

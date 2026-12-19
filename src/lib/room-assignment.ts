@@ -42,6 +42,15 @@ export const defaultRoomAssignmentOptions: RoomAssignmentOptions = {
     staleMs: 30_000,
 };
 
+function isValid(r: RoomReading, options: RoomAssignmentOptions, now: number): boolean {
+    return (
+        Number.isFinite(r.distance) &&
+        r.distance >= 0 &&
+        now - r.ts <= options.staleMs &&
+        (r.maxDistance === undefined || r.maxDistance < 0 || r.distance <= r.maxDistance)
+    );
+}
+
 /**
  * Tracks the current room of one device.
  */
@@ -65,13 +74,7 @@ export class RoomAssignment {
      * @returns the (possibly unchanged) room
      */
     update(readings: RoomReading[], now: number = Date.now()): RoomState {
-        const valid = readings.filter(
-            r =>
-                Number.isFinite(r.distance) &&
-                r.distance >= 0 &&
-                now - r.ts <= this.options.staleMs &&
-                (r.maxDistance === undefined || r.maxDistance < 0 || r.distance <= r.maxDistance),
-        );
+        const valid = readings.filter(r => isValid(r, this.options, now));
         valid.sort((a, b) => a.distance - b.distance);
         const best = valid[0];
         const currentReading = valid.find(r => r.room === this.current);
@@ -113,5 +116,57 @@ export class RoomAssignment {
         this.current = room;
         this.candidate = null;
         return { room, distance, changed };
+    }
+}
+
+/**
+ * Several receivers can hang in the same room. First the room is decided with the nearest receiver of each one, then the
+ * receiver inside the room. A change of the receiver inside a room therefore never counts as a change of the room. If
+ * every receiver has a room of its own, the result is the same as that of RoomAssignment.
+ */
+export class GroupedRoomAssignment {
+    private readonly groups: RoomAssignment;
+    private members: { group: string; assignment: RoomAssignment } | undefined;
+
+    constructor(private options: RoomAssignmentOptions = defaultRoomAssignmentOptions) {
+        this.groups = new RoomAssignment(options);
+    }
+
+    /** The current receiver or NOT_HOME. */
+    get room(): string {
+        return this.members?.assignment.room ?? NOT_HOME;
+    }
+
+    /**
+     * Evaluate the latest readings of all receivers for this device.
+     *
+     * @param readings latest reading per receiver
+     * @param groupOf room of a receiver
+     * @param now current time in ms
+     * @returns the (possibly unchanged) receiver
+     */
+    update(readings: RoomReading[], groupOf: (room: string) => string, now: number = Date.now()): RoomState {
+        const nearest = new Map<string, RoomReading>();
+        for (const reading of readings) {
+            const group = groupOf(reading.room);
+            const best = nearest.get(group);
+            if (isValid(reading, this.options, now) && (!best || reading.distance < best.distance)) {
+                nearest.set(group, { ...reading, room: group });
+            }
+        }
+        const before = this.room;
+        const { room: group } = this.groups.update([...nearest.values()], now);
+        if (group === NOT_HOME) {
+            this.members = undefined;
+            return { room: NOT_HOME, distance: null, changed: before !== NOT_HOME };
+        }
+        if (this.members?.group !== group) {
+            this.members = { group, assignment: new RoomAssignment(this.options) };
+        }
+        const { room, distance } = this.members.assignment.update(
+            readings.filter(r => groupOf(r.room) === group),
+            now,
+        );
+        return { room, distance, changed: room !== before };
     }
 }

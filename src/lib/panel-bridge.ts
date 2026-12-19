@@ -279,7 +279,9 @@ export class PanelBridge extends BaseClass {
         });
         if (before && before !== room) {
             await this.moveRoom(before, room);
+            this.adapter.roomEnums.rename(before, room);
         }
+        this.adapter.roomEnums.register(room);
         const settings = { ...defaultPanelSettings };
         for (const { state, key } of ROOM_SETTINGS) {
             // read the state itself: the library does not keep the value 0 over a restart
@@ -401,7 +403,7 @@ export class PanelBridge extends BaseClass {
             return false;
         }
         const state = rest.join('.');
-        if (state === 'positionsArray' || state === 'max_distance_ioBroker') {
+        if (state === 'roomEnum' || state === 'positionsArray' || state === 'max_distance_ioBroker') {
             return false;
         }
         const setting = ROOM_SETTINGS.find(s => s.state === state);
