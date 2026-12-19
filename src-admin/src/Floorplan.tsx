@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { ConfigGeneric, type ConfigGenericProps, type ConfigGenericState } from '@iobroker/json-config';
 import {
     Alert,
@@ -14,7 +14,6 @@ import {
     TableCell,
     TableHead,
     TableRow,
-    TextField,
     Tooltip,
     Typography,
 } from '@mui/material';
@@ -29,6 +28,9 @@ import {
     roundCm,
     type Vec3,
 } from './geometry';
+import NumberInput from './NumberInput';
+import SketchBar from './SketchBar';
+import { deleteSketch, loadSketch, normalizePlacement, prepareImage, saveSketch, type Sketch } from './sketch';
 
 interface FloorplanState extends ConfigGenericState {
     /** bumped whenever cached state values changed, to re-render */
@@ -41,51 +43,16 @@ interface FloorplanState extends ConfigGenericState {
     showAllDevices: boolean;
     showPairs: boolean;
     error?: string;
+    /** stored background sketch, always fixed */
+    sketch?: Sketch;
+    /** copy being edited, only stored by "fix" */
+    sketchDraft?: Sketch;
+    sketchVisible: boolean;
+    sketchBusy: boolean;
 }
 
 const NODE_STATES = ['positionsArray', 'status', 'absorption', 'rx_offset_rssi'];
 const DEVICE_STATES = ['position', 'positionQuality', 'room'];
-
-/** Number input that only commits on blur/Enter, so typing is not disturbed by live updates. */
-function NumberInput(props: {
-    value: number | undefined;
-    onCommit: (v: number) => void;
-    width?: number;
-    step?: number;
-    testId?: string;
-}): React.JSX.Element {
-    const [draft, setDraft] = React.useState<string | null>(null);
-    const shown = draft ?? (props.value === undefined ? '' : String(props.value));
-    const commit = (): void => {
-        if (draft === null) {
-            return;
-        }
-        const n = Number(draft.replace(',', '.'));
-        if (draft.trim() !== '' && Number.isFinite(n) && n !== props.value) {
-            props.onCommit(n);
-        }
-        setDraft(null);
-    };
-    return (
-        <TextField
-            variant="standard"
-            size="small"
-            value={shown}
-            onChange={e => setDraft(e.target.value)}
-            onBlur={commit}
-            onKeyDown={e => {
-                if (e.key === 'Enter') {
-                    commit();
-                } else if (e.key === 'Escape') {
-                    setDraft(null);
-                }
-            }}
-            slotProps={{
-                htmlInput: { inputMode: 'decimal', 'data-testid': props.testId, style: { width: props.width ?? 56 } },
-            }}
-        />
-    );
-}
 
 /** Small colour square, same colour as the node marker / distance circle in the floorplan. */
 function NodeSwatch(props: { index: number }): React.JSX.Element {
@@ -105,6 +72,11 @@ function NodeSwatch(props: { index: number }): React.JSX.Element {
     );
 }
 
+/** Middle of the range, a default for an empty plan. */
+function center(values: number[]): number {
+    return values.length ? (Math.min(...values) + Math.max(...values)) / 2 : 2.5;
+}
+
 export default class Floorplan extends ConfigGeneric<ConfigGenericProps, FloorplanState> {
     private values: Record<string, ioBroker.StateValue> = {};
     private flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -121,6 +93,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             deviceNames: {},
             showAllDevices: false,
             showPairs: true,
+            sketchVisible: true,
+            sketchBusy: false,
         };
     }
 
@@ -174,6 +148,16 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private async load(): Promise<void> {
         const ns = this.ns;
+        // before the nodes, so that the first "show all" knows the sketch; a broken sketch must not hide the plan
+        let sketchError: string | undefined;
+        try {
+            const sketch = await loadSketch(this.socket, ns);
+            if (this.mounted) {
+                this.setState({ sketch });
+            }
+        } catch (e) {
+            sketchError = `${this.getText('fpSketch')}: ${String(e)}`;
+        }
         try {
             const [roomObjs, deviceObjs] = await Promise.all([
                 this.socket.getObjectViewSystem('device', `${ns}.rooms.`, `${ns}.rooms.\u9999`),
@@ -211,7 +195,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             }
             this.subscribed = patterns;
             await this.socket.subscribeState(patterns, this.onStateChange);
-            this.setState({ nodeNames, deviceNames, revision: this.state.revision + 1, error: undefined });
+            this.setState({ nodeNames, deviceNames, revision: this.state.revision + 1, error: sketchError });
             if (this.state.selectedDevice) {
                 await this.selectDevice(this.state.selectedDevice);
             }
@@ -270,6 +254,72 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             this.setState({ error: `${full}: ${String(e)}` });
         }
     }
+
+    private editSketch = async (file: File): Promise<void> => {
+        this.setState({ sketchBusy: true });
+        try {
+            const image = await prepareImage(file);
+            const old = this.state.sketchDraft;
+            const nodes = this.nodes().filter(n => n.pos);
+            this.setState({
+                error: undefined,
+                sketchDraft: {
+                    // another image for the same place keeps the placement
+                    ...(old ?? {
+                        x: center(nodes.map(n => n.pos![0])),
+                        y: center(nodes.map(n => n.pos![1])),
+                        width: 10,
+                        rotation: 0,
+                        opacity: 0.5,
+                    }),
+                    ...image,
+                    file: undefined,
+                },
+            });
+        } catch (e) {
+            this.setState({ error: `${this.getText('fpSketchInvalid')} (${String(e)})` });
+        }
+        this.setState({ sketchBusy: false });
+    };
+
+    private changeSketch = (change: Partial<Sketch>): void => {
+        this.setState(state =>
+            state.sketchDraft
+                ? {
+                      sketchDraft: {
+                          ...state.sketchDraft,
+                          ...normalizePlacement({ ...state.sketchDraft, ...change }),
+                      },
+                  }
+                : null,
+        );
+    };
+
+    private fixSketch = async (): Promise<void> => {
+        const { sketch, sketchDraft } = this.state;
+        if (!sketchDraft) {
+            return;
+        }
+        this.setState({ sketchBusy: true });
+        try {
+            const saved = await saveSketch(this.socket, this.ns, sketchDraft, sketch?.file);
+            this.setState({ sketch: saved, sketchDraft: undefined, sketchVisible: true, error: undefined });
+        } catch (e) {
+            this.setState({ error: `${this.getText('fpSketch')}: ${String(e)}` });
+        }
+        this.setState({ sketchBusy: false });
+    };
+
+    private removeSketch = async (): Promise<void> => {
+        this.setState({ sketchBusy: true });
+        try {
+            await deleteSketch(this.socket, this.ns, this.state.sketch?.file);
+            this.setState({ sketch: undefined, sketchDraft: undefined, error: undefined });
+        } catch (e) {
+            this.setState({ error: `${this.getText('fpSketch')}: ${String(e)}` });
+        }
+        this.setState({ sketchBusy: false });
+    };
 
     private writePosition(node: string, pos: Vec3): void {
         void this.write(`rooms.${node}.positionsArray`, formatPosition(pos));
@@ -655,7 +705,23 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
                     </Box>
                 </Box>
+                <SketchBar
+                    sketch={this.state.sketch}
+                    draft={this.state.sketchDraft}
+                    visible={this.state.sketchVisible}
+                    busy={this.state.sketchBusy}
+                    onVisible={sketchVisible => this.setState({ sketchVisible })}
+                    onFile={file => void this.editSketch(file)}
+                    onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
+                    onChange={this.changeSketch}
+                    onFix={() => void this.fixSketch()}
+                    onCancel={() => this.setState({ sketchDraft: undefined })}
+                    onRemove={() => void this.removeSketch()}
+                    t={t}
+                />
                 <FloorplanCanvas
+                    sketch={this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)}
+                    onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
                     nodes={nodes}
                     devices={devices}
                     measuredBetween={this.measuredBetween}
