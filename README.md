@@ -85,7 +85,7 @@ Tip: it is good practice to enroll/name the devices you care about in ESPresense
 | Port (`MQTTServerPort`) | 1883 | Port of the built-in broker (must be free on the ioBroker host) or of the external broker. |
 | User name / Password | – | Credentials of the built-in broker (enter the same in ESPresense) or of the external broker. |
 | Time after a device is displayed as absent (`unseenTime`) | 20 s | Device states that have not been updated for this long are reset (e.g. `presense` → `false`, distances → `-1`). It also limits how old a distance may be to be used for the position, and the room assignment uses max(unseenTime, 30 s) as its staleness limit. |
-| MQTT handle interval (`MQTTHandleInterval`) | 10 s | Incoming messages are collected for this many seconds; per topic only the newest message is processed. This greatly reduces system load with many devices/nodes but delays updates by up to this time. `0` = process every message immediately. |
+| MQTT handle interval (`MQTTHandleInterval`) | 10 s | Incoming messages are collected for this many seconds; per topic only the newest message is processed. This greatly reduces system load with many devices/nodes but delays updates by up to this time. `0` = process every message immediately. Only used without a tuning profile or with the profile *Custom*. |
 | retained (`retainGlobal`) | off | Setting commands sent to the nodes (`.../set`) are published retained, so nodes (also new ones) get them again after a restart. Only settings you actually write are stored retained. Commands (`restart`, `update`, `enroll`, `cancelEnroll`) and switch states (`output_<n>`, `led_<n>`) are never retained. Retained `/set` messages already on the broker are **not** cleared by the adapter: an empty retained message is delivered to the nodes and would reset that setting (or restart the node). Clear them with an MQTT tool if needed. |
 
 ### Room assignment
@@ -113,7 +113,7 @@ See [Coming home](#coming-home).
 
 | Option | Default | Description |
 |---|---|---|
-| Profile for all ESPresense nodes (`nodeTuning`) | not managed | Sends report rate and RSSI smoothing to **all** nodes on adapter start, retained on `espresense/rooms/*/<key>/set` so rebooting and new nodes get it too. Profiles: *Firmware default* (`skip_ms` 5000 / `rssi_window_ms` 15000 / `skip_distance` 0.5 — clears the values set by the adapter), *Balanced* (3000 / 8000 / 0.5), *Fast* (2000 / 5000 / 0.3, about 2.5x more MQTT messages), *Custom*. |
+| Profile for nodes, NSPanels and adapter (`nodeTuning`) | Balanced (new instances) | How quickly positions follow: report rate, RSSI smoothing, minimum change and the collecting interval of the adapter. Sent on adapter start to all nodes (retained on `espresense/rooms/*/<key>/set`, so rebooting and new nodes get it too) and to the NSPanels. *Calm* (5 s / 15 s / 0.5 m / 10 s; values of the node firmware, removes the values set by the adapter), *Balanced* (3 s / 8 s / 0.5 m / 3 s), *Fast* (2 s / 5 s / 0.3 m / 1 s), *Custom*, *not managed*: nothing is sent, NSPanels and collecting interval have their own settings. |
 | `nodeSkipMs`, `nodeRssiWindowMs`, `nodeSkipDistance` | 3000 / 8000 / 0.5 | Values for the *Custom* profile |
 
 How fast positions and rooms react depends mostly on the nodes: they smooth the RSSI over `rssi_window_ms` and report a
@@ -599,7 +599,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
 - (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
-- (ticaki) The report rate of the profile "node tuning" also applies to the NSPanels
+- (ticaki) The tuning profile now covers nodes, NSPanels and the collecting interval of the adapter (with a profile the setting "MQTT handle interval" is only used for "Custom"); new instances start with "Balanced"
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
 - (ticaki) Learn rooms and positions: guided recording of points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver

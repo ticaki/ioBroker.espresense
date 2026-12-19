@@ -24,6 +24,7 @@ __export(panel_bridge_exports, {
   roomId: () => roomId
 });
 module.exports = __toCommonJS(panel_bridge_exports);
+var import_tuning = require("./tuning");
 var import_definition = require("./definition");
 var import_ble_identify = require("./ble-identify");
 var import_library = require("./library");
@@ -70,7 +71,7 @@ class PanelBridge extends import_library.BaseClass {
   /** last room per panel, also those of earlier runs */
   rooms = /* @__PURE__ */ new Map();
   constructor(adapter) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f;
     super(adapter, "panels");
     const config = adapter.config;
     const requested = /* @__PURE__ */ new Set();
@@ -90,6 +91,7 @@ class PanelBridge extends import_library.BaseClass {
     }
     const positive = (value, def) => Number(value) > 0 ? Number(value) : def;
     const refRssi = Number(config.panelsRefRssi);
+    const tuning = (0, import_tuning.tuningOf)(config);
     const lastEpoch = Number((_b = (_a = this.library.readdb("panels.epoch")) == null ? void 0 : _a.val) != null ? _b : 0);
     this.manager = new import_panel_manager.PanelManager(
       {
@@ -120,10 +122,11 @@ class PanelBridge extends import_library.BaseClass {
         scanner: config.panelsScanner === true,
         selected: new Set(((_c = config.selectedDevices) != null ? _c : []).map((d) => d.id)),
         refRssi: Number.isFinite(refRssi) && refRssi < 0 ? refRssi : import_panel_manager.defaultPanelOptions.refRssi,
-        rssiWindowMs: positive(config.panelsRssiWindowMs, import_panel_manager.defaultPanelOptions.rssiWindowMs),
-        skipMs: positive(config.panelsSkipMs, import_panel_manager.defaultPanelOptions.skipMs),
-        skipDistance: positive(config.panelsSkipDistance, import_panel_manager.defaultPanelOptions.skipDistance),
-        reportMs: (0, import_panel_manager.panelReportMs)(config.nodeTuning, config.nodeSkipMs)
+        // the profile counts for nodes and panels, without one the panels have their own settings
+        rssiWindowMs: positive((_d = tuning == null ? void 0 : tuning.windowMs) != null ? _d : config.panelsRssiWindowMs, import_panel_manager.defaultPanelOptions.rssiWindowMs),
+        skipMs: tuning ? Math.max(tuning.skipMs, 1e3) : positive(config.panelsSkipMs, import_panel_manager.defaultPanelOptions.skipMs),
+        skipDistance: positive((_e = tuning == null ? void 0 : tuning.distance) != null ? _e : config.panelsSkipDistance, import_panel_manager.defaultPanelOptions.skipDistance),
+        reportMs: (0, import_panel_manager.panelReportMs)(tuning == null ? void 0 : tuning.skipMs)
       },
       new import_ble_identify.DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
       Number.isFinite(lastEpoch) ? lastEpoch : 0,
@@ -131,7 +134,7 @@ class PanelBridge extends import_library.BaseClass {
     );
     const panelRooms = new Set([...this.rooms.values()].map((r) => r.toLowerCase()));
     for (const id of Object.keys(this.library.getStates("^rooms\\."))) {
-      const room = (_d = id.split(".")[1]) == null ? void 0 : _d.toLowerCase();
+      const room = (_f = id.split(".")[1]) == null ? void 0 : _f.toLowerCase();
       if (room && !panelRooms.has(room) && !adapter.learning.isStandalone(id.split(".")[1])) {
         this.nodes.add(room);
       }

@@ -468,13 +468,10 @@ describe('panel-manager: epoch and lost messages', () => {
 
 describe('panel-manager: distance and reports', () => {
     it('the panels report as often as the node tuning asks for', async () => {
-        expect(panelReportMs(undefined, 0)).to.equal(1000);
-        expect(panelReportMs('', 3000)).to.equal(1000);
-        expect(panelReportMs('default', 0)).to.equal(5000);
-        expect(panelReportMs('balanced', 0)).to.equal(3000);
-        expect(panelReportMs('fast', 0)).to.equal(2000);
-        expect(panelReportMs('custom', 0)).to.equal(500);
-        expect(panelReportMs('custom', 99_999)).to.equal(10_000);
+        expect(panelReportMs(undefined)).to.equal(1000);
+        expect(panelReportMs(3000)).to.equal(3000);
+        expect(panelReportMs(0)).to.equal(500);
+        expect(panelReportMs(99_999)).to.equal(10_000);
         for (const [reportMs, quiet] of [
             [3000, 3000],
             [5000, 5000],

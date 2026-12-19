@@ -1,3 +1,4 @@
+import { tuningOf } from './tuning';
 import type { Espresense } from '../main';
 import { genericStateObjects, panelStateObjects, statesObjects } from './definition';
 import { DeviceDirectory } from './ble-identify';
@@ -110,6 +111,7 @@ export class PanelBridge extends BaseClass {
         }
         const positive = (value: unknown, def: number): number => (Number(value) > 0 ? Number(value) : def);
         const refRssi = Number(config.panelsRefRssi);
+        const tuning = tuningOf(config);
         const lastEpoch = Number(this.library.readdb('panels.epoch')?.val ?? 0);
         this.manager = new PanelManager(
             {
@@ -133,10 +135,13 @@ export class PanelBridge extends BaseClass {
                 scanner: config.panelsScanner === true,
                 selected: new Set((config.selectedDevices ?? []).map(d => d.id)),
                 refRssi: Number.isFinite(refRssi) && refRssi < 0 ? refRssi : defaultPanelOptions.refRssi,
-                rssiWindowMs: positive(config.panelsRssiWindowMs, defaultPanelOptions.rssiWindowMs),
-                skipMs: positive(config.panelsSkipMs, defaultPanelOptions.skipMs),
-                skipDistance: positive(config.panelsSkipDistance, defaultPanelOptions.skipDistance),
-                reportMs: panelReportMs(config.nodeTuning, config.nodeSkipMs),
+                // the profile counts for nodes and panels, without one the panels have their own settings
+                rssiWindowMs: positive(tuning?.windowMs ?? config.panelsRssiWindowMs, defaultPanelOptions.rssiWindowMs),
+                skipMs: tuning
+                    ? Math.max(tuning.skipMs, 1000)
+                    : positive(config.panelsSkipMs, defaultPanelOptions.skipMs),
+                skipDistance: positive(tuning?.distance ?? config.panelsSkipDistance, defaultPanelOptions.skipDistance),
+                reportMs: panelReportMs(tuning?.skipMs),
             },
             new DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
             Number.isFinite(lastEpoch) ? lastEpoch : 0,

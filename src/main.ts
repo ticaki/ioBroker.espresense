@@ -27,6 +27,7 @@ import { Calibrations, type CalibrationError } from './lib/calibration.js';
 import { Learning, parseLearnData, type LearnData, type LearnRoom } from './lib/learning.js';
 import type { LearnedRoomState } from './lib/learned-room.js';
 import { SignalTracker } from './lib/signal-tracker.js';
+import { nodeSettings, tuningOf } from './lib/tuning.js';
 import { ENUM_ROOMS, RoomEnums, type Assignment } from './lib/room-enums.js';
 import { JsonFile } from './lib/json-file.js';
 import { clampIntoRoom } from './lib/house-plan.js';
@@ -203,7 +204,8 @@ export class Espresense extends utils.Adapter {
 
         // setTimeout caps at 2^31-1 ms (~24.8 days); clamp the validated copy without touching this.config.
         const MAX_TIMEOUT_MS = 2 ** 31 - 1;
-        this.mqttHandleIntervalMs = Math.min(Math.max(0, testIt) * 1000, MAX_TIMEOUT_MS);
+        const handleS = tuningOf(this.config)?.handleS ?? testIt;
+        this.mqttHandleIntervalMs = Math.min(Math.max(0, handleS) * 1000, MAX_TIMEOUT_MS);
 
         testIt = this.config.MQTTUsername;
         if (typeof testIt != 'string') {
@@ -558,7 +560,7 @@ export class Espresense extends utils.Adapter {
     // ---------------------------------------------------------------- learned rooms and positions
 
     private createLearning(): [Learning, SignalTracker] {
-        const windowMs = Number(this.config?.panelsRssiWindowMs);
+        const windowMs = tuningOf(this.config ?? {})?.windowMs ?? Number(this.config?.panelsRssiWindowMs);
         const tracker = new SignalTracker(
             this.roomOptions.staleMs,
             windowMs > 0 ? windowMs : 15_000,
@@ -1471,19 +1473,7 @@ export class Espresense extends utils.Adapter {
         if (!profile || !this.mqttClient) {
             return;
         }
-        const profiles: Record<string, { skip_ms: string; rssi_window_ms: string; skip_distance: string }> = {
-            default: { skip_ms: '', rssi_window_ms: '', skip_distance: '' },
-            balanced: { skip_ms: '3000', rssi_window_ms: '8000', skip_distance: '0.5' },
-            fast: { skip_ms: '2000', rssi_window_ms: '5000', skip_distance: '0.3' },
-            custom: {
-                skip_ms: String(Math.min(Math.max(Math.round(Number(this.config.nodeSkipMs) || 0), 0), 3000000)),
-                rssi_window_ms: String(
-                    Math.min(Math.max(Math.round(Number(this.config.nodeRssiWindowMs) || 15000), 100), 60000),
-                ),
-                skip_distance: String(Math.min(Math.max(Number(this.config.nodeSkipDistance) || 0, 0), 10)),
-            },
-        };
-        const values = profiles[profile];
+        const values = nodeSettings(this.config);
         if (!values) {
             this.log.warn(`Unknown node tuning profile ${profile}`);
             return;

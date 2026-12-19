@@ -45,6 +45,7 @@ var import_panel_bridge = require("./lib/panel-bridge.js");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
 var import_signal_tracker = require("./lib/signal-tracker.js");
+var import_tuning = require("./lib/tuning.js");
 var import_room_enums = require("./lib/room-enums.js");
 var import_json_file = require("./lib/json-file.js");
 var import_house_plan = require("./lib/house-plan.js");
@@ -135,7 +136,7 @@ class Espresense extends utils.Adapter {
    * Is called when databases are connected and adapter received configuration.
    */
   async onReady() {
-    var _a;
+    var _a, _b, _c;
     await this.setState("info.connection", false, true);
     await this.library.init();
     this.log.info(`Starting ${this.name} adapter v${this.version}`);
@@ -195,7 +196,8 @@ class Espresense extends utils.Adapter {
       return;
     }
     const MAX_TIMEOUT_MS = 2 ** 31 - 1;
-    this.mqttHandleIntervalMs = Math.min(Math.max(0, testIt) * 1e3, MAX_TIMEOUT_MS);
+    const handleS = (_b = (_a = (0, import_tuning.tuningOf)(this.config)) == null ? void 0 : _a.handleS) != null ? _b : testIt;
+    this.mqttHandleIntervalMs = Math.min(Math.max(0, handleS) * 1e3, MAX_TIMEOUT_MS);
     testIt = this.config.MQTTUsername;
     if (typeof testIt != "string") {
       this.log.error(`Invalid configuration mqtt username has unexpected value type: ${typeof testIt}`);
@@ -303,7 +305,7 @@ class Espresense extends utils.Adapter {
       this.config.MQTTUsername,
       this.config.MQTTPassword
     );
-    await ((_a = this.panels) == null ? void 0 : _a.start());
+    await ((_c = this.panels) == null ? void 0 : _c.start());
     await this.applyNodeTuning();
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
@@ -515,14 +517,14 @@ class Espresense extends utils.Adapter {
   }
   // ---------------------------------------------------------------- learned rooms and positions
   createLearning() {
-    var _a;
-    const windowMs = Number((_a = this.config) == null ? void 0 : _a.panelsRssiWindowMs);
+    var _a, _b, _c, _d;
+    const windowMs = (_d = (_b = (0, import_tuning.tuningOf)((_a = this.config) != null ? _a : {})) == null ? void 0 : _b.windowMs) != null ? _d : Number((_c = this.config) == null ? void 0 : _c.panelsRssiWindowMs);
     const tracker = new import_signal_tracker.SignalTracker(
       this.roomOptions.staleMs,
       windowMs > 0 ? windowMs : 15e3,
       (room) => {
-        var _a2, _b;
-        return (_b = (_a2 = this.panels) == null ? void 0 : _a2.isScanning(room)) != null ? _b : true;
+        var _a2, _b2;
+        return (_b2 = (_a2 = this.panels) == null ? void 0 : _a2.isScanning(room)) != null ? _b2 : true;
       }
     );
     const learning = new import_learning.Learning(
@@ -560,8 +562,8 @@ class Espresense extends utils.Adapter {
           }
         },
         roomByDistance: (device) => {
-          var _a2, _b;
-          return (_b = (_a2 = this.roomAssignments[device]) == null ? void 0 : _a2.room) != null ? _b : import_room_assignment.NOT_HOME;
+          var _a2, _b2;
+          return (_b2 = (_a2 = this.roomAssignments[device]) == null ? void 0 : _a2.room) != null ? _b2 : import_room_assignment.NOT_HOME;
         },
         changed: () => {
           this.updateAllRooms().catch((e) => this.log.warn(`Room update failed: ${e}`));
@@ -1359,19 +1361,7 @@ class Espresense extends utils.Adapter {
     if (!profile || !this.mqttClient) {
       return;
     }
-    const profiles = {
-      default: { skip_ms: "", rssi_window_ms: "", skip_distance: "" },
-      balanced: { skip_ms: "3000", rssi_window_ms: "8000", skip_distance: "0.5" },
-      fast: { skip_ms: "2000", rssi_window_ms: "5000", skip_distance: "0.3" },
-      custom: {
-        skip_ms: String(Math.min(Math.max(Math.round(Number(this.config.nodeSkipMs) || 0), 0), 3e6)),
-        rssi_window_ms: String(
-          Math.min(Math.max(Math.round(Number(this.config.nodeRssiWindowMs) || 15e3), 100), 6e4)
-        ),
-        skip_distance: String(Math.min(Math.max(Number(this.config.nodeSkipDistance) || 0, 0), 10))
-      }
-    };
-    const values = profiles[profile];
+    const values = (0, import_tuning.nodeSettings)(this.config);
     if (!values) {
       this.log.warn(`Unknown node tuning profile ${profile}`);
       return;

@@ -158,6 +158,7 @@ function panelSuite(suite, name, native, defineTests) {
                     MQTTServerPort: ctx.first.port,
                     MQTTUsername: '',
                     MQTTPassword: '',
+                    nodeTuning: '',
                     MQTTHandleInterval: 1,
                     unseenTime: 10,
                     selectedDevices: [],
@@ -451,6 +452,7 @@ tests.integration(path.join(__dirname, '..'), {
                             MQTTServerPort: broker.port,
                             MQTTUsername: '',
                             MQTTPassword: '',
+                            nodeTuning: '',
                             MQTTHandleInterval: 0,
                         },
                     });

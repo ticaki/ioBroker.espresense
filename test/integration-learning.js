@@ -186,6 +186,7 @@ function learnSuite(suite, name, options, defineTests) {
                     MQTTServerPort: port,
                     MQTTUsername: '',
                     MQTTPassword: '',
+                    nodeTuning: '',
                     MQTTHandleInterval: 2,
                     unseenTime: 10,
                     selectedDevices: [{ id: 'phone:tim', name: 'Tim' }],
@@ -360,7 +361,7 @@ tests.integration(path.join(__dirname, '..'), {
             suite,
             'rooms of ioBroker',
             {
-                native: { entryRoom: 'enum.rooms.hall', MQTTHandleInterval: 0 },
+                native: { entryRoom: 'enum.rooms.hall', MQTTHandleInterval: 0, nodeTuning: '' },
                 prepare: async ctx => {
                     for (const [id, name] of Object.entries(ENUMS)) {
                         // the receiver is already a member of this room

@@ -62,9 +62,8 @@ const defaultPanelOptions = {
   skipDistance: 0.5,
   reportMs: 1e3
 };
-function panelReportMs(profile, customMs) {
-  const ms = { default: 5e3, balanced: 3e3, fast: 2e3, custom: Number(customMs) || 0 }[profile != null ? profile : ""];
-  return ms === void 0 ? defaultPanelOptions.reportMs : Math.min(Math.max(Math.round(ms), 500), 1e4);
+function panelReportMs(skipMs) {
+  return skipMs === void 0 ? defaultPanelOptions.reportMs : Math.min(Math.max(skipMs, 500), 1e4);
 }
 class Panel {
   constructor(mac) {

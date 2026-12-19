@@ -78,15 +78,13 @@ export const defaultPanelOptions: PanelOptions = {
 };
 
 /**
- * Report interval of the panels: the same as for the nodes, if the adapter manages that.
+ * Report interval of the panels, in the range they accept.
  *
- * @param profile configured node tuning
- * @param customMs skip_ms of the profile "custom"
- * @returns interval in ms, in the range the panels accept
+ * @param skipMs report interval of the tuning profile
+ * @returns interval in ms
  */
-export function panelReportMs(profile: string | undefined, customMs: unknown): number {
-    const ms = { default: 5000, balanced: 3000, fast: 2000, custom: Number(customMs) || 0 }[profile ?? ''];
-    return ms === undefined ? defaultPanelOptions.reportMs : Math.min(Math.max(Math.round(ms), 500), 10_000);
+export function panelReportMs(skipMs: number | undefined): number {
+    return skipMs === undefined ? defaultPanelOptions.reportMs : Math.min(Math.max(skipMs, 500), 10_000);
 }
 
 /** Values shown below panels.<mac> */

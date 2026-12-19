@@ -78,17 +78,6 @@
                     "lg": 6,
                     "xl": 6
                 },
-                "MQTTHandleInterval": {
-                    "type": "number",
-                    "default": 10,
-                    "min": 0,
-                    "label": "MQTTHandleInterval",
-                    "xs": 12,
-                    "sm": 12,
-                    "md": 6,
-                    "lg": 6,
-                    "xl": 6
-                },
                 "retainGlobal": {
                     "type": "checkbox",
                     "default": false,
@@ -301,6 +290,19 @@
                     "lg": 4,
                     "xl": 4,
                     "hidden": "data.nodeTuning !== 'custom'"
+                },
+                "MQTTHandleInterval": {
+                    "type": "number",
+                    "default": 10,
+                    "min": 0,
+                    "label": "MQTTHandleInterval",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6,
+                    "hidden": "!!data.nodeTuning && data.nodeTuning !== 'custom'",
+                    "newLine": true
                 },
                 "devices": {
                     "newLine": true,
@@ -734,7 +736,7 @@
                     "min": 3000,
                     "max": 60000,
                     "default": 15000,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!data.panelsEnabled || !!data.nodeTuning",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
@@ -747,7 +749,7 @@
                     "min": 1000,
                     "max": 60000,
                     "default": 5000,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!data.panelsEnabled || !!data.nodeTuning",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
@@ -761,7 +763,7 @@
                     "max": 10,
                     "step": 0.1,
                     "default": 0.5,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!data.panelsEnabled || !!data.nodeTuning",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
