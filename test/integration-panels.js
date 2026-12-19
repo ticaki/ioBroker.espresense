@@ -355,8 +355,8 @@ tests.integration(path.join(__dirname, '..'), {
         );
 
         panelSuite(suite, 'panels: scanner never switched on', { panelsScanner: false }, ctx => {
-            it('listens only and refuses the search', async function () {
-                this.timeout(60000);
+            it('fresh instance: never sends anything below nlui-ble/, refuses the search', async function () {
+                this.timeout(120000);
                 ctx.panels[0].receive('cfg', JSON.stringify({ v: 1, e: 5, on: 1 }));
                 ctx.air = ([kitchen]) => kitchen.advertise(TV, -50, NAME_TV);
                 await ctx.until(
@@ -366,8 +366,20 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await ctx.send('panelSearchStart', { seconds: 10 })).to.deep.equal({
                     error: 'panelError_scannerOff',
                 });
+                await sleep(10000);
+                // occasions on which an active adapter sends cfg: changed devices, new connection
+                await ctx.node.publishAsync('espresense/settings/name:test-tv/config', JSON.stringify({ id: 'tv' }));
+                await sleep(12000);
+                const sent = [...ctx.second.sent];
+                const { port } = ctx.second;
+                await ctx.second.stop();
+                ctx.second = await startBroker(certificate(), port);
+                await ctx.until(() => ctx.second.clients.has('espresense.0_panels'), 'connected again');
                 await sleep(15000);
-                expect(ctx.second.sent).to.deep.equal([]);
+                sent.push(...ctx.second.sent);
+                // the list contains everything this adapter published on the broker of the panels
+                expect(sent).to.deep.equal([]);
+                expect(await ctx.state('panels.epoch')).to.equal(undefined);
                 expect(ctx.panels[0].cfg.e).to.equal(5);
             });
 

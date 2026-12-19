@@ -643,7 +643,6 @@
                 },
                 "panels": {
                     "type": "table",
-                    "label": "panelsRoomsHeader",
                     "newLine": true,
                     "hidden": "!data.panelsEnabled",
                     "items": [
