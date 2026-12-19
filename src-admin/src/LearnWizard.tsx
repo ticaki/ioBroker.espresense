@@ -129,6 +129,14 @@ export default function LearnWizard(props: LearnWizardProps): React.JSX.Element 
             {step === 'record' && <RecordStep {...props} />}
             {step === 'check' && <CheckStep {...props} />}
             {step === 'enable' && <EnableStep {...props} />}
+            {step === 'rooms' && status.rooms.length < status.needed.rooms && (
+                <Alert
+                    severity="warning"
+                    sx={{ mt: 2 }}
+                >
+                    {t('flNeedRooms', { n: status.needed.rooms })}
+                </Alert>
+            )}
             <Box sx={{ display: 'flex', gap: 1, mt: 2 }}>
                 {index > 0 && (
                     <Button
@@ -152,7 +160,7 @@ export default function LearnWizard(props: LearnWizardProps): React.JSX.Element 
                         onClick={() => go(LEARN_STEPS[index + 1])}
                         data-testid="learn-next"
                     >
-                        {t('flNext')}
+                        {t(step === 'rooms' ? 'flNextRecord' : 'flNext')}
                     </Button>
                 ) : (
                     <Button
@@ -301,6 +309,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
     const { total, done } = progress(status);
     return (
         <>
+            <Typography sx={{ mb: 1 }}>{t('flPointMeaning')}</Typography>
             <Typography>{t('flRoomsText')}</Typography>
             {planRooms.length > 0 && (
                 <Box sx={{ my: 1 }}>
@@ -538,7 +547,14 @@ function RoomCard(props: {
                 </Button>
             </Box>
             <Box sx={{ mt: 1 }}>{props.enumSelect}</Box>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 1 }}>
+            <Typography
+                variant="caption"
+                component="div"
+                sx={{ mt: 1 }}
+            >
+                {t('flRoomSize')}
+            </Typography>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                 <ToggleButtonGroup
                     exclusive
                     value={room.size}
