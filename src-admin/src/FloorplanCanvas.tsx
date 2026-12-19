@@ -22,7 +22,7 @@ export interface CanvasDevice {
     distances: Record<string, number>;
 }
 
-/** A learned point. A tap selects it; it is never dragged directly, so it cannot be moved by accident. */
+/** A learned point. A tap selects it, dragging moves it if that is allowed. */
 export interface CanvasPoint {
     id: string;
     x: number;
@@ -34,6 +34,8 @@ export interface CanvasPoint {
 export interface FloorplanCanvasProps {
     points?: CanvasPoint[];
     onSelectPoint?: (id: string) => void;
+    /** set = a learned point can be dragged to another place */
+    onMovePoint?: (id: string, x: number, y: number) => void;
     /** floor plan of home3d, already placed */
     house?: House;
     /** set = the plan is being placed; called with the distance to its place at the start of the movement */
@@ -79,6 +81,19 @@ type Interaction =
     | { kind: 'pinch'; distance: number; mx: number; my: number; view: View }
     | { kind: 'house'; pointerId: number; sx: number; sy: number }
     | { kind: 'marker'; pointerId: number; dx: number; dy: number }
+    | {
+          kind: 'point';
+          pointerId: number;
+          id: string;
+          sx: number;
+          sy: number;
+          /** from the finger to the point */
+          dx: number;
+          dy: number;
+          moved: boolean;
+          x: number;
+          y: number;
+      }
     | { kind: 'pan'; pointerId: number; sx: number; sy: number; view: View; moved: boolean }
     | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number }
     | {
@@ -245,6 +260,28 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         setInteraction({ kind: 'marker', pointerId: e.pointerId, dx: mx - sx, dy: my - sy });
     };
 
+    const onPointDown = (e: React.PointerEvent, p: CanvasPoint): void => {
+        if (e.button !== 0) {
+            return;
+        }
+        e.stopPropagation();
+        const [sx, sy] = localPoint(e);
+        const [px, py] = toScreen(p.x, p.y);
+        svgRef.current?.setPointerCapture(e.pointerId);
+        setInteraction({
+            kind: 'point',
+            pointerId: e.pointerId,
+            id: p.id,
+            sx,
+            sy,
+            dx: px - sx,
+            dy: py - sy,
+            moved: false,
+            x: p.x,
+            y: p.y,
+        });
+    };
+
     const onBackgroundDown = (e: React.PointerEvent): void => {
         if (e.button !== 0) {
             return;
@@ -327,6 +364,11 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 oy: interaction.view.oy + sy - interaction.sy,
             });
             setInteraction({ ...interaction, moved });
+        } else if (interaction.kind === 'point') {
+            if (moved && props.onMovePoint) {
+                const [x, y] = toWorld(sx + interaction.dx, sy + interaction.dy);
+                setInteraction({ ...interaction, moved, x: roundCm(x), y: roundCm(y) });
+            }
         } else if (interaction.kind === 'sketch') {
             if (moved && sketch) {
                 const { start, grip } = interaction;
@@ -362,6 +404,14 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 props.onMoveNode(interaction.id, interaction.x, interaction.y);
             }
             props.onSelectNode(interaction.id);
+        } else if (interaction.kind === 'point') {
+            if (interaction.moved) {
+                props.onMovePoint?.(interaction.id, interaction.x, interaction.y);
+            } else {
+                // the browser still sends the click of this tap: it must not hit the dialog that opens here
+                const { id } = interaction;
+                setTimeout(() => props.onSelectPoint?.(id), 80);
+            }
         } else if (interaction.kind === 'pan' && !interaction.moved) {
             const [sx, sy] = localPoint(e);
             const [x, y] = toWorld(sx, sy);
@@ -809,21 +859,22 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     // ---- learned points and the place of the next recording ----
     const pointEls = (props.points ?? []).map(p => {
-        const [x, y] = toScreen(p.x, p.y);
+        const held = interaction?.kind === 'point' && interaction.id === p.id ? interaction : undefined;
+        const [x, y] = held ? toScreen(held.x, held.y) : toScreen(p.x, p.y);
         return (
             <g
                 key={`lp_${p.id}`}
                 data-point={p.id}
-                style={{ cursor: 'pointer' }}
+                style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
                 pointerEvents={props.onSelectPoint ? undefined : 'none'}
-                onPointerDown={e => e.stopPropagation()}
-                onClick={() => props.onSelectPoint?.(p.id)}
+                onPointerDown={e => onPointDown(e, p)}
             >
                 <circle
                     cx={x}
                     cy={y}
-                    r={14}
-                    fill="transparent"
+                    r={held ? 26 : 16}
+                    fill={held ? p.color : 'transparent'}
+                    fillOpacity={0.25}
                 />
                 <rect
                     x={x - 5}

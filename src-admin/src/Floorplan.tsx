@@ -866,7 +866,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 void this.learnCommand('learnSession', { step: 'record', room: point.room });
                             }}
                         >
-                            {t('flChangePoint')}
+                            {t('flRecordAgain')}
                         </Button>
                     )}
                     <Button onClick={close}>{t(learnConfirm === 'point' ? 'fpSketchCancel' : 'fpClose')}</Button>

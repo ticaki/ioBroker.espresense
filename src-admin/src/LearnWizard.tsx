@@ -38,7 +38,10 @@ import {
 } from './learn';
 
 /** What the wizard shows on the plan */
-export type LearnCanvas = Pick<FloorplanCanvasProps, 'marker' | 'onMoveMarker' | 'live' | 'locked' | 'suggestions'>;
+export type LearnCanvas = Pick<
+    FloorplanCanvasProps,
+    'marker' | 'onMoveMarker' | 'onMovePoint' | 'live' | 'locked' | 'suggestions'
+>;
 
 interface LearnWizardProps {
     status: LearnStatus;
@@ -610,13 +613,20 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const count = info ? pointsIn(status, info.id) : 0;
     const { done, total } = progress(status);
     const complete = !!info && count >= info.target;
-    // a finished recording and a learned point: the marker can be corrected, the recording itself stays fixed
-    const changeable = !recording && !interrupted;
+    // after the recording the marker can still be corrected
+    const changeable = !recording && !interrupted && !repeat;
     const place = (changeable && marker) || fixed;
     const moved = !!fixed && !!marker && (marker.x !== fixed.x || marker.y !== fixed.y);
-    // another point: do not keep the marker of the one before
     const fixedId = repeat?.id ?? pending?.id;
     React.useEffect(() => setMarker(undefined), [fixedId]);
+    /** where the point was before it was dragged */
+    const [undo, setUndo] = React.useState<{ id: string; x: number; y: number } | undefined>();
+    const movePoint = (id: string, x: number, y: number): void => {
+        const before = status.points.find(p => p.id === id);
+        void command('learnPointMove', { id, x, y }).then(
+            ok => ok && setUndo(before && { id, x: before.x, y: before.y }),
+        );
+    };
     const replaces = (recording ?? pending ?? interrupted)?.replaces ?? repeat?.id;
 
     const start = (p: { room: string; x: number; y: number; replaces?: string }): void => {
@@ -646,7 +656,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
         }
     };
 
-    const text = t(recording ? 'flRecording' : repeat ? 'flChangeText' : 'flTap');
+    const text = t(recording ? 'flRecording' : repeat ? 'flRepeatText' : 'flTap');
 
     return (
         <>
@@ -656,7 +666,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                 data-testid="learn-progress"
             >
                 {repeat || replaces
-                    ? t(repeat ? 'flChangeTitle' : 'flRepeatTitle', { room: props.roomName(room ?? '') })
+                    ? t('flRepeatTitle', { room: props.roomName(room ?? '') })
                     : info
                       ? t(complete ? 'flRoomComplete' : 'flRoomProgress', {
                             room: info.name,
@@ -764,6 +774,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                 locked: true,
                 marker: place,
                 onMoveMarker: changeable ? (x, y) => setMarker({ x, y }) : undefined,
+                onMovePoint: fixed || props.busy ? undefined : movePoint,
                 suggestions: fixed || complete ? undefined : plan?.places,
             })}
             {foreign && (
@@ -775,6 +786,33 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                 </Alert>
             )}
             {/* below the plan: a text above would push the plan away under the finger */}
+            {undo && !fixed && (
+                <Alert
+                    severity="success"
+                    sx={{ mt: 1, alignItems: 'center' }}
+                    data-testid="learn-moved"
+                    action={
+                        <Button
+                            color="inherit"
+                            disabled={props.busy}
+                            onClick={() => void command('learnPointMove', undo).then(ok => ok && setUndo(undefined))}
+                            data-testid="learn-undo"
+                        >
+                            {t('flUndo')}
+                        </Button>
+                    }
+                >
+                    {t('flMoved')}
+                </Alert>
+            )}
+            {!fixed && !marker && status.points.length > 0 && (
+                <Typography
+                    variant="body2"
+                    sx={{ mt: 1 }}
+                >
+                    {t('flPointHelp')}
+                </Typography>
+            )}
             {pending && <Typography sx={{ mt: 1 }}>{t('flCorrect')}</Typography>}
             {marker && !fixed && <Typography sx={{ mt: 1 }}>{t('flHold')}</Typography>}
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
@@ -845,27 +883,12 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                                 {t('flDiscard')}
                             </Button>
                         ) : repeat ? (
-                            <>
-                                <Button
-                                    variant="outlined"
-                                    sx={BIG}
-                                    disabled={!moved || !!foreign || props.busy}
-                                    onClick={() =>
-                                        void command('learnPointMove', { id: repeat.id, ...marker }).then(
-                                            ok => ok && props.onRepeat(undefined),
-                                        )
-                                    }
-                                    data-testid="learn-move"
-                                >
-                                    {t('flMoveOnly')}
-                                </Button>
-                                <Button
-                                    sx={BIG}
-                                    onClick={() => props.onRepeat(undefined)}
-                                >
-                                    {t('flKeepUnchanged')}
-                                </Button>
-                            </>
+                            <Button
+                                sx={BIG}
+                                onClick={() => props.onRepeat(undefined)}
+                            >
+                                {t('flKeepOld')}
+                            </Button>
                         ) : (
                             !complete && (
                                 <Button

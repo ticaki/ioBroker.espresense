@@ -267,8 +267,8 @@ press *Learn rooms*. You are guided through five steps:
    position error in metres, and live where the device is seen.
 5. **Switch on.** The switch can be changed at any time, the points are kept.
 
-Tap a learned point to view or delete it, to record it again (also at another place) or to correct only its place. Correct only
-the place if you really stood there while recording, because the values belong to it. Rooms without receiver can be renamed; their id below `rooms.*` stays.
+Tap a learned point to view or delete it or to record it again. While learning, hold and drag a point to move it. Its values
+stay, so move it only to where you really stood while recording. Rooms without receiver can be renamed; their id below `rooms.*` stays.
 
 How it works:
 
