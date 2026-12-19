@@ -25,7 +25,7 @@ import {
     nextRoom,
     pointsIn,
     progress,
-    roomColor,
+    deviceColors,
     type EnumInfo,
     type LearnCheck,
     type LearnPoint,
@@ -75,15 +75,23 @@ interface LearnWizardProps {
 const BIG = { minHeight: 52, fontSize: 16, textTransform: 'none' } as const;
 const TIPS = ['flTipCentre', 'flTipCorner', 'flTipFavourite', 'flTipDoor'];
 
-/** Point of the legend, same colours as the points on the plan */
-export const toCanvasPoints = (status: LearnStatus, t: Translate, roomName: (id: string) => string): CanvasPoint[] =>
-    status.points.map(p => ({
+/** The colour shows the device a point was recorded with, the room can be seen on the plan. */
+export function toCanvasPoints(
+    status: LearnStatus,
+    t: Translate,
+    roomName: (id: string) => string,
+    deviceName: (id: string) => string,
+): CanvasPoint[] {
+    const colors = deviceColors(status.points);
+    return status.points.map(p => ({
         id: p.id,
         x: p.x,
         y: p.y,
-        color: roomColor(status, p.room),
-        label: `${roomName(p.room)} (${t(`flQuality_${p.quality}`)})`,
+        color: colors.get(p.device) ?? '#757575',
+        group: deviceName(p.device),
+        label: `${roomName(p.room)} · ${deviceName(p.device)} (${t(`flQuality_${p.quality}`)})`,
     }));
+}
 
 /** Guided way: prepare, rooms, record, check, switch on. Everything that must survive a reload is kept by the adapter. */
 export default function LearnWizard(props: LearnWizardProps): React.JSX.Element {
@@ -391,7 +399,6 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                     key={room.id}
                     room={room}
                     points={pointsIn(status, room.id)}
-                    color={roomColor(status, room.id)}
                     confirm={remove === room.id}
                     onRemove={() => {
                         if (remove === room.id) {
@@ -504,7 +511,6 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
 function RoomCard(props: {
     room: LearnRoom;
     points: number;
-    color: string;
     confirm: boolean;
     onRemove: () => void;
     onChange: (change: Partial<LearnRoom>) => void;
@@ -522,7 +528,7 @@ function RoomCard(props: {
     return (
         <Paper
             variant="outlined"
-            sx={{ p: 1, my: 1, borderLeft: `6px solid ${props.color}` }}
+            sx={{ p: 1, my: 1 }}
             data-testid={`learn-room-${room.id}`}
         >
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -684,18 +690,8 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                             key={r.id}
                             label={`${r.name} ${pointsIn(status, r.id)}/${r.target}`}
                             variant={r.id === room ? 'filled' : 'outlined'}
-                            sx={{
-                                height: 40,
-                                borderRadius: 20,
-                                flexShrink: 0,
-                                fontSize: 15,
-                                borderColor: roomColor(status, r.id),
-                                ...(r.id === room && {
-                                    bgcolor: roomColor(status, r.id),
-                                    color: '#fff',
-                                    '&&:hover': { bgcolor: roomColor(status, r.id) },
-                                }),
-                            }}
+                            color={r.id === room ? 'primary' : 'default'}
+                            sx={{ height: 40, borderRadius: 20, flexShrink: 0, fontSize: 15 }}
                             onClick={() => props.onSession({ room: r.id })}
                             data-testid={`learn-pick-${r.id}`}
                         />

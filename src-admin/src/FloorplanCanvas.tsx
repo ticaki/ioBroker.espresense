@@ -12,6 +12,8 @@ import {
     type Vec3,
     wallDistance,
 } from './geometry';
+import type { Translate } from './learn';
+import PlanLegend, { PLAN_COLORS } from './PlanLegend';
 import { insidePolygon, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
@@ -39,6 +41,8 @@ export interface CanvasPoint {
     y: number;
     color: string;
     label: string;
+    /** name of the device it was recorded with, for the legend */
+    group: string;
 }
 
 export interface FloorplanCanvasProps {
@@ -78,7 +82,7 @@ export interface FloorplanCanvasProps {
     onSelectDevice: (id: string | undefined) => void;
     onMoveNode: (id: string, x: number, y: number) => void;
     onPlaceNode: (id: string, x: number, y: number) => void;
-    t: (key: string) => string;
+    t: Translate;
 }
 
 interface View {
@@ -126,7 +130,7 @@ function roomCentre(points: [number, number][]): [number, number] {
         : (suggestPlaces({ id: '', name: '', area: 0, points }, 1)[0] ?? centre);
 }
 
-const MARKER_COLOR = '#d81b60';
+const MARKER_COLOR = PLAN_COLORS.marker;
 /** A finger trembles more than a mouse: up to this many pixels it is a tap. */
 const slop = (e: React.PointerEvent): number => (e.pointerType === 'touch' ? 8 : 3);
 const clampScale = (scale: number): number => Math.min(Math.max(scale, 5), 2000);
@@ -828,7 +832,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             y1={y1}
                             x2={x2}
                             y2={y2}
-                            stroke={o.kind === 'door' ? '#c98b4f' : '#5aa9e6'}
+                            stroke={o.kind === 'door' ? PLAN_COLORS.door : PLAN_COLORS.window}
                             strokeWidth={Math.max(0.12 * v.scale, 3)}
                         />
                     );
@@ -1288,6 +1292,10 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 {`${t('fpGrid')}: ${step} m`}
                 {props.placingNode ? ` · ${t('fpPlaceHint')}` : ''}
             </div>
+            <PlanLegend
+                canvas={props}
+                t={t}
+            />
         </div>
     );
 }

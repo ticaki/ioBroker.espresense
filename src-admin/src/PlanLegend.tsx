@@ -1,0 +1,180 @@
+import type React from 'react';
+import { Box, Typography } from '@mui/material';
+import type { FloorplanCanvasProps } from './FloorplanCanvas';
+import type { Translate } from './learn';
+
+/** Colours of the plan that are explained by the legend */
+export const PLAN_COLORS = {
+    device: '#ff9800',
+    live: '#2196f3',
+    marker: '#d81b60',
+    door: '#c98b4f',
+    window: '#5aa9e6',
+};
+
+const SIZE = 16;
+
+/** Explains only the symbols that can be seen on the plan right now. */
+export default function PlanLegend(props: {
+    canvas: Pick<
+        FloorplanCanvasProps,
+        'points' | 'nodes' | 'devices' | 'live' | 'marker' | 'onMoveMarker' | 'suggestions' | 'house'
+    >;
+    t: Translate;
+}): React.JSX.Element {
+    const { canvas, t } = props;
+    const symbol = (children: React.ReactNode): React.JSX.Element => (
+        <svg
+            width={SIZE}
+            height={SIZE}
+            viewBox="-8 -8 16 16"
+            style={{ flexShrink: 0 }}
+            aria-hidden
+        >
+            {children}
+        </svg>
+    );
+    const line = (color: string): React.JSX.Element =>
+        symbol(
+            <line
+                x1={-8}
+                x2={8}
+                stroke={color}
+                strokeWidth={4}
+            />,
+        );
+    const groups = new Map<string, { color: string; count: number }>();
+    for (const p of canvas.points ?? []) {
+        const group = groups.get(p.group);
+        groups.set(p.group, { color: p.color, count: (group?.count ?? 0) + 1 });
+    }
+    const entries: [string, React.JSX.Element, string][] = [];
+    if (canvas.nodes.some(n => n.pos)) {
+        entries.push([
+            'node',
+            symbol(
+                <>
+                    <circle
+                        r={7}
+                        fill="#607d8b"
+                    />
+                    <path
+                        d="M -3.5 0 A 5 5 0 0 1 3.5 0"
+                        fill="none"
+                        stroke="#fff"
+                        strokeWidth={1.4}
+                    />
+                    <circle
+                        cy={2.5}
+                        r={1.4}
+                        fill="#fff"
+                    />
+                </>,
+            ),
+            t('lgNode'),
+        ]);
+    }
+    if (canvas.devices.some(d => d.pos)) {
+        entries.push([
+            'device',
+            symbol(
+                <>
+                    <circle
+                        r={7.5}
+                        fill={PLAN_COLORS.device}
+                        fillOpacity={0.25}
+                    />
+                    <circle
+                        r={3.5}
+                        fill={PLAN_COLORS.device}
+                    />
+                </>,
+            ),
+            t('lgDevice'),
+        ]);
+    }
+    if (canvas.live) {
+        entries.push([
+            'live',
+            symbol(
+                <circle
+                    r={5}
+                    fill={PLAN_COLORS.live}
+                />,
+            ),
+            t('lgLive'),
+        ]);
+    }
+    for (const [name, { color, count }] of groups) {
+        entries.push([
+            `point ${name}`,
+            symbol(
+                <rect
+                    x={-4.5}
+                    y={-4.5}
+                    width={9}
+                    height={9}
+                    rx={1.5}
+                    transform="rotate(45)"
+                    fill={color}
+                />,
+            ),
+            t('lgPoint', { device: name, n: count }),
+        ]);
+    }
+    if (canvas.marker) {
+        entries.push([
+            'marker',
+            symbol(
+                <>
+                    <path
+                        d="M -8 0 H 8 M 0 -8 V 8"
+                        stroke={PLAN_COLORS.marker}
+                        strokeWidth={1.2}
+                    />
+                    <circle
+                        r={4}
+                        fill={PLAN_COLORS.marker}
+                    />
+                </>,
+            ),
+            t('lgMarker'),
+        ]);
+    } else if (canvas.suggestions?.length) {
+        entries.push([
+            'suggestion',
+            symbol(
+                <circle
+                    r={6}
+                    fill="none"
+                    stroke={PLAN_COLORS.marker}
+                    strokeWidth={1.4}
+                    strokeDasharray="3 2.4"
+                />,
+            ),
+            t('lgSuggestion'),
+        ]);
+    }
+    if (canvas.house?.openings.some(o => o.kind === 'door')) {
+        entries.push(['door', line(PLAN_COLORS.door), t('lgDoor')]);
+    }
+    if (canvas.house?.openings.some(o => o.kind !== 'door')) {
+        entries.push(['window', line(PLAN_COLORS.window), t('lgWindow')]);
+    }
+    return (
+        <Box
+            data-testid="plan-legend"
+            sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, rowGap: 0.25, mt: 0.5 }}
+        >
+            {entries.map(([key, icon, text]) => (
+                <Box
+                    key={key}
+                    sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}
+                >
+                    {icon}
+                    <Typography variant="caption">{text}</Typography>
+                </Box>
+            ))}
+        </Box>
+    );
+}

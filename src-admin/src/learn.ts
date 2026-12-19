@@ -170,14 +170,20 @@ export function nextRoom(status: LearnStatus, current?: string): string | undefi
     return order.find(r => open(r.id))?.id;
 }
 
-const COLORS = ['#e53935', '#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#6d4c41', '#c0ca33', '#f06292'];
-export const roomColor = (status: LearnStatus, room: string): string =>
-    COLORS[
-        Math.max(
-            0,
-            status.rooms.findIndex(r => r.id === room),
-        ) % COLORS.length
-    ];
+/** Not the orange of the calculated positions and not the colour of the marker. */
+const COLORS = ['#e53935', '#1e88e5', '#43a047', '#8e24aa', '#00838f', '#6d4c41', '#9e9d24', '#3949ab'];
+
+/**
+ * Colour of the points recorded with a device. The order of the first recordings counts, so that a new device does not
+ * change the colours of the others.
+ *
+ * @param points all learned points
+ * @returns colour per device
+ */
+export function deviceColors(points: LearnPoint[]): Map<string, string> {
+    const devices = [...new Set([...points].sort((a, b) => a.time - b.time).map(p => p.device))];
+    return new Map(devices.map((id, i) => [id, COLORS[i % COLORS.length]]));
+}
 
 /** Translate and fill in {placeholders}. */
 export type Translate = (key: string, values?: Record<string, string | number>) => string;

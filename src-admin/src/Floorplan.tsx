@@ -875,6 +875,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         );
     }
 
+    private deviceName = (id: string): string => this.state.deviceNames[id] ?? id;
+
     private renderLearnPlan(nodes: CanvasNode[], canvas: LearnCanvas): React.JSX.Element {
         const { learn } = this.state;
         return (
@@ -884,7 +886,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 house={this.shownHouse()}
                 nodes={nodes}
                 devices={[]}
-                points={learn ? toCanvasPoints(learn, this.tr, this.roomName) : []}
+                points={learn ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName) : []}
                 // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
                     learn?.recording || learn?.pending || learn?.interrupted || this.state.learnRepeat
@@ -1352,7 +1354,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             devices={devices}
                             points={
                                 learn && this.state.learnPointsVisible
-                                    ? toCanvasPoints(learn, this.tr, this.roomName)
+                                    ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName)
                                     : []
                             }
                             onSelectPoint={id => this.setState({ learnPoint: id })}
@@ -1373,7 +1375,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 this.writePosition(id, [x, y, 0]);
                                 this.setState({ placingNode: undefined, selectedNode: id });
                             }}
-                            t={t}
+                            t={this.tr}
                         />
                         <Grid
                             container
