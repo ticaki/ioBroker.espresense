@@ -909,13 +909,18 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     });
     // ---- distances from the place being chosen to the nearest walls, one across and one upright ----
     const tape: { x: number; y: number } | undefined =
-        interaction?.kind === 'point' && interaction.moved
+        (interaction?.kind === 'point' || interaction?.kind === 'node') && interaction.moved
             ? interaction
             : props.onMoveMarker
               ? props.marker
               : undefined;
     const tapeEls: React.JSX.Element[] = [];
-    if (tape && props.house?.rooms.some(r => insidePolygon([tape.x, tape.y], r.points))) {
+    if (
+        tape &&
+        props.house &&
+        // a node hangs on the wall and may be drawn inside of it
+        (interaction?.kind === 'node' || props.house.rooms.some(r => insidePolygon([tape.x, tape.y], r.points)))
+    ) {
         const { walls } = props.house;
         const axes: [number, number][][] = [
             [
