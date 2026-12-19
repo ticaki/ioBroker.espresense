@@ -396,6 +396,14 @@ export class Espresense extends utils.Adapter {
                 },
                 save: data => this.learnFile.save(data),
                 house: () => this.house.house,
+                houseOptions: () => this.house.options,
+                placeOf: id => {
+                    const p = this.roomDB[id];
+                    const [x, y, z] = Array.isArray(p) ? p.map(Number) : [];
+                    return Number.isFinite(x) && Number.isFinite(y)
+                        ? { x, y, ...(Number.isFinite(z) ? { z } : {}) }
+                        : undefined;
+                },
                 receivers: () => this.receiverInfos(),
                 roomId,
                 roomIds: () => [
@@ -646,6 +654,17 @@ export class Espresense extends utils.Adapter {
     private onLearnMessage(obj: ioBroker.Message): void {
         const msg = obj.message as { device?: unknown; room?: unknown; target?: unknown };
         let answer: object;
+        if (obj.command === 'learnCheck') {
+            this.learning
+                .check()
+                .then(result => {
+                    if (obj.callback) {
+                        this.sendTo(obj.from, obj.command, result as ioBroker.MessagePayload, obj.callback);
+                    }
+                })
+                .catch(e => this.log.warn(`${obj.command}: ${e}`));
+            return;
+        }
         if (obj.command.startsWith('learn')) {
             answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
         } else {
@@ -1571,6 +1590,7 @@ export class Espresense extends utils.Adapter {
                     if (typeof data == 'string') {
                         try {
                             this.roomDB[id.split('.')[1]] = JSON.parse(data);
+                            this.learning.houseChanged();
                             await this.library.writedp(id, state.val, undefined, true);
                         } catch (e: any) {
                             this.log.error(e);

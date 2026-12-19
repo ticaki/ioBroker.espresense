@@ -901,6 +901,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 roomAtPlace={this.learnRoomAt}
                 repeat={this.state.learnRepeat}
                 planReady={!!this.state.sketch || !!this.shownHouse() || nodes.some(n => n.pos)}
+                walls={!!this.state.house?.walls}
+                onWalls={walls => this.houseCommand('houseOptions', { walls })}
                 busy={this.state.learnBusy}
                 onRepeat={learnRepeat => this.setState({ learnRepeat })}
                 onSession={change => void this.learnCommand('learnSession', change)}
@@ -1290,6 +1292,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 onDraft={houseDraft => this.setState({ houseDraft, placingNode: undefined })}
                                 onFix={() => void this.houseCommand('housePlace', { ...this.state.houseDraft })}
                                 onRemove={() => void this.houseCommand('houseRemove', { remove: true })}
+                                onOptions={change => void this.houseCommand('houseOptions', { ...change })}
+                                learned={!!learn?.usable}
                                 t={this.tr}
                             />
                         )}

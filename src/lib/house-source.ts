@@ -13,8 +13,19 @@ import {
     type HousePlacement,
     type Point,
 } from './house-plan';
+import type { ObstacleLevel } from './wall-model';
 
 export type HouseSelection = { instance: string; project: string; plan: string; floor: string };
+
+/** How the plan takes part in the calculation. Everything is off until the user switches it on. */
+export type HouseOptions = {
+    /** estimate the loss of walls, doors and furniture */
+    walls?: boolean;
+    /** use the plan even if nothing was learned */
+    withoutPoints?: boolean;
+    /** furniture classified by the user */
+    levels?: { [obstacle: string]: ObstacleLevel };
+};
 
 export type HouseData = {
     version: 1;
@@ -23,7 +34,7 @@ export type HouseData = {
     placement?: HousePlacement;
     /** last valid plan, lower left corner at 0,0 */
     house?: House;
-};
+} & HouseOptions;
 
 export type HouseHost = {
     log: Pick<ioBroker.Logger, 'debug' | 'info' | 'warn'>;
@@ -37,6 +48,8 @@ export type HouseHost = {
     /** the plan or its place changed */
     changed(): void;
 };
+
+const LEVELS: ObstacleLevel[] = ['empty', 'normal', 'full'];
 
 export type HouseProblem = 'missing' | 'unreadable';
 
@@ -60,6 +73,7 @@ export function parseHouseData(raw: unknown): HouseData {
     }
     data.source = { instance, project, plan, floor } as HouseSelection;
     data.placement = parsePlacement(raw.placement);
+    Object.assign(data, parseOptions(raw));
     const house = raw.house as House;
     if (
         isRecord(house) &&
@@ -71,6 +85,17 @@ export function parseHouseData(raw: unknown): HouseData {
         data.house = house;
     }
     return data;
+}
+
+function parseOptions(raw: Record<string, unknown>): HouseOptions {
+    const levels = isRecord(raw.levels)
+        ? Object.entries(raw.levels).filter(([, level]) => LEVELS.includes(level as ObstacleLevel))
+        : [];
+    return {
+        ...(raw.walls === true ? { walls: true } : {}),
+        ...(raw.withoutPoints === true ? { withoutPoints: true } : {}),
+        ...(levels.length ? { levels: Object.fromEntries(levels.slice(0, 500)) as HouseOptions['levels'] } : {}),
+    };
 }
 
 function parsePlacement(v: unknown): HousePlacement | undefined {
@@ -108,6 +133,11 @@ export class HouseSource {
     /** The plan in the coordinates of the nodes; undefined as long as there is none or it is not fixed. */
     get house(): House | undefined {
         return this.placedHouse;
+    }
+
+    get options(): HouseOptions {
+        const { walls, withoutPoints, levels } = this.data;
+        return { walls, withoutPoints, levels };
     }
 
     private place(): void {
@@ -227,6 +257,12 @@ export class HouseSource {
             this.host.save(this.data);
             this.place();
             this.host.changed();
+        } else if (command === 'houseOptions') {
+            const { version, source, placement, house } = this.data;
+            this.data = { version, source, placement, house, ...parseOptions({ ...this.options, ...msg }) };
+            this.host.save(this.data);
+            this.revision++;
+            this.host.changed();
         } else if (command === 'houseRemove') {
             this.data = { version: 1 };
             this.problem = undefined;
@@ -243,6 +279,7 @@ export class HouseSource {
             rev: this.revision,
             problem: this.problem,
             placement: this.data.placement,
+            ...parseOptions(this.data),
             // only if something changed
             ...(msg.rev === this.revision ? {} : { house: this.data.house }),
         };

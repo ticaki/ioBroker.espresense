@@ -15,7 +15,17 @@ import {
     type LearnedPoint,
     type Signals,
 } from './fingerprint';
-import { clampIntoRoom, pointsForArea, roomAt, suggestPlaces, type House, type HouseRoom } from './house-plan';
+import type { HouseOptions } from './house-source';
+import { WallModel, type FeatureCache, type ReceiverPlace } from './wall-model';
+import {
+    clampIntoRoom,
+    nearestOnPolygon,
+    pointsForArea,
+    roomAt,
+    suggestPlaces,
+    type House,
+    type HouseRoom,
+} from './house-plan';
 import { LearnedRoom, type LearnedRoomOptions, type LearnedRoomState } from './learned-room';
 import { NOT_HOME } from './room-assignment';
 import { weightedVariance } from './rssi-filter';
@@ -97,6 +107,9 @@ export type LearningHost = {
     removeRoom(room: LearnRoom): void;
     /** floor plan in the coordinates of the nodes, if there is one */
     house(): House | undefined;
+    houseOptions(): HouseOptions;
+    /** position of a receiver in the plan */
+    placeOf(receiver: string): { x: number; y: number; z?: number } | undefined;
     receivers(): ReceiverInfo[];
     /** room by distance, NOT_HOME if the device is not there */
     roomByDistance(device: string): string;
@@ -120,7 +133,15 @@ export type CheckResult = {
     unknownReceivers: { receiver: string; points: number }[];
     /** typical (median) position error in metres */
     error?: number;
+    /** with a floor plan: does it help to consider the walls? */
+    plan?: { walls: CheckSummary; noWalls: CheckSummary };
 };
+
+export type CheckSummary = { right: number; total: number; error?: number };
+
+/** The check leaves out at most this many points, more would only take longer. */
+const CHECK_POINTS = 60;
+const CHECK_CELL_SIZE = 0.75;
 
 /** Room of the floor plan for the admin */
 export type PlanRoom = {
@@ -141,6 +162,9 @@ export type PlanRoom = {
     /** good places for the next points */
     places: [number, number][];
 };
+
+/** A receiver this close to a wall belongs to the side of its room (m). */
+const WALL_REACH = 0.3;
 
 /** Smaller rooms are shafts and niches (m²). */
 const SMALL_AREA = 1.5;
@@ -311,6 +335,10 @@ export function summarize(
 export class Learning {
     private data: LearnData = emptyData();
     private model = new FingerprintModel([]);
+    /** influences of the walls, valid for one plan */
+    private features: FeatureCache = new Map();
+    /** receivers the model without points was made for */
+    private modelReceivers = 0;
     private recording: Recording | undefined;
     private rooms = new Map<string, LearnedRoom>();
     private watched: { device: string; until: number } | undefined;
@@ -332,7 +360,7 @@ export class Learning {
      */
     load(data: LearnData | undefined): void {
         this.data = data ?? emptyData();
-        this.model = new FingerprintModel(this.data.points);
+        this.model = this.createModel(this.data.points);
         this.ready = true;
         // random start, so that an open admin page notices a restart
         this.revision = Math.floor(this.host.now() / 1000);
@@ -349,7 +377,18 @@ export class Learning {
 
     /** Learned points decide on rooms and positions. */
     get active(): boolean {
-        return this.data.enabled && this.model.usable;
+        return this.model.usable && (this.data.enabled || (this.withoutPoints && !this.learned));
+    }
+
+    /** Enough was learned to do without the plan. */
+    private get learned(): boolean {
+        const { points } = this.data;
+        return points.length >= MIN_POINTS && new Set(points.map(p => p.room)).size >= MIN_ROOMS;
+    }
+
+    /** The user allowed to use the plan before anything was learned. */
+    private get withoutPoints(): boolean {
+        return !!this.host.house() && this.host.houseOptions().withoutPoints === true;
     }
 
     get learnRooms(): readonly LearnRoom[] {
@@ -412,6 +451,9 @@ export class Learning {
      * @returns undefined if the learned points are not used
      */
     decide(device: string, byDistance: string): LearnedRoomState | undefined {
+        if (this.withoutPoints && !this.learned && this.tracker.receiverIds.length !== this.modelReceivers) {
+            this.rebuild();
+        }
         return this.active ? this.evaluate(device, byDistance) : undefined;
     }
 
@@ -522,7 +564,7 @@ export class Learning {
     private store(rebuild = true): void {
         this.revision++;
         if (rebuild) {
-            this.model = new FingerprintModel(this.data.points);
+            this.model = this.createModel(this.data.points);
             this.rooms.clear();
         }
         this.host.save(this.data);
@@ -564,8 +606,6 @@ export class Learning {
             this.reset();
         } else if (command === 'learnEnable') {
             error = this.enable(msg.enabled === true);
-        } else if (command === 'learnCheck') {
-            return { check: this.check() };
         } else if (command !== 'learnGet') {
             error = 'invalid';
         }
@@ -589,7 +629,12 @@ export class Learning {
     houseChanged(): void {
         const house = this.host.house();
         this.revision++;
-        if (!house || !this.ready) {
+        this.features = new Map();
+        if (!this.ready) {
+            return;
+        }
+        if (!house) {
+            this.rebuild();
             return;
         }
         let changed = false;
@@ -613,8 +658,65 @@ export class Learning {
             }
         }
         if (changed) {
-            this.store(false);
+            this.store();
+        } else {
+            this.rebuild();
         }
+    }
+
+    private rebuild(): void {
+        this.model = this.createModel(this.data.points);
+        this.rooms.clear();
+    }
+
+    /**
+     * Prepare the comparison. With a floor plan every place of the rooms takes part, not only the learned points.
+     *
+     * @param points learned points
+     * @param walls also estimate the loss of the walls
+     * @param size distance of the places in metres
+     * @returns the model
+     */
+    private createModel(
+        points: LearnedPoint[],
+        walls = this.host.houseOptions().walls === true,
+        size?: number,
+    ): FingerprintModel {
+        const house = this.host.house();
+        const rooms = this.data.rooms.flatMap(({ id }) => {
+            const room = this.planRoomOf(id);
+            return room ? [{ id, room }] : [];
+        });
+        const withoutPoints = this.withoutPoints;
+        this.modelReceivers = this.tracker.receiverIds.length;
+        if (!house || !rooms.length || !(points.length || withoutPoints)) {
+            return new FingerprintModel(points);
+        }
+        const ids = new Set(points.flatMap(p => Object.keys(p.signals)));
+        if (withoutPoints) {
+            this.tracker.receiverIds.forEach(id => ids.add(id));
+        }
+        const receivers = [...ids].map((id): ReceiverPlace => {
+            const place = this.host.placeOf(id);
+            const room = this.planRoomOf(id);
+            if (!place || !room || nearestOnPolygon([place.x, place.y], room.points).distance > WALL_REACH) {
+                return { id, place };
+            }
+            // it hangs at the wall: a few centimetres must not put it on the other side
+            const [x, y] = clampIntoRoom([place.x, place.y], room);
+            return { id, place: { ...place, x, y } };
+        });
+        // without points the walls are all there is
+        walls ||= points.length < MIN_POINTS;
+        const plan = walls ? house : { ...house, walls: [], openings: [], obstacles: [] };
+        const model = new WallModel(
+            plan,
+            receivers.filter(r => r.place || points.length),
+            points,
+            this.host.houseOptions().levels,
+            walls ? this.features : new Map(),
+        );
+        return new FingerprintModel(points, model.cells(rooms, size), withoutPoints);
     }
 
     /**
@@ -691,7 +793,7 @@ export class Learning {
         return {
             rev: this.revision,
             enabled: data.enabled,
-            usable: this.model.usable,
+            usable: this.learned,
             needed: { points: MIN_POINTS, rooms: MIN_ROOMS, receivers: MIN_RECEIVERS },
             rooms: data.rooms,
             // the points can be many: only if they changed
@@ -810,7 +912,7 @@ export class Learning {
             this.host.writeRoom(room);
         }
         this.data.rooms.push(room);
-        this.store(false);
+        this.store(!!room.planRoom);
         return undefined;
     }
 
@@ -869,7 +971,7 @@ export class Learning {
     }
 
     private enable(enabled: boolean): LearnError | undefined {
-        if (enabled && !this.model.usable) {
+        if (enabled && !this.learned) {
             return 'notEnough';
         }
         if (enabled !== this.data.enabled) {
@@ -992,10 +1094,44 @@ export class Learning {
 
     // ---------------------------------------------------------------- check
 
-    /** Leave out every point once and look what the others say about it. */
-    private check(): CheckResult {
+    /**
+     * Leave out every point once and look what the others say about it. With a floor plan this takes some time, therefore
+     * the adapter goes on working in between.
+     *
+     * @returns the result, with a floor plan also with and without walls
+     */
+    async check(): Promise<{ check: CheckResult } | { error: string }> {
+        if (!this.ready) {
+            return { error: 'learnError_notReady' };
+        }
+        const walls = this.host.houseOptions().walls === true;
+        const check = await this.checkVariant(walls);
+        if (this.host.house() && this.data.rooms.some(r => this.planRoomOf(r.id)) && check.points.length) {
+            const other = await this.checkVariant(!walls);
+            const summary = (c: CheckResult): CheckSummary => {
+                const checked = c.points.filter(p => p.found !== undefined);
+                return {
+                    right: checked.filter(p => p.found === p.room).length,
+                    total: checked.length,
+                    error: c.error,
+                };
+            };
+            check.plan = {
+                walls: summary(walls ? check : other),
+                noWalls: summary(walls ? other : check),
+            };
+        }
+        return { check };
+    }
+
+    private async checkVariant(walls: boolean): Promise<CheckResult> {
         const { points, rooms } = this.data;
+        const house = this.host.house();
         const count = (room: string): number => points.filter(p => p.room === room).length;
+        // rooms of the plan can be recognised without any point of their own
+        const checkable = (room: string): boolean => count(room) > 1 || !!this.planRoomOf(room);
+        const plain = house ? undefined : new FingerprintModel(points);
+        const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
         const pairs = new Map<string, { rooms: [string, string]; count: number; narrow: number }>();
         const note = (a: string, b: string, kind: 'count' | 'narrow'): void => {
             const pair: [string, string] = a < b ? [a, b] : [b, a];
@@ -1004,11 +1140,22 @@ export class Learning {
             pairs.set(pair.join('|'), entry);
         };
         const errors: number[] = [];
-        const result = points.map(p => {
-            const match = count(p.room) > 1 ? this.model.match(p.signals, p.id) : undefined;
+        const result: CheckResult['points'] = [];
+        for (const [i, p] of points.entries()) {
+            let match: FingerprintResult | undefined;
+            if (checkable(p.room) && i % every === 0) {
+                if (house) {
+                    await new Promise(resolve => setImmediate(resolve));
+                    const others = points.filter(o => o !== p);
+                    match = this.createModel(others, walls, CHECK_CELL_SIZE).match(p.signals);
+                } else {
+                    match = plain?.match(p.signals, p.id);
+                }
+            }
             const best = match?.rooms[0];
             if (!match || !best) {
-                return { id: p.id, room: p.room };
+                result.push({ id: p.id, room: p.room });
+                continue;
             }
             const position = match.estimate(best.room);
             const error = position && round1(Math.hypot(position.x - p.x, position.y - p.y));
@@ -1023,14 +1170,14 @@ export class Learning {
             } else if (narrow) {
                 note(p.room, narrow, 'narrow');
             }
-            return { id: p.id, room: p.room, found: best.room, error, narrow };
-        });
+            result.push({ id: p.id, room: p.room, found: best.room, error, narrow });
+        }
         errors.sort((a, b) => a - b);
         const receivers = this.tracker.receiverIds.filter(r => this.tracker.isOnline(r));
         return {
             points: result,
             confused: [...pairs.values()].sort((a, b) => b.count - a.count || b.narrow - a.narrow),
-            single: rooms.filter(r => count(r.id) === 1).map(r => r.id),
+            single: rooms.filter(r => count(r.id) === 1 && !checkable(r.id)).map(r => r.id),
             empty: rooms.filter(r => count(r.id) === 0).map(r => r.id),
             unknownReceivers: receivers
                 .map(receiver => ({ receiver, points: points.filter(p => !p.signals[receiver]).length }))

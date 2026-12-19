@@ -49,6 +49,9 @@ interface LearnWizardProps {
     repeat?: LearnPoint;
     /** there is a sketch or a placed receiver: the plan is no empty grid */
     planReady: boolean;
+    /** the walls of the floor plan are considered */
+    walls: boolean;
+    onWalls: (walls: boolean) => Promise<boolean>;
     busy: boolean;
     onRepeat: (point: LearnPoint | undefined) => void;
     onSession: (change: { device?: string; step?: LearnStep; room?: string }) => void;
@@ -920,6 +923,27 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
                                         <b>{t('flCheckError', { m: result.error })}</b>
                                     </>
                                 )}
+                            </Alert>
+                        )}
+                        {result.plan && (
+                            <Alert
+                                severity="info"
+                                sx={{ mt: 1 }}
+                                data-testid="learn-walls"
+                            >
+                                {t('fhCompare', {
+                                    without: `${result.plan.noWalls.right}/${result.plan.noWalls.total}, ${result.plan.noWalls.error ?? '–'} m`,
+                                    with: `${result.plan.walls.right}/${result.plan.walls.total}, ${result.plan.walls.error ?? '–'} m`,
+                                })}
+                                <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                                    <Switch
+                                        checked={props.walls}
+                                        onChange={e =>
+                                            void props.onWalls(e.target.checked).then(() => check().then(setResult))
+                                        }
+                                    />
+                                    {t('fhUseWalls')}
+                                </Box>
                             </Alert>
                         )}
                         {result.confused

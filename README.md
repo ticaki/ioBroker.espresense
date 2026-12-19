@@ -277,6 +277,28 @@ and nodes fit together, then *Fix*. The positions of the nodes stay as they are.
 - Good places for the points are shown, and the room of a point follows from its place.
 - The calculated position stays inside the outline of the recognised room, also if the room is L-shaped.
 
+- While comparing, every place of the rooms takes part, not only the learned points. Between and beside the points the
+  signals are estimated; a room is as likely as its places together. Rooms you set up but did not learn are found as well.
+
+**Walls and furniture** (button next to the plan) contains two trials, both **off by default**:
+
+- *Consider walls:* the loss of each wall (way through the material, slanting = more), door, window and piece of furniture is
+  estimated from your points, starting from cautious values. Cupboards higher than 1.2 m come from 3D Home and can be classified
+  as nearly empty, normal, or full / metal. Step 4 "Check" compares both variants with your own points, choose the better one.
+- *Use the floor plan even without learned points:* room and position are estimated from usual values. A signal may be much
+  weaker than expected (unknown obstacles), but hardly stronger, so every receiver limits the distance.
+
+| Simulation, 4 receivers | Right room | Position error (median) |
+|---|---|---|
+| distances | 55 % | 2.0 m |
+| plan without learned points | 72 % | 1.6 m |
+| the same, a cupboard is missing in the plan | 63 % (distances: 52 %) | 1.8 m (2.2 m) |
+| 1 point per room: without plan / with plan / with walls | 77 / 79 / 80 % | 1.6 / 1.4 / 1.4 m |
+| 2 to 5 points per room: without plan / with plan / with walls | 84 / 83 / 83 % | 1.3 / 1.3 / 1.3 m |
+| every third room forgotten, 5 receivers: without plan / with plan / with walls | 60 / 79 / 81 % | 1.7 / 1.3 / 1.3 m |
+
+In a real flat single signals differed from the expected ones by up to 23 dB, therefore learned points remain the recommended way.
+
 3D Home is only read, changes there are taken over at once. The file format is internal to that adapter: if it cannot be read, the last
 valid plan stays in use and the log says why. Without 3D Home everything works as before.
 
@@ -542,7 +564,8 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Learn rooms and positions: guided recording of points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver
 - (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
 - (ticaki) Floorplan: zoom with two fingers and buttons
-- (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, number of points and good places for learning come from it
+- (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, number of points and good places for learning come from it; rooms without learned points are found as well
+- (ticaki) Floor plan: walls, doors and furniture can be considered, and the plan can be used without learned points (both optional, off by default)
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required

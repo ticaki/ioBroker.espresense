@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import { Learning, parseLearnData, RECORD_MS, summarize, type LearnData, type LearnRoom } from './learning';
 import { placeHouse, readHouse, roomAt, type House } from './house-plan';
 import { testPlan } from './house-plan.test';
+import type { HouseOptions } from './house-source';
 import { roomId } from './panel-bridge';
 import { SignalTracker } from './signal-tracker';
 
@@ -27,6 +28,7 @@ class World {
     byDistance = 'schlafen';
     offline = new Set<string>();
     house: House | undefined;
+    options: HouseOptions = {};
     positions: Record<string, [number, number]> = {};
     private timers: { at: number; run: () => void }[] = [];
     tracker!: SignalTracker;
@@ -60,6 +62,11 @@ class World {
                 removeRoom: room => this.removed.push(room.id),
                 roomByDistance: () => this.byDistance,
                 house: () => this.house,
+                houseOptions: () => this.options,
+                placeOf: id => {
+                    const p = this.positions[id];
+                    return p && { x: p[0], y: p[1] };
+                },
                 receivers: () => RECEIVERS.map(id => ({ id, name: id, position: this.positions[id] })),
                 changed: () => {},
             },
@@ -299,10 +306,10 @@ describe('learning', () => {
         expect(w.data.points.every(p => p.signals.Diele && !p.signals.flur)).to.equal(true);
     });
 
-    it('check: typical error, rooms that are mixed up', () => {
+    it('check: typical error, rooms that are mixed up', async () => {
         const w = new World();
         w.learnAll();
-        const good = w.send('learnCheck').check;
+        const { check: good } = (await w.learning.check()) as any;
         expect(good.single).to.deep.equal(['schlafen']);
         expect(good.points.filter((p: any) => p.found === p.room)).to.have.length(6);
         expect(good.error).to.be.within(0.5, 3);
@@ -310,7 +317,7 @@ describe('learning', () => {
         w.send('learnRoomSave', { name: 'Ankleide', target: 2 });
         w.record('bad', 'Ankleide', 3, 6);
         w.record('bad2', 'Ankleide', 3, 7);
-        const { confused } = w.send('learnCheck').check;
+        const { confused } = ((await w.learning.check()) as any).check;
         expect(confused[0].rooms).to.deep.equal(['Ankleide', 'Gaeste_Bad']);
         expect(confused[0].count).to.be.greaterThan(0);
     });
@@ -390,6 +397,106 @@ describe('learning', () => {
             const { estimate } = w.learning.decide('phone', 'flur')!;
             expect(roomAt(w.house, [estimate!.x, estimate!.y])?.id).to.equal('a');
         }
+    });
+
+    it('points recorded with the version before the wall model are valid without any change', () => {
+        // written by the version that introduced the floor plan, shortened to what is needed
+        const signals = (values: (number | null)[]): object =>
+            Object.fromEntries(
+                RECEIVERS.map((r, i) => [
+                    r,
+                    values[i] === null ? { heard: false } : { heard: true, rssi: values[i], sd: 2.1, n: 88 },
+                ]),
+            );
+        const point = (id: string, room: string, x: number, y: number, place: string): object => ({
+            id,
+            room,
+            x,
+            y,
+            signals: signals(PLACES[place]),
+            quality: 'good',
+            time: 1797700000000,
+            device: 'phone',
+        });
+        const stored = {
+            version: 1,
+            enabled: true,
+            rooms: [
+                { id: 'kueche', name: 'Küche', receiver: true, size: 'large', target: 5, planRoom: 'r2' },
+                { id: 'flur', name: 'Flur', receiver: true, size: 'large', target: 5, planRoom: 'r3' },
+                { id: 'Bad', name: 'Bad', receiver: false, size: 'large', target: 5, planRoom: 'r4' },
+            ],
+            points: [
+                point('p1', 'kueche', 8, 6, 'kueche'),
+                point('p2', 'flur', 1, 2, 'flur'),
+                point('p3', 'Bad', 5, 1.2, 'bad'),
+            ],
+            session: { device: 'phone', step: 'check', room: 'flur' },
+        };
+        for (const options of [{}, { walls: true }] as HouseOptions[]) {
+            for (const withPlan of [false, true]) {
+                const w = new World(stored);
+                w.positions = { kueche: [9.9, 6], flur: [0.1, 1], wohnen: [0.1, 6] };
+                w.options = options;
+                w.house = withPlan
+                    ? placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 })
+                    : undefined;
+                w.learning.houseChanged();
+                for (const [place, room] of [
+                    ['bad', 'Bad'],
+                    ['flur', 'flur'],
+                    ['kueche', 'kueche'],
+                ]) {
+                    w.stay(place, 70);
+                    const state = w.learning.decide('phone', 'flur')!;
+                    expect(state.room, `${place} ${withPlan} ${JSON.stringify(options)}`).to.equal(room);
+                    const { estimate } = state;
+                    if (withPlan) {
+                        expect(roomAt(w.house!, [estimate!.x, estimate!.y])?.name).to.equal(
+                            stored.rooms.find(r => r.id === room)!.name,
+                        );
+                    }
+                }
+                w.send('learnSession', { step: 'record' });
+                expect(w.data.points).to.deep.equal(stored.points);
+                expect(w.data.rooms).to.deep.equal(stored.rooms);
+            }
+        }
+    });
+
+    it('check compares with and without walls', async () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        w.positions = { kueche: [9.9, 6], flur: [0.1, 1], wohnen: [0.1, 6], schlafen: [9.9, 1] };
+        w.learnAll();
+        w.learning.houseChanged();
+        const { check } = (await w.learning.check()) as any;
+        expect(check.plan.walls.total).to.equal(check.plan.noWalls.total);
+        expect(check.plan.noWalls.right).to.be.greaterThan(0);
+    });
+
+    it('floor plan without learned points: off by default, needs rooms, gives way to learned points', () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        w.positions = { kueche: [9.9, 6], flur: [0.1, 1], wohnen: [0.1, 6], schlafen: [9.9, 1] };
+        w.learning.houseChanged();
+        w.stay('kueche', 40);
+        expect(w.room()).to.equal(undefined);
+        w.options = { withoutPoints: true };
+        w.learning.houseChanged();
+        // no rooms set up: nobody knows how they are called
+        w.stay('kueche', 40);
+        expect(w.room()).to.equal(undefined);
+        for (const [id, planRoom] of Object.entries({ kueche: 'r2', wohnen: 'r1', flur: 'r3', schlafen: 'r4' })) {
+            expect(w.send('learnRoomSave', { id, planRoom })).to.not.have.property('error');
+        }
+        w.stay('schlafen', 40);
+        expect(w.room()).to.equal('schlafen');
+        expect(w.send('learnGet').usable).to.equal(false);
+        expect(w.send('learnEnable', { enabled: true }).error).to.equal('learnError_notEnough');
+        w.house = undefined;
+        w.learning.houseChanged();
+        expect(w.room()).to.equal(undefined);
     });
 
     it('unusable stored data is dropped', () => {

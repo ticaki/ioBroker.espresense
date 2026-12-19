@@ -1,6 +1,7 @@
 /** Answers of the adapter about learned points, see src/lib/learning.ts and src/lib/calibration.ts */
 
 import type { House, HousePlacement } from '../../src/lib/house-plan';
+import type { ObstacleLevel } from '../../src/lib/wall-model';
 
 export type RoomSize = 'small' | 'medium' | 'large';
 export type Quality = 'good' | 'few' | 'moved';
@@ -77,6 +78,9 @@ export interface HouseStatus {
     rev: number;
     problem?: 'missing' | 'unreadable';
     placement?: HousePlacement;
+    walls?: boolean;
+    withoutPoints?: boolean;
+    levels?: { [obstacle: string]: ObstacleLevel };
     /** lower left corner at 0,0 */
     house?: House;
 }
@@ -103,6 +107,14 @@ export interface LearnCheck {
     single: string[];
     empty: string[];
     unknownReceivers: { receiver: string; points: number }[];
+    error?: number;
+    /** with a floor plan: does it help to consider the walls? */
+    plan?: { walls: CheckSummary; noWalls: CheckSummary };
+}
+
+export interface CheckSummary {
+    right: number;
+    total: number;
     error?: number;
 }
 

@@ -10,9 +10,12 @@ import {
     DialogTitle,
     FormControlLabel,
     Switch,
+    ToggleButton,
+    ToggleButtonGroup,
     Typography,
 } from '@mui/material';
-import type { HousePlacement } from '../../src/lib/house-plan';
+import { roomAt, type HousePlacement, type Point } from '../../src/lib/house-plan';
+import { defaultLevel, type ObstacleLevel } from '../../src/lib/wall-model';
 import type { HouseChoice, HouseStatus, Translate } from './learn';
 import NumberInput from './NumberInput';
 
@@ -28,13 +31,23 @@ interface HouseBarProps {
     onDraft: (draft: HousePlacement | undefined) => void;
     onFix: () => void;
     onRemove: () => void;
+    onOptions: (change: Pick<HouseStatus, 'walls' | 'withoutPoints' | 'levels'>) => void;
+    /** enough was learned, the plan alone is not needed */
+    learned: boolean;
     t: Translate;
+}
+
+/** Room in which a piece of furniture stands */
+function roomName(status: HouseStatus, points: Point[]): string | undefined {
+    const centre = [0, 1].map(k => points.reduce((s, p) => s + p[k], 0) / points.length) as Point;
+    return status.house && roomAt(status.house, centre)?.name;
 }
 
 /** Controls for the floor plan of home3d. Like the sketch, a fixed plan can only be changed after a confirmation. */
 export default function HouseBar(props: HouseBarProps): React.JSX.Element | null {
     const { status, draft, busy, t } = props;
     const [choices, setChoices] = React.useState<HouseChoice[] | undefined>();
+    const [furniture, setFurniture] = React.useState(false);
     const [confirm, setConfirm] = React.useState<'edit' | 'remove' | undefined>();
     if (!status) {
         return null;
@@ -132,6 +145,13 @@ export default function HouseBar(props: HouseBarProps): React.JSX.Element | null
                     >
                         {t('fhEdit')}
                     </Button>
+                    <Button
+                        size="small"
+                        onClick={() => setFurniture(true)}
+                        data-testid="house-settings"
+                    >
+                        {t('fhWalls')}
+                    </Button>
                 </Box>
             ) : (
                 <Button
@@ -175,6 +195,94 @@ export default function HouseBar(props: HouseBarProps): React.JSX.Element | null
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setChoices(undefined)}>{t('fpSketchCancel')}</Button>
+                </DialogActions>
+            </Dialog>
+            <Dialog
+                open={furniture}
+                fullWidth
+                maxWidth="sm"
+                onClose={() => setFurniture(false)}
+                data-testid="house-walls-dialog"
+            >
+                <DialogTitle>{t('fhWalls')}</DialogTitle>
+                <DialogContent>
+                    <FormControlLabel
+                        control={
+                            <Switch
+                                checked={!!status.walls}
+                                disabled={busy}
+                                onChange={e => props.onOptions({ walls: e.target.checked })}
+                            />
+                        }
+                        label={t('fhUseWalls')}
+                        data-testid="house-use-walls"
+                    />
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                    >
+                        {t('fhUseWallsHint')}
+                    </Typography>
+                    <FormControlLabel
+                        sx={{ mt: 2 }}
+                        control={
+                            <Switch
+                                checked={!!status.withoutPoints}
+                                disabled={busy}
+                                onChange={e => props.onOptions({ withoutPoints: e.target.checked })}
+                            />
+                        }
+                        label={t('fhWithoutPoints')}
+                        data-testid="house-without-points"
+                    />
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                    >
+                        {t(props.learned ? 'fhWithoutPointsLearned' : 'fhWithoutPointsHint')}
+                    </Typography>
+                    <Typography
+                        variant="subtitle1"
+                        sx={{ mt: 2, fontWeight: 600 }}
+                    >
+                        {t('fhFurniture')}
+                    </Typography>
+                    <Typography variant="body2">
+                        {t(status.house?.obstacles.length ? 'fhFurnitureHint' : 'fhNoFurniture')}
+                    </Typography>
+                    {status.house?.obstacles.map(o => (
+                        <Box
+                            key={o.id}
+                            sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mt: 1 }}
+                            data-testid={`house-obstacle-${o.id}`}
+                        >
+                            <Typography sx={{ flex: '1 1 140px' }}>
+                                {o.name || o.type.replace(/_/g, ' ')}
+                                {roomName(status, o.points) && ` (${roomName(status, o.points)})`}
+                            </Typography>
+                            <ToggleButtonGroup
+                                exclusive
+                                disabled={busy}
+                                value={status.levels?.[o.id] ?? defaultLevel(o.type)}
+                                onChange={(_e, level: ObstacleLevel | null) =>
+                                    level && props.onOptions({ levels: { ...status.levels, [o.id]: level } })
+                                }
+                            >
+                                {(['empty', 'normal', 'full'] as const).map(level => (
+                                    <ToggleButton
+                                        key={level}
+                                        value={level}
+                                        sx={{ minHeight: 44, textTransform: 'none' }}
+                                    >
+                                        {t(`fhLevel_${level}`)}
+                                    </ToggleButton>
+                                ))}
+                            </ToggleButtonGroup>
+                        </Box>
+                    ))}
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setFurniture(false)}>{t('fpClose')}</Button>
                 </DialogActions>
             </Dialog>
             <Dialog

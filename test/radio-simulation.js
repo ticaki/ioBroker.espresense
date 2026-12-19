@@ -36,6 +36,14 @@ const FLAT = {
         kind: [5.5, 0, 10, 4],
     },
     receivers: { wohnen: [6.8, 9], kueche: [7.2, 9], flur: [4.6, 7.6], schlafen: [5.3, 3.7] },
+    doors: [
+        [5.2, 8],
+        [7, 8.6],
+        [4.5, 6.5],
+        [6.5, 5.2],
+        [5, 4],
+        [6, 4],
+    ],
 };
 
 /**
@@ -73,7 +81,50 @@ function randomFlat(rnd, receiverCount) {
                 ? [rnd() < 0.5 ? x0 + 0.1 : x1 - 0.1, rnd.range(y0 + 0.3, y1 - 0.3)]
                 : [rnd.range(x0 + 0.3, x1 - 0.3), rnd() < 0.5 ? y0 + 0.1 : y1 - 0.1];
     }
-    return { rooms, receivers };
+    const doors = Object.entries(rooms)
+        .filter(([r]) => r !== 'flur')
+        .map(([, [x0, y0, x1]]) => [rnd.range(x0 + 0.6, x1 - 0.6), y0 === 0 ? low : high]);
+    return { rooms, receivers, doors };
+}
+
+/**
+ * The same flat as it would be drawn in home3d: z grows downwards, walls of equal thickness, every door 0.9 m wide.
+ * It knows nothing of the real loss of the walls, nor of furniture.
+ *
+ * @param flat the flat
+ */
+function asPlan(flat) {
+    const rooms = Object.entries(flat.rooms).map(([id, [x0, y0, x1, y1]]) => ({
+        id,
+        name: id,
+        points: [
+            [x0, -y0],
+            [x1, -y0],
+            [x1, -y1],
+            [x0, -y1],
+        ],
+    }));
+    const openings = flat.doors.map(([x, y], i) => {
+        for (const [room_id, [x0, y0, x1, y1]] of Object.entries(flat.rooms)) {
+            const edges = [
+                [Math.abs(y - y0), x - x0, x1 - x0],
+                [Math.abs(x - x1), y - y0, y1 - y0],
+                [Math.abs(y - y1), x1 - x, x1 - x0],
+                [Math.abs(x - x0), y1 - y, y1 - y0],
+            ];
+            const edge = edges.findIndex(([distance, offset, length]) => distance < 0.01 && offset > 0 && offset < length);
+            if (edge >= 0) {
+                return { id: `d${i}`, room_id, edge, offset: edges[edge][1], width: 0.9, type: 'door' };
+            }
+        }
+        throw new Error('door without wall');
+    });
+    const building = {
+        version: 1,
+        settings: { wall_exterior: 0.3, wall_interior: 0.1 },
+        floors: [{ id: 'eg', name: 'EG', rooms, openings, furniture: flat.furniture ?? [] }],
+    };
+    return { version: 2, plans: { main: { id: 'main', name: null, building } } };
 }
 
 class Radio {
@@ -122,20 +173,43 @@ class Radio {
                 last = room;
             }
         }
-        // the signal also takes other ways, e.g. through doors
-        return loss <= 12 ? loss : 12 + (loss - 12) * 0.5;
+        // very thick obstacles are bypassed
+        loss = loss <= 15 ? loss : 15 + (loss - 15) * 0.5;
+        for (const [x0, y0, x1, y1, through] of this.flat.cupboards ?? []) {
+            for (let i = 0; i <= 100; i++) {
+                const [x, y] = [a[0] + ((b[0] - a[0]) * i) / 100, a[1] + ((b[1] - a[1]) * i) / 100];
+                if (x > x0 && x < x1 && y > y0 && y < y1) {
+                    loss += through;
+                    break;
+                }
+            }
+        }
+        return loss;
+    }
+
+    /** Power in mW that arrives on all ways: straight through the walls and bent around through every door. */
+    propagation(from, to) {
+        const way = (length, loss) => 10 ** ((-10 * this.exponent * Math.log10(Math.max(length, 0.3)) - loss) / 10);
+        const length = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], 0.35);
+        let power = way(length(from, to), this.wallLoss(from, to));
+        for (const door of this.flat.doors ?? []) {
+            const legs = length(from, door) + length(door, to);
+            if (legs < 12) {
+                // bending around the frame and the door leaf cost something; the legs may cross further walls
+                power += way(legs, 7 + this.wallLoss(from, door) * 0.8 + this.wallLoss(door, to) * 0.8);
+            }
+        }
+        return power;
     }
 
     /** Mean signal strength at a place. gain: loudness of the device in 1 m, body: dB lost behind the user */
     mean(receiver, [x, y], { gain = -59, heading = 0, body = 8 } = {}) {
         const [rx, ry] = this.flat.receivers[receiver];
-        const distance = Math.max(Math.hypot(x - rx, y - ry, 0.5), 0.3);
         const waves = this.shadow[receiver].reduce((s, [kx, ky, p]) => s + Math.cos(kx * x + ky * y + p), 0);
         const behind = (1 - Math.cos(Math.atan2(ry - y, rx - x) - heading)) / 2;
         return (
-            gain -
-            10 * this.exponent * Math.log10(distance) -
-            this.wallLoss([x, y], [rx, ry]) +
+            gain +
+            10 * Math.log10(this.propagation([x, y], [rx, ry])) +
             waves * Math.sqrt(2 / 40) * 4 +
             this.offset[receiver] +
             this.change[receiver] -
@@ -190,4 +264,4 @@ class Radio {
     }
 }
 
-module.exports = { random, randomFlat, Radio, FLAT };
+module.exports = { random, randomFlat, asPlan, Radio, FLAT };

@@ -84,6 +84,14 @@ const PRIOR = 1;
 /** How quickly the share of a place in the position falls with its deviation; per receiver. */
 const SHARPNESS = 2;
 
+/** What has to be expected at a place between or beside the learned points, see WallModel */
+export type ExpectedPlace = {
+    room: string;
+    x: number;
+    y: number;
+    expected: { [receiver: string]: { rssi: number; variance: number; hidden: number } };
+};
+
 type Reference = {
     room: string;
     x: number;
@@ -91,6 +99,8 @@ type Reference = {
     /** per receiver (index): signal strength, NaN = not heard, undefined = unknown */
     rssi: (number | undefined)[];
     variance: number[];
+    /** additional variance if the current signal is weaker */
+    hidden?: number[];
     /** learned points behind it with their share */
     parts: [LearnedPoint, number][];
 };
@@ -113,30 +123,49 @@ export class FingerprintModel {
     /** enough points and rooms */
     readonly usable: boolean;
 
-    constructor(readonly points: LearnedPoint[]) {
-        this.receivers = [...new Set(points.flatMap(p => Object.keys(p.signals)))].sort();
-        this.usable = points.length >= MIN_POINTS && new Set(points.map(p => p.room)).size >= MIN_ROOMS;
+    /**
+     * @param points learned points
+     * @param places expected signals, spread evenly over whole rooms. Rooms with such places do not need the points
+     * @param withoutPoints the places alone are enough
+     */
+    constructor(
+        readonly points: LearnedPoint[],
+        private readonly places: ExpectedPlace[] = [],
+        withoutPoints = false,
+    ) {
+        this.receivers = [
+            ...new Set([
+                ...points.flatMap(p => Object.keys(p.signals)),
+                ...places.slice(0, 1).flatMap(p => Object.keys(p.expected)),
+            ]),
+        ].sort();
+        this.usable =
+            (points.length >= MIN_POINTS && new Set(points.map(p => p.room)).size >= MIN_ROOMS) ||
+            (withoutPoints && new Set(places.map(p => p.room)).size >= MIN_ROOMS);
+        const spread = new Set(places.map(p => p.room));
         // the weakest value ever learned shows how far down a receiver reports
         this.floors = this.receivers.map(r => {
             const values = points.flatMap(p => (p.signals[r]?.heard ? [p.signals[r].rssi] : []));
             return Math.min(Math.max(values.length ? Math.min(...values) : FLOOR_MIN, FLOOR_MIN), FLOOR_MAX);
         });
-        const single = points.map((p): Reference => ({
-            room: p.room,
-            x: p.x,
-            y: p.y,
-            rssi: this.receivers.map(r => {
-                const s = p.signals[r];
-                return s === undefined ? undefined : s.heard ? s.rssi : NaN;
-            }),
-            variance: this.receivers.map(r => {
-                const s = p.signals[r];
-                // few packets: the mean itself is uncertain
-                return s?.heard ? s.sd ** 2 / Math.max(s.n, 1) : 0;
-            }),
-            parts: [[p, 1]],
-        }));
-        this.references.push(...single);
+        const single = points
+            .filter(p => !spread.has(p.room))
+            .map((p): Reference => ({
+                room: p.room,
+                x: p.x,
+                y: p.y,
+                rssi: this.receivers.map(r => {
+                    const s = p.signals[r];
+                    return s === undefined ? undefined : s.heard ? s.rssi : NaN;
+                }),
+                variance: this.receivers.map(r => {
+                    const s = p.signals[r];
+                    // few packets: the mean itself is uncertain
+                    return s?.heard ? s.sd ** 2 / Math.max(s.n, 1) : 0;
+                }),
+                parts: [[p, 1]],
+            }));
+        this.references.push(...single, ...places.map(p => this.fromPlace(p)));
         for (let i = 0; i < single.length; i++) {
             for (let j = i + 1; j < single.length; j++) {
                 const [a, b] = [single[i], single[j]];
@@ -145,6 +174,26 @@ export class FingerprintModel {
                 }
             }
         }
+    }
+
+    private fromPlace(place: ExpectedPlace): Reference {
+        const expected = this.receivers.map(r => place.expected[r]);
+        // only to explain a result: the learned points nearby
+        const near = this.points
+            .filter(p => p.room === place.room)
+            .map((p): [LearnedPoint, number] => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)])
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 2);
+        const total = near.reduce((sum, [, w]) => sum + w, 0);
+        return {
+            room: place.room,
+            x: place.x,
+            y: place.y,
+            rssi: expected.map((e, r) => (!e ? undefined : e.rssi <= this.floors[r] ? NaN : e.rssi)),
+            variance: expected.map(e => e?.variance ?? 0),
+            hidden: expected.map(e => e?.hidden ?? 0),
+            parts: near.map(([p, w]) => [p, w / total]),
+        };
     }
 
     private between(a: Reference, b: Reference, share: number): Reference {
@@ -181,7 +230,8 @@ export class FingerprintModel {
      * @returns deviation and number of compared receivers
      */
     private compare(reference: Reference, live: (number | undefined)[]): { deviation: number; used: number } {
-        const heard: { diff: number; weight: number }[] = [];
+        /** weaker: weight if the signal is weaker than expected */
+        const heard: { diff: number; weight: number; weaker: number }[] = [];
         /** heard on one side only: signal strength, floor, +1 = the current signal is the one heard */
         const oneSided: [number, number, number][] = [];
         let used = 0;
@@ -192,7 +242,12 @@ export class FingerprintModel {
             }
             used++;
             if (!Number.isNaN(now) && !Number.isNaN(then)) {
-                heard.push({ diff: now - then, weight: 1 / (SIGMA_DB ** 2 + reference.variance[r]) });
+                const variance = SIGMA_DB ** 2 + reference.variance[r];
+                heard.push({
+                    diff: now - then,
+                    weight: 1 / variance,
+                    weaker: 1 / (variance + (reference.hidden?.[r] ?? 0)),
+                });
             } else if (!Number.isNaN(now)) {
                 oneSided.push([now, this.floors[r], 1]);
             } else if (!Number.isNaN(then)) {
@@ -201,8 +256,9 @@ export class FingerprintModel {
         }
         const cost = (offset: number): number => {
             let sum = 0;
-            for (const { diff, weight } of heard) {
-                sum += Math.min((diff - offset) ** 2 * weight, MAX_DEVIATION ** 2);
+            for (const { diff, weight, weaker } of heard) {
+                const error = diff - offset;
+                sum += Math.min(error ** 2 * (error < 0 ? weaker : weight), MAX_DEVIATION ** 2);
             }
             for (const [value, floor, sign] of oneSided) {
                 // too weak to be heard once the offset is taken into account: no contradiction
@@ -256,7 +312,35 @@ export class FingerprintModel {
                 rooms.push({ room: reference.room, deviation });
             }
         }
+        if (this.places.length) {
+            this.addUp(all, rooms, receivers);
+        }
         return { rooms, receivers, estimate: room => this.estimate(all, room, receivers) };
+    }
+
+    /**
+     * With places spread evenly, a room is as likely as its places together: a single one that fits by chance must not
+     * decide. The mean is used, large rooms are not more likely than small ones. The result is a deviation again.
+     *
+     * @param all references with their deviation, best first
+     * @param rooms rooms with the deviation of their best place, are changed
+     * @param receivers number of compared receivers
+     */
+    private addUp(all: { reference: Reference; deviation: number }[], rooms: RoomMatch[], receivers: number): void {
+        const best = all[0].deviation ** 2;
+        const evidence = receivers / 2;
+        for (const entry of rooms) {
+            const own = all.filter(a => a.reference.room === entry.room);
+            const mean = own.reduce((sum, a) => sum + Math.exp(-evidence * (a.deviation ** 2 - best)), 0) / own.length;
+            entry.deviation = Math.sqrt(best - Math.log(Math.max(mean, 1e-300)) / evidence);
+        }
+        rooms.sort((a, b) => a.deviation - b.deviation);
+        // the scale stays the same: the likeliest room fits as well as its best place
+        const shift =
+            rooms[0].deviation ** 2 - (all.find(a => a.reference.room === rooms[0].room)?.deviation ?? 0) ** 2;
+        for (const entry of rooms) {
+            entry.deviation = Math.sqrt(Math.max(entry.deviation ** 2 - shift, 0));
+        }
     }
 
     /**
