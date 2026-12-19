@@ -33,8 +33,11 @@ export interface SketchSocket {
 const INFO_FILE = 'floorplan/sketch.json';
 const MIN_WIDTH = 0.2;
 const MAX_WIDTH = 500;
-/** larger bitmaps are scaled down: enough to read a plan, small enough for the file storage */
-const MAX_PIXELS = 2500;
+/**
+ * Files are stored unchanged. Do not scale them with a canvas: browsers with fingerprinting protection return
+ * a random pattern instead of the picture.
+ */
+const MAX_BYTES = 8 * 1024 * 1024;
 const EXTENSIONS: Record<string, string> = {
     'image/png': 'png',
     'image/jpeg': 'jpg',
@@ -122,6 +125,9 @@ export async function prepareImage(file: File): Promise<{ url: string; aspect: n
     if (!EXTENSIONS[file.type]) {
         throw new Error(`unsupported type "${file.type}"`);
     }
+    if (file.size > MAX_BYTES) {
+        throw new Error(`${(file.size / 1024 / 1024).toFixed(1)} MB`);
+    }
     const url = await blobToDataUrl(file);
     const img = await loadImage(url);
     let width = img.naturalWidth;
@@ -140,18 +146,7 @@ export async function prepareImage(file: File): Promise<{ url: string; aspect: n
     if (!(width > 0 && height > 0)) {
         throw new Error('image without size');
     }
-    const aspect = height / width;
-    const scale = MAX_PIXELS / Math.max(width, height);
-    if (file.type === 'image/svg+xml' || scale >= 1) {
-        return { url, aspect };
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(width * scale);
-    canvas.height = Math.round(height * scale);
-    canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
-    // a browser without webp encoder delivers png here
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.9));
-    return { url: blob ? await blobToDataUrl(blob) : url, aspect };
+    return { url, aspect: height / width };
 }
 
 function decodeBase64(text: string): Uint8Array<ArrayBuffer> {

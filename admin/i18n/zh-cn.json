@@ -78,7 +78,7 @@
     "fpSketchEditConfirm": "草图已固定。现在要更改大小、位置或方向吗？再次固定后才会保存。",
     "fpSketchFix": "固定",
     "fpSketchHint": "拖动图像可移动，拖动角可调整大小，拖动圆形手柄可旋转。固定后才会保存图像。",
-    "fpSketchInvalid": "无法使用此图像。允许的格式：PNG、JPG、WebP、GIF 和 SVG。",
+    "fpSketchInvalid": "无法使用此图像。允许的格式：PNG、JPG、WebP、GIF 和 SVG (max. 8 MB)。",
     "fpSketchRemove": "移除草图",
     "fpSketchRemoveConfirm": "从平面图中移除草图并删除图像？节点和设备保持不变。",
     "fpSketchReplace": "选择其他图像",
