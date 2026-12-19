@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { bounds, classifyDeviation, deviationColor, distance3, gridStep, roundCm, type Vec3 } from './geometry';
+import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
 export interface CanvasNode {
     id: string;
@@ -20,6 +21,10 @@ export interface CanvasDevice {
 }
 
 export interface FloorplanCanvasProps {
+    /** background image */
+    sketch?: Sketch;
+    /** set = the sketch is being edited; nodes and devices cannot be touched meanwhile */
+    onChangeSketch?: (placement: SketchPlacement) => void;
     nodes: CanvasNode[];
     devices: CanvasDevice[];
     /** measured node-to-node distance (both directions averaged) */
@@ -45,12 +50,22 @@ interface View {
 
 type Interaction =
     | { kind: 'pan'; pointerId: number; sx: number; sy: number; view: View; moved: boolean }
-    | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number };
+    | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number }
+    | {
+          kind: 'sketch';
+          pointerId: number;
+          sx: number;
+          sy: number;
+          moved: boolean;
+          start: SketchPlacement;
+          /** corner (±1, ±1) = resize */
+          grip: 'move' | 'rotate' | [number, number];
+      };
 
 export const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d4037', '#c2185b', '#455a64', '#7cb342'];
 
 export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.Element {
-    const { nodes, devices, measuredBetween, dark, height, t } = props;
+    const { nodes, devices, measuredBetween, dark, height, sketch, onChangeSketch, t } = props;
     const svgRef = useRef<SVGSVGElement>(null);
     const [width, setWidth] = useState(800);
     const [view, setView] = useState<View | null>(null);
@@ -80,7 +95,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     const positioned = useMemo(() => nodes.filter(n => n.pos), [nodes]);
 
-    // "show everything": nodes plus the shown devices including their uncertainty circle
+    // "show everything": nodes, the sketch and the shown devices including their uncertainty circle
     const fit = useCallback((): void => {
         const points: Vec3[] = positioned.map(n => n.pos as Vec3);
         for (const d of props.devices) {
@@ -89,21 +104,24 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 points.push([d.pos[0] - r, d.pos[1] - r, 0], [d.pos[0] + r, d.pos[1] + r, 0]);
             }
         }
+        if (sketch) {
+            points.push(...sketchCorners(sketch, sketch.aspect).map(([x, y]): Vec3 => [x, y, 0]));
+        }
         const b = bounds(points);
         const scale = Math.min(width / (b.maxX - b.minX), height / (b.maxY - b.minY));
         const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
         const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
         setView({ scale, ox, oy });
-    }, [positioned, props.devices, width, height]);
+    }, [positioned, props.devices, sketch, width, height]);
 
     // fit once, as soon as there is something to show
     const fitted = useRef(false);
     useEffect(() => {
         if (!fitted.current) {
             fit();
-            fitted.current = positioned.length > 0 && measured.current;
+            fitted.current = (positioned.length > 0 || !!sketch) && measured.current;
         }
-    }, [fit, positioned.length]);
+    }, [fit, positioned.length, sketch]);
 
     const v = view ?? { scale: 50, ox: 40, oy: height - 40 };
     const toScreen = (x: number, y: number): [number, number] => [v.ox + x * v.scale, v.oy - y * v.scale];
@@ -165,6 +183,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         });
     };
 
+    const onSketchDown = (e: React.PointerEvent, grip: 'move' | 'rotate' | [number, number]): void => {
+        if (e.button !== 0 || !sketch || !onChangeSketch) {
+            return;
+        }
+        e.stopPropagation();
+        const [sx, sy] = localPoint(e);
+        svgRef.current?.setPointerCapture(e.pointerId);
+        setInteraction({ kind: 'sketch', pointerId: e.pointerId, sx, sy, moved: false, start: sketch, grip });
+    };
+
     const onMove = (e: React.PointerEvent): void => {
         if (!interaction || interaction.pointerId !== e.pointerId) {
             return;
@@ -177,6 +205,20 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 ox: interaction.view.ox + sx - interaction.sx,
                 oy: interaction.view.oy + sy - interaction.sy,
             });
+            setInteraction({ ...interaction, moved });
+        } else if (interaction.kind === 'sketch') {
+            if (moved && sketch) {
+                const { start, grip } = interaction;
+                const dx = (sx - interaction.sx) / v.scale;
+                const dy = (interaction.sy - sy) / v.scale;
+                if (grip === 'move') {
+                    onChangeSketch?.({ ...start, x: start.x + dx, y: start.y + dy });
+                } else if (grip === 'rotate') {
+                    onChangeSketch?.({ ...start, rotation: rotationTo(start, ...toWorld(sx, sy)) });
+                } else {
+                    onChangeSketch?.(scaleSketch(start, sketch.aspect, grip, dx, dy));
+                }
+            }
             setInteraction({ ...interaction, moved });
         } else {
             const [x, y] = toWorld(sx, sy);
@@ -194,7 +236,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 props.onMoveNode(interaction.id, interaction.x, interaction.y);
             }
             props.onSelectNode(interaction.id);
-        } else if (!interaction.moved) {
+        } else if (interaction.kind === 'pan' && !interaction.moved) {
             const [sx, sy] = localPoint(e);
             const [x, y] = toWorld(sx, sy);
             if (props.placingNode) {
@@ -539,6 +581,86 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             );
         });
 
+    // ---- background sketch ----
+    let sketchImage: React.JSX.Element | null = null;
+    let sketchGrips: React.JSX.Element | null = null;
+    if (sketch) {
+        const [cx, cy] = toScreen(sketch.x, sketch.y);
+        const w = sketch.width * v.scale;
+        const h = w * sketch.aspect;
+        const transform = `rotate(${sketch.rotation} ${cx} ${cy})`;
+        sketchImage = (
+            <image
+                data-testid="sketch-image"
+                href={sketch.url}
+                x={cx - w / 2}
+                y={cy - h / 2}
+                width={w}
+                height={h}
+                preserveAspectRatio="none"
+                opacity={sketch.opacity}
+                transform={transform}
+                pointerEvents="none"
+            />
+        );
+        if (onChangeSketch) {
+            const accent = '#2196f3';
+            sketchGrips = (
+                <g transform={transform}>
+                    <rect
+                        data-testid="sketch-move"
+                        x={cx - w / 2}
+                        y={cy - h / 2}
+                        width={w}
+                        height={h}
+                        fill="transparent"
+                        stroke={accent}
+                        strokeWidth={1.5}
+                        strokeDasharray="6 4"
+                        style={{ cursor: 'move' }}
+                        onPointerDown={e => onSketchDown(e, 'move')}
+                    />
+                    <line
+                        x1={cx}
+                        y1={cy - h / 2}
+                        x2={cx}
+                        y2={cy - h / 2 - 28}
+                        stroke={accent}
+                        strokeWidth={1.5}
+                    />
+                    <circle
+                        data-testid="sketch-rotate"
+                        cx={cx}
+                        cy={cy - h / 2 - 28}
+                        r={8}
+                        fill={accent}
+                        stroke={bg}
+                        strokeWidth={2}
+                        style={{ cursor: 'grab' }}
+                        onPointerDown={e => onSketchDown(e, 'rotate')}
+                    />
+                    {([-1, 1] as const).flatMap(gx =>
+                        ([-1, 1] as const).map(gy => (
+                            <rect
+                                key={`${gx}${gy}`}
+                                data-testid={`sketch-corner-${gx}-${gy}`}
+                                x={cx + (gx * w) / 2 - 7}
+                                y={cy - (gy * h) / 2 - 7}
+                                width={14}
+                                height={14}
+                                fill={accent}
+                                stroke={bg}
+                                strokeWidth={2}
+                                style={{ cursor: 'pointer' }}
+                                onPointerDown={e => onSketchDown(e, [gx, gy])}
+                            />
+                        )),
+                    )}
+                </g>
+            );
+        }
+    }
+
     return (
         <div style={{ position: 'relative' }}>
             <svg
@@ -564,6 +686,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 onPointerUp={onUp}
                 onPointerCancel={() => setInteraction(null)}
             >
+                {sketchImage}
                 {grid}
                 <circle
                     cx={osx}
@@ -597,10 +720,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 >
                     y
                 </text>
-                {pairs}
-                {distanceCircles}
-                {deviceEls}
-                {nodeEls}
+                <g
+                    pointerEvents={onChangeSketch ? 'none' : undefined}
+                    opacity={onChangeSketch ? 0.6 : 1}
+                >
+                    {pairs}
+                    {distanceCircles}
+                    {deviceEls}
+                    {nodeEls}
+                </g>
+                {sketchGrips}
             </svg>
             <div style={{ position: 'absolute', right: 8, top: 8, display: 'flex', gap: 4 }}>
                 <button
