@@ -164,7 +164,8 @@ export async function loadSketch(socket: SketchSocket, ns: string): Promise<Sket
         return undefined;
     }
     const text = new TextDecoder().decode(decodeBase64((await socket.readFile(ns, INFO_FILE, true)).file));
-    const info = JSON.parse(text) as Omit<Sketch, 'url'>;
+    // the admin delivers json files URI encoded inside the base64
+    const info = JSON.parse(text.startsWith('%') ? decodeURIComponent(text) : text) as Omit<Sketch, 'url'>;
     const numbers = [info.x, info.y, info.width, info.rotation, info.opacity, info.aspect];
     const type = Object.keys(EXTENSIONS).find(t => info.file?.endsWith(`.${EXTENSIONS[t]}`));
     if (!info.file || !type || !numbers.every(n => Number.isFinite(n)) || !(info.aspect > 0)) {
