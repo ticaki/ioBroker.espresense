@@ -1,5 +1,7 @@
 /** Answers of the adapter about learned points, see src/lib/learning.ts and src/lib/calibration.ts */
 
+import type { House, HousePlacement } from '../../src/lib/house-plan';
+
 export type RoomSize = 'small' | 'medium' | 'large';
 export type Quality = 'good' | 'few' | 'moved';
 export type LearnStep = 'prepare' | 'rooms' | 'record' | 'check' | 'enable';
@@ -45,6 +47,40 @@ export interface LearnLive {
     rooms?: { room: string; fit: number }[];
 }
 
+/** Room of the floor plan of home3d */
+export interface PlanRoom {
+    id: string;
+    name: string;
+    area: number;
+    /** recommended number of points */
+    points: number;
+    small: boolean;
+    /** learned room */
+    room?: string;
+    /** receiver to take over together with the room */
+    receiver?: string;
+    receivers: string[];
+    /** good places for the next points */
+    places: [number, number][];
+}
+
+export interface HouseChoice {
+    instance: string;
+    project: string;
+    plan: string;
+    floor: string;
+    name: string;
+}
+
+/** Floor plan of home3d, see src/lib/house-source.ts */
+export interface HouseStatus {
+    rev: number;
+    problem?: 'missing' | 'unreadable';
+    placement?: HousePlacement;
+    /** lower left corner at 0,0 */
+    house?: House;
+}
+
 export interface LearnStatus {
     rev: number;
     enabled: boolean;
@@ -58,6 +94,7 @@ export interface LearnStatus {
     recording?: Place & { remaining: number; total: number; packets: Record<string, number> };
     receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number }[];
     live?: LearnLive;
+    planRooms?: PlanRoom[];
 }
 
 export interface LearnCheck {

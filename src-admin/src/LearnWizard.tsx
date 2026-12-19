@@ -27,12 +27,13 @@ import {
     type LearnRoom,
     type LearnStatus,
     type LearnStep,
+    type PlanRoom,
     type RoomSize,
     type Translate,
 } from './learn';
 
 /** What the wizard shows on the plan */
-export type LearnCanvas = Pick<FloorplanCanvasProps, 'marker' | 'onMoveMarker' | 'live' | 'locked'>;
+export type LearnCanvas = Pick<FloorplanCanvasProps, 'marker' | 'onMoveMarker' | 'live' | 'locked' | 'suggestions'>;
 
 interface LearnWizardProps {
     status: LearnStatus;
@@ -42,6 +43,8 @@ interface LearnWizardProps {
     devices: { id: string; name: string }[];
     receiverName: (id: string) => string;
     roomName: (id: string) => string;
+    /** room of the floor plan at a place; without id it is not among the learned rooms. undefined = not known */
+    roomAtPlace: (x: number, y: number) => { id?: string; name: string } | undefined;
     /** point that is recorded again at the same place */
     repeat?: LearnPoint;
     /** there is a sketch or a placed receiver: the plan is no empty grid */
@@ -256,7 +259,12 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
     const { status, command, t } = props;
     const [name, setName] = React.useState('');
     const [remove, setRemove] = React.useState<string | undefined>();
-    const open = status.receivers.filter(r => !status.rooms.some(l => l.id === r.id));
+    const planRooms = (status.planRooms ?? []).filter(p => !p.room);
+    // a receiver in a room of the plan is taken over together with the room
+    const inPlan = new Set((status.planRooms ?? []).flatMap(p => [...p.receivers, p.receiver]));
+    const open = status.receivers.filter(r => !inPlan.has(r.id) && !status.rooms.some(l => l.id === r.id));
+    const takePlanRoom = (p: PlanRoom): Promise<boolean> =>
+        command('learnRoomSave', { id: p.receiver, name: p.name, planRoom: p.id });
     const take = (id: string): Promise<boolean> =>
         command('learnRoomSave', {
             id,
@@ -276,6 +284,43 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
     return (
         <>
             <Typography>{t('flRoomsText')}</Typography>
+            {planRooms.length > 0 && (
+                <Box sx={{ my: 1 }}>
+                    <Typography variant="subtitle2">{t('fhRooms')}</Typography>
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 0.5 }}>
+                        {planRooms.map(p => (
+                            <Button
+                                key={p.id}
+                                variant="outlined"
+                                color={p.small ? 'inherit' : 'primary'}
+                                disabled={props.busy}
+                                sx={{ ...BIG, minHeight: 44, fontSize: 15, ...(p.small && { opacity: 0.6 }) }}
+                                onClick={() => void takePlanRoom(p)}
+                                data-testid={`learn-plan-${p.id}`}
+                            >
+                                + {p.name} ({p.area} m²)
+                            </Button>
+                        ))}
+                        {planRooms.some(p => !p.small) && (
+                            <Button
+                                variant="contained"
+                                disabled={props.busy}
+                                sx={{ ...BIG, minHeight: 44, fontSize: 15 }}
+                                onClick={() =>
+                                    void (async () => {
+                                        for (const p of planRooms.filter(r => !r.small)) {
+                                            await takePlanRoom(p);
+                                        }
+                                    })()
+                                }
+                                data-testid="learn-take-plan"
+                            >
+                                {t('flTakeAll')}
+                            </Button>
+                        )}
+                    </Box>
+                </Box>
+            )}
             {open.length > 0 && (
                 <Box sx={{ my: 1 }}>
                     <Typography variant="subtitle2">{t('flRoomsOfReceivers')}</Typography>
@@ -475,7 +520,11 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const [marker, setMarker] = React.useState<{ x: number; y: number } | undefined>();
     const fixed = recording ?? pending ?? interrupted ?? repeat;
     const chosen = status.session?.room;
-    const room = fixed?.room ?? chosen ?? nextRoom(status);
+    // the floor plan knows the room of a place better than the choice made before
+    const byPlace = !fixed && marker ? props.roomAtPlace(marker.x, marker.y) : undefined;
+    const room = fixed?.room ?? byPlace?.id ?? chosen ?? nextRoom(status);
+    const foreign = byPlace && !byPlace.id ? byPlace.name : undefined;
+    const plan = status.planRooms?.find(p => p.room === room);
     const info = status.rooms.find(r => r.id === room);
     const count = info ? pointsIn(status, info.id) : 0;
     const { done, total } = progress(status);
@@ -486,6 +535,9 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const start = (p: { room: string; x: number; y: number; replaces?: string }): void => {
         void command('learnStart', { device, room: p.room, x: p.x, y: p.y, replaces: p.replaces }).then(ok => {
             if (ok) {
+                if (p.room !== chosen && !p.replaces) {
+                    props.onSession({ room: p.room });
+                }
                 setMarker(undefined);
                 props.onRepeat(undefined);
             }
@@ -567,9 +619,8 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                     {text}
                     {!recording &&
                         !repeat &&
-                        !marker &&
                         !complete &&
-                        ` ${t('flHint')}: ${t(TIPS[count % TIPS.length])}`}
+                        (plan ? ` ${t('fhPlaces')}` : ` ${t('flHint')}: ${t(TIPS[count % TIPS.length])}`)}
                 </Typography>
             )}
             {recording && (
@@ -626,7 +677,16 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                 locked: true,
                 marker: place,
                 onMoveMarker: fixed ? undefined : (x, y) => setMarker({ x, y }),
+                suggestions: fixed || complete ? undefined : plan?.places,
             })}
+            {foreign && (
+                <Alert
+                    severity="warning"
+                    sx={{ mt: 1 }}
+                >
+                    {t('fhForeign', { room: foreign })}
+                </Alert>
+            )}
             {/* below the plan: a text above would push the plan away under the finger */}
             {marker && !fixed && <Typography sx={{ mt: 1 }}>{t('flHold')}</Typography>}
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
@@ -675,7 +735,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                         <Button
                             variant="contained"
                             sx={BIG}
-                            disabled={!place || !room || !device || props.busy}
+                            disabled={!place || !room || !device || !!foreign || props.busy}
                             onClick={() =>
                                 place &&
                                 room &&
@@ -799,7 +859,13 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
     const checked = result?.points.filter(p => p.found !== undefined) ?? [];
     const right = checked.filter(p => p.found === p.room).length;
     // rooms with a receiver that nobody learned: a device in there is searched in the other rooms
-    const missing = status.receivers.filter(r => r.state !== 'offline' && !pointsIn(status, r.id)).map(r => r.id);
+    const inPlan = new Set((status.planRooms ?? []).flatMap(p => p.receivers));
+    const missing = [
+        ...status.receivers
+            .filter(r => r.state !== 'offline' && !inPlan.has(r.id) && !pointsIn(status, r.id))
+            .map(r => props.receiverName(r.id)),
+        ...(status.planRooms ?? []).filter(p => !p.small && !(p.room && pointsIn(status, p.room))).map(p => p.name),
+    ];
     const suggestion = (id: string, text: string, rooms: string[], severity: 'warning' | 'info'): React.JSX.Element => (
         <Alert
             key={id}
@@ -884,12 +950,7 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
                 )
             )}
             {missing.length > 0 &&
-                suggestion(
-                    'missing',
-                    t('flMissing', { rooms: missing.map(props.receiverName).join(', ') }),
-                    [],
-                    'info',
-                )}
+                suggestion('missing', t('flMissing', { rooms: [...new Set(missing)].join(', ') }), [], 'info')}
             <LiveView {...props} />
         </>
     );

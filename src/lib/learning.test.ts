@@ -1,5 +1,7 @@
 import { expect } from 'chai';
 import { Learning, parseLearnData, RECORD_MS, summarize, type LearnData, type LearnRoom } from './learning';
+import { placeHouse, readHouse, roomAt, type House } from './house-plan';
+import { testPlan } from './house-plan.test';
 import { roomId } from './panel-bridge';
 import { SignalTracker } from './signal-tracker';
 
@@ -24,6 +26,8 @@ class World {
     written: string[] = [];
     byDistance = 'schlafen';
     offline = new Set<string>();
+    house: House | undefined;
+    positions: Record<string, [number, number]> = {};
     private timers: { at: number; run: () => void }[] = [];
     tracker!: SignalTracker;
     learning!: Learning;
@@ -55,6 +59,8 @@ class World {
                 writeRoom: (room: LearnRoom) => this.written.push(room.id),
                 removeRoom: room => this.removed.push(room.id),
                 roomByDistance: () => this.byDistance,
+                house: () => this.house,
+                receivers: () => RECEIVERS.map(id => ({ id, name: id, position: this.positions[id] })),
                 changed: () => {},
             },
             this.tracker,
@@ -307,6 +313,83 @@ describe('learning', () => {
         const { confused } = w.send('learnCheck').check;
         expect(confused[0].rooms).to.deep.equal(['Ankleide', 'Gaeste_Bad']);
         expect(confused[0].count).to.be.greaterThan(0);
+    });
+
+    it('floor plan: rooms, number of points and places come from it', () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        // hangs at the wall, a few centimetres inside the neighbouring room
+        w.positions = { kueche: [5.95, 6], wohnen: [1, 7], flur: [1, 3] };
+        w.learning.houseChanged();
+        const room = (name: string): any => w.send('learnGet').planRooms.find((r: any) => r.name === name);
+        expect(room('Küche')).to.include({ receiver: 'kueche', points: 5, area: 16, small: false });
+        expect(room('Wohnzimmer')).to.include({ receiver: 'wohnen' });
+        expect(room('Flur')).to.include({ receiver: 'flur' });
+        expect(room('Bad').receiver).to.equal(undefined);
+        expect(room('Schacht').small).to.equal(true);
+        w.send('learnRoomSave', { id: 'kueche', name: 'Küche', planRoom: 'r2' });
+        w.send('learnRoomSave', { name: 'Bad', planRoom: 'r4' });
+        expect(w.send('learnRoomSave', { name: 'Zweites Bad', planRoom: 'r4' }).error).to.equal(
+            'learnError_roomExists',
+        );
+        expect(w.data.rooms.map(r => [r.id, r.receiver, r.target, r.planRoom])).to.deep.equal([
+            ['kueche', true, 5, 'r2'],
+            ['Bad', false, 5, 'r4'],
+        ]);
+        expect(room('Bad').places).to.have.length(5);
+        // the place decides, not the chosen room
+        w.send('learnStart', { room: 'kueche', x: 6, y: 1 });
+        expect(w.send('learnGet').recording.room).to.equal('Bad');
+    });
+
+    it('floor plan added later: learned rooms are connected by their points; the position stays in the room', () => {
+        const w = new World();
+        w.learnAll();
+        w.send('learnEnable', { enabled: true });
+        // the hallway is bent around the corner of the bathroom, the middle between its two points lies outside
+        const bent = (id: string, name: string, points: [number, number][]): House['rooms'][number] => ({
+            id,
+            name,
+            points,
+            area: 10,
+        });
+        w.house = {
+            walls: [],
+            openings: [],
+            obstacles: [],
+            rooms: [
+                bent('a', 'Diele', [
+                    [4, 4],
+                    [6, 4],
+                    [6, 5.5],
+                    [4.5, 5.5],
+                    [4.5, 6.5],
+                    [6, 6.5],
+                    [6, 8],
+                    [4, 8],
+                ]),
+                bent('b', 'Bad', [
+                    [7, 5],
+                    [10, 5],
+                    [10, 7],
+                    [7, 7],
+                ]),
+            ],
+        };
+        w.learning.houseChanged();
+        expect(w.data.rooms.find(r => r.id === 'flur')?.planRoom).to.equal('a');
+        expect(w.data.rooms.find(r => r.id === 'Gaeste_Bad')?.planRoom).to.equal('b');
+        expect(w.data.rooms.find(r => r.id === 'kueche')?.planRoom).to.equal(undefined);
+        w.stay('flur', 40);
+        const between = { kueche: -78, flur: -68.5, schlafen: -68, wohnen: -79 };
+        for (let i = 0; i < 30; i++) {
+            w.time += 1000;
+            for (const [r, rssi] of Object.entries(between)) {
+                w.learning.add('phone', r, { rssi, n: 3, t: w.time }, false);
+            }
+            const { estimate } = w.learning.decide('phone', 'flur')!;
+            expect(roomAt(w.house, [estimate!.x, estimate!.y])?.id).to.equal('a');
+        }
     });
 
     it('unusable stored data is dropped', () => {

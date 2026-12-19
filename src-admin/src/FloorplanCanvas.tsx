@@ -1,6 +1,8 @@
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { House } from '../../src/lib/house-plan';
 import { bounds, classifyDeviation, deviationColor, distance3, gridStep, roundCm, type Vec3 } from './geometry';
+import { insidePolygon, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
 export interface CanvasNode {
@@ -32,6 +34,12 @@ export interface CanvasPoint {
 export interface FloorplanCanvasProps {
     points?: CanvasPoint[];
     onSelectPoint?: (id: string) => void;
+    /** floor plan of home3d, already placed */
+    house?: House;
+    /** set = the plan is being placed; called with the distance to its place at the start of the movement */
+    onMoveHouse?: (dx: number, dy: number, start: boolean) => void;
+    /** good places for the next points */
+    suggestions?: [number, number][];
     /** nodes, devices and sketch cannot be touched, a tap sets the marker */
     locked?: boolean;
     /** place of the next recording */
@@ -69,6 +77,7 @@ interface View {
 
 type Interaction =
     | { kind: 'pinch'; distance: number; mx: number; my: number; view: View }
+    | { kind: 'house'; pointerId: number; sx: number; sy: number }
     | { kind: 'marker'; pointerId: number; dx: number; dy: number }
     | { kind: 'pan'; pointerId: number; sx: number; sy: number; view: View; moved: boolean }
     | { kind: 'node'; pointerId: number; id: string; sx: number; sy: number; moved: boolean; x: number; y: number }
@@ -82,6 +91,15 @@ type Interaction =
           /** corner (±1, ±1) = resize */
           grip: 'move' | 'rotate' | [number, number];
       };
+
+/** A point inside the room for its name, the plan may contain L-shaped rooms. */
+function roomCentre(points: [number, number][]): [number, number] {
+    const n = points.length;
+    const centre: [number, number] = [0, 1].map(k => points.reduce((s, p) => s + p[k], 0) / n) as [number, number];
+    return insidePolygon(centre, points)
+        ? centre
+        : (suggestPlaces({ id: '', name: '', area: 0, points }, 1)[0] ?? centre);
+}
 
 const MARKER_COLOR = '#d81b60';
 /** A finger trembles more than a mouse: up to this many pixels it is a tap. */
@@ -104,6 +122,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     const bg = dark ? '#1e1e1e' : '#fafafa';
     const gridColor = dark ? '#333' : '#e4e4e4';
     const axisColor = dark ? '#777' : '#999';
+    const wallColor = dark ? '#9aa4ad' : '#546e7a';
 
     useLayoutEffect(() => {
         const el = svgRef.current;
@@ -133,6 +152,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 points.push([d.pos[0] - r, d.pos[1] - r, 0], [d.pos[0] + r, d.pos[1] + r, 0]);
             }
         }
+        points.push(...(props.house?.rooms ?? []).flatMap(r => r.points.map(([x, y]): Vec3 => [x, y, 0])));
         if (sketch) {
             points.push(...sketchCorners(sketch, sketch.aspect).map(([x, y]): Vec3 => [x, y, 0]));
         }
@@ -141,16 +161,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
         const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
         setView({ scale, ox, oy });
-    }, [positioned, props.devices, props.points, sketch, width, height]);
+    }, [positioned, props.devices, props.points, props.house, sketch, width, height]);
 
     // fit once, as soon as there is something to show
     const fitted = useRef(false);
     useEffect(() => {
         if (!fitted.current) {
             fit();
-            fitted.current = (positioned.length > 0 || !!sketch) && measured.current;
+            fitted.current = (positioned.length > 0 || !!sketch || !!props.house) && measured.current;
         }
-    }, [fit, positioned.length, sketch]);
+    }, [fit, positioned.length, sketch, props.house]);
 
     const v = view ?? { scale: 50, ox: 40, oy: height - 40 };
     const toScreen = (x: number, y: number): [number, number] => [v.ox + x * v.scale, v.oy - y * v.scale];
@@ -231,6 +251,11 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         }
         const [sx, sy] = localPoint(e);
         svgRef.current?.setPointerCapture(e.pointerId);
+        if (props.onMoveHouse && props.house?.rooms.some(r => insidePolygon(toWorld(sx, sy), r.points))) {
+            props.onMoveHouse(0, 0, true);
+            setInteraction({ kind: 'house', pointerId: e.pointerId, sx, sy });
+            return;
+        }
         setInteraction({ kind: 'pan', pointerId: e.pointerId, sx, sy, view: v, moved: false });
     };
 
@@ -288,6 +313,10 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         if (interaction.kind === 'marker') {
             const [x, y] = toWorld(sx + interaction.dx, sy + interaction.dy);
             props.onMoveMarker?.(roundCm(x), roundCm(y));
+            return;
+        }
+        if (interaction.kind === 'house') {
+            props.onMoveHouse?.((sx - interaction.sx) / v.scale, (interaction.sy - sy) / v.scale, false);
             return;
         }
         const moved = interaction.moved || Math.hypot(sx - interaction.sx, sy - interaction.sy) > slop(e);
@@ -680,6 +709,104 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             );
         });
 
+    // ---- floor plan of home3d ----
+    let houseEl: React.JSX.Element | null = null;
+    if (props.house) {
+        const { rooms, walls, openings, obstacles } = props.house;
+        const path = (points: [number, number][]): string => points.map(([x, y]) => toScreen(x, y).join(',')).join(' ');
+        houseEl = (
+            <g
+                data-testid="house-plan"
+                pointerEvents="none"
+            >
+                {rooms.map(r => (
+                    <polygon
+                        key={r.id}
+                        points={path(r.points)}
+                        fill={dark ? '#2a2a2a' : '#fff'}
+                        fillOpacity={0.6}
+                    />
+                ))}
+                {obstacles.map(o => (
+                    <polygon
+                        key={o.id}
+                        points={path(o.points)}
+                        fill={wallColor}
+                        fillOpacity={0.25}
+                        stroke={wallColor}
+                    />
+                ))}
+                {walls.map((w, i) => {
+                    const [x1, y1] = toScreen(...w.a);
+                    const [x2, y2] = toScreen(...w.b);
+                    return (
+                        <line
+                            key={i}
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke={wallColor}
+                            strokeWidth={Math.max(w.thickness * v.scale, 2)}
+                            strokeLinecap="round"
+                        />
+                    );
+                })}
+                {openings.map((o, i) => {
+                    const [x1, y1] = toScreen(...o.a);
+                    const [x2, y2] = toScreen(...o.b);
+                    return (
+                        <line
+                            key={i}
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke={o.kind === 'door' ? '#c98b4f' : '#5aa9e6'}
+                            strokeWidth={Math.max(0.12 * v.scale, 3)}
+                        />
+                    );
+                })}
+                {rooms
+                    .filter(r => r.area * v.scale ** 2 > 2500)
+                    .map(r => {
+                        const [x, y] = toScreen(...roomCentre(r.points));
+                        return (
+                            <text
+                                key={r.id}
+                                x={x}
+                                y={y}
+                                fontSize={12}
+                                textAnchor="middle"
+                                fill={axisColor}
+                                {...halo}
+                            >
+                                {r.name}
+                            </text>
+                        );
+                    })}
+            </g>
+        );
+    }
+    const suggestionEls = (props.marker ? [] : (props.suggestions ?? [])).map(([wx, wy], i) => {
+        const [x, y] = toScreen(wx, wy);
+        return (
+            <circle
+                key={`sg_${i}`}
+                data-testid="learn-suggested"
+                cx={x}
+                cy={y}
+                r={i ? 8 : 12}
+                fill={MARKER_COLOR}
+                fillOpacity={0.08}
+                stroke={MARKER_COLOR}
+                strokeWidth={i ? 1 : 2}
+                strokeDasharray="4 3"
+                pointerEvents="none"
+            />
+        );
+    });
+
     // ---- learned points and the place of the next recording ----
     const pointEls = (props.points ?? []).map(p => {
         const [x, y] = toScreen(p.x, p.y);
@@ -910,6 +1037,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 }}
             >
                 {sketchImage}
+                {houseEl}
                 {grid}
                 <circle
                     cx={osx}
@@ -944,15 +1072,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     y
                 </text>
                 <g
-                    pointerEvents={onChangeSketch || props.locked ? 'none' : undefined}
-                    opacity={onChangeSketch || props.locked ? 0.6 : 1}
+                    pointerEvents={onChangeSketch || props.onMoveHouse || props.locked ? 'none' : undefined}
+                    opacity={onChangeSketch || props.onMoveHouse || props.locked ? 0.6 : 1}
                 >
                     {pairs}
                     {distanceCircles}
                     {deviceEls}
                     {nodeEls}
                 </g>
-                {!onChangeSketch && pointEls}
+                {!onChangeSketch && !props.onMoveHouse && pointEls}
+                {suggestionEls}
                 {liveEl}
                 {markerEl}
                 {sketchGrips}

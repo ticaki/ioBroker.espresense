@@ -1,0 +1,301 @@
+import { expect } from 'chai';
+import {
+    clampIntoRoom,
+    houseChoices,
+    insidePolygon,
+    nearestOnPolygon,
+    placeHouse,
+    pointsForArea,
+    readHouse,
+    roomAt,
+    suggestPlaces,
+    type House,
+} from './house-plan';
+import { HouseSource, parseHouseData, type HouseData } from './house-source';
+
+/** Made-up flat in the format of home3d: z grows downwards. The hallway is L-shaped, the kitchen open to the hallway. */
+export function testPlan(): any {
+    return {
+        version: 2,
+        plans: {
+            main: {
+                id: 'main',
+                name: 'Testwohnung',
+                building: {
+                    version: 1,
+                    settings: { wall_exterior: 0.3, wall_interior: 0.1 },
+                    floors: [
+                        {
+                            id: 'eg',
+                            name: 'Erdgeschoss',
+                            rooms: [
+                                {
+                                    id: 'r1',
+                                    name: 'Wohnzimmer',
+                                    points: [
+                                        [1, 1],
+                                        [7, 1],
+                                        [7, 5],
+                                        [1, 5],
+                                    ],
+                                    wall_thickness: [null, 0.24, null, 0.4],
+                                },
+                                {
+                                    id: 'r2',
+                                    name: 'Küche',
+                                    points: [
+                                        [7, 1],
+                                        [11, 1],
+                                        [11, 5],
+                                        [7, 5],
+                                    ],
+                                    wall_heights: [null, null, 0, null],
+                                },
+                                {
+                                    id: 'r3',
+                                    name: 'Flur',
+                                    points: [
+                                        [1, 5],
+                                        [11, 5],
+                                        [11, 6.5],
+                                        [3, 6.5],
+                                        [3, 9],
+                                        [1, 9],
+                                    ],
+                                },
+                                {
+                                    id: 'r4',
+                                    name: 'Bad',
+                                    points: [
+                                        [3, 6.5],
+                                        [11, 6.5],
+                                        [11, 9],
+                                        [3, 9],
+                                    ],
+                                },
+                                {
+                                    id: 'r5',
+                                    name: 'Schacht',
+                                    points: [
+                                        [11, 1],
+                                        [11.5, 1],
+                                        [11.5, 2],
+                                        [11, 2],
+                                    ],
+                                },
+                            ],
+                            openings: [
+                                { id: 'd1', room_id: 'r4', edge: 0, offset: 1, width: 0.9, type: 'door' },
+                                { id: 'w1', room_id: 'r1', edge: 0, offset: 3, width: 2, type: 'window' },
+                                { id: 'g1', room_id: 'r1', edge: 0, offset: 5, width: 1, type: 'garage' },
+                            ],
+                            furniture: [
+                                { id: 'f1', type: 'wardrobe', x: 4, z: 4, rotation: 90, w: 2, d: 0.6, h: 2.1 },
+                                { id: 'f2', type: 'table', x: 2, z: 2, rotation: 0, w: 2, d: 1, h: 0.75 },
+                                { id: 'f3', type: 'lamp_floor', x: 2, z: 2, rotation: 0, w: 1, d: 1, h: 1.6 },
+                            ],
+                        },
+                    ],
+                },
+            },
+        },
+    };
+}
+
+describe('house-plan', () => {
+    const house = readHouse(testPlan(), 'main', 'eg');
+    const wall = (x: number, y: number): House['walls'] =>
+        house.walls.filter(w => nearestOnPolygon([x, y], [w.a, w.b]).distance < 0.01);
+
+    it('lists the floors', () => {
+        expect(houseChoices(testPlan())).to.deep.equal([
+            { plan: 'main', floor: 'eg', name: 'Testwohnung: Erdgeschoss' },
+        ]);
+    });
+
+    it('y points upwards, the lower left corner is 0,0', () => {
+        expect(house.rooms.find(r => r.id === 'r1')!.points).to.deep.equal([
+            [0, 8],
+            [6, 8],
+            [6, 4],
+            [0, 4],
+        ]);
+        expect(roomAt(house, [1, 1])?.name).to.equal('Flur');
+        expect(roomAt(house, [5, 1])?.name).to.equal('Bad');
+        expect(roomAt(house, [-1, 1])).to.equal(undefined);
+        expect(house.rooms.map(r => Math.round(r.area * 10) / 10)).to.deep.equal([24, 16, 20, 20, 0.5]);
+    });
+
+    it('walls: shared once with the larger thickness, outer ones, cut at the corners of neighbours, open passages', () => {
+        expect(wall(6, 6)).to.have.length(1);
+        expect(wall(6, 6)[0]).to.include({ thickness: 0.24, exterior: false });
+        expect(wall(0, 6)[0]).to.include({ thickness: 0.4, exterior: true });
+        expect(wall(3, 8)[0]).to.include({ thickness: 0.3, exterior: true });
+        // living room to hallway, kitchen to hallway is open
+        expect(wall(3, 4)[0]).to.include({ thickness: 0.1, exterior: false });
+        expect(wall(8, 4)).to.have.length(0);
+        expect(wall(5, 2.5)).to.have.length(1);
+    });
+
+    it('doors, windows and tall furniture', () => {
+        expect(house.openings).to.have.length(2);
+        expect(house.openings[0]).to.deep.equal({ a: [2.55, 2.5], b: [3.45, 2.5], kind: 'door' });
+        expect(house.obstacles.map(o => o.id)).to.deep.equal(['f1']);
+        // turned by 90°: 0.6 m wide, 2 m deep
+        const xs = house.obstacles[0].points.map(p => p[0]);
+        const ys = house.obstacles[0].points.map(p => p[1]);
+        expect(Math.max(...xs) - Math.min(...xs)).to.be.closeTo(0.6, 0.01);
+        expect(Math.max(...ys) - Math.min(...ys)).to.be.closeTo(2, 0.01);
+    });
+
+    it('placement: rotation in quarter turns, then the lower left corner', () => {
+        const placed = placeHouse(house, { x: 2, y: -3, turns: 1 });
+        const points = placed.rooms.flatMap(r => r.points);
+        expect(Math.min(...points.map(p => p[0]))).to.equal(2);
+        expect(Math.min(...points.map(p => p[1]))).to.equal(-3);
+        expect(Math.max(...points.map(p => p[0]))).to.be.closeTo(10, 1e-6);
+        expect(Math.max(...points.map(p => p[1]))).to.be.closeTo(7.5, 1e-6);
+        // the hallway was in the lower left corner, after a turn to the left it is in the lower right one
+        expect(roomAt(placed, [9, -2])?.name).to.equal('Flur');
+        expect(placeHouse(house, { x: 0, y: 0, turns: 4 })).to.deep.equal(house);
+    });
+
+    it('clamps positions into a room that is not convex', () => {
+        const flur = house.rooms.find(r => r.id === 'r3')!;
+        expect(clampIntoRoom([1, 1], flur)).to.deep.equal([1, 1]);
+        for (const p of [
+            [5, 1],
+            [4, 6],
+            [-3, -3],
+            [20, 3],
+        ] as [number, number][]) {
+            const q = clampIntoRoom(p, flur);
+            expect(nearestOnPolygon(q, flur.points).distance, String(p)).to.be.lessThan(0.21);
+            expect(insidePolygon(q, flur.points) || nearestOnPolygon(q, flur.points).distance < 1e-6).to.equal(true);
+        }
+    });
+
+    it('number and places of the points', () => {
+        expect([1, 4, 8, 15, 24, 60].map(pointsForArea)).to.deep.equal([2, 2, 3, 5, 5, 8]);
+        const bad = house.rooms.find(r => r.id === 'r4')!;
+        const places = suggestPlaces(bad, 4);
+        expect(places).to.have.length(4);
+        for (const p of places) {
+            expect(insidePolygon(p, bad.points)).to.equal(true);
+            expect(nearestOnPolygon(p, bad.points).distance).to.be.greaterThan(0.5);
+        }
+        const [next] = suggestPlaces(bad, 1, [[3, 1.2]]);
+        expect(next[0]).to.be.greaterThan(8);
+    });
+
+    it('refuses everything it does not understand, with the reason', () => {
+        const broken = (change: (plan: any, floor: any) => void): string => {
+            const plan = testPlan();
+            change(plan, plan.plans.main.building.floors[0]);
+            try {
+                readHouse(plan, 'main', 'eg');
+            } catch (e) {
+                return (e as Error).message;
+            }
+            return '';
+        };
+        expect(broken(p => (p.version = 3))).to.match(/version 3/);
+        expect(broken(p => delete p.plans.main)).to.match(/main no longer exists/);
+        expect(broken(p => (p.plans.main.building.version = 2))).to.match(/building version/);
+        expect(broken((_p, f) => (f.id = 'og'))).to.match(/floor eg/);
+        expect(broken((_p, f) => (f.rooms[0].points[0] = [1, 'x']))).to.match(/corner of r1/);
+        expect(
+            broken(
+                (_p, f) =>
+                    (f.rooms[0].points = [
+                        [0, 0],
+                        [1, 1],
+                    ]),
+            ),
+        ).to.match(/r1 has no area/);
+        expect(broken((_p, f) => (f.rooms = []))).to.match(/no rooms/);
+        expect(broken((_p, f) => (f.openings[0].width = null))).to.match(/width/);
+        expect(() => readHouse(testPlan(), '__proto__', 'eg')).to.throw(/no longer exists/);
+        expect(() => readHouse('text', 'main', 'eg')).to.throw();
+    });
+});
+
+describe('house-source', () => {
+    const source = { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'eg' };
+    let files: Record<string, string>;
+    let saved: HouseData | undefined;
+    let log: string[];
+    let changes: number;
+    let watched: unknown;
+    const create = (): HouseSource =>
+        new HouseSource({
+            log: { debug: () => {}, info: () => {}, warn: t => log.push(t) },
+            projects: () => Promise.resolve(Object.keys(files).map(project => ({ instance: 'home3d.0', project }))),
+            read: (_instance, project) => Promise.resolve(files[project]),
+            watch: w => (watched = w),
+            save: data => (saved = JSON.parse(JSON.stringify(data))),
+            changed: () => changes++,
+        });
+
+    beforeEach(() => {
+        files = { default: JSON.stringify(testPlan()), other: 'broken' };
+        saved = undefined;
+        log = [];
+        changes = 0;
+        watched = undefined;
+    });
+
+    it('nothing chosen: no plan, nothing stored', async () => {
+        const h = create();
+        await h.load(parseHouseData(undefined));
+        expect(h.house).to.equal(undefined);
+        expect(saved).to.equal(undefined);
+        expect(watched).to.equal(undefined);
+    });
+
+    it('choose, fix, restart; the plan is only used after it was fixed', async () => {
+        const h = create();
+        await h.load({ version: 1 });
+        expect(((await h.command('houseChoices', {})) as any).choices).to.deep.equal([
+            { ...source, name: 'Testwohnung: Erdgeschoss' },
+        ]);
+        const answer: any = await h.command('houseSelect', source);
+        expect(answer.house.rooms).to.have.length(5);
+        expect(h.house).to.equal(undefined);
+        await h.command('housePlace', { x: 1, y: 2, turns: 0 });
+        expect(roomAt(h.house!, [2, 3])?.name).to.equal('Flur');
+        expect(watched).to.deep.equal(source);
+        const again = create();
+        await again.load(parseHouseData(saved));
+        expect(again.house).to.deep.equal(h.house);
+        await again.command('houseRemove', {});
+        expect(again.house).to.equal(undefined);
+        expect(saved).to.deep.equal({ version: 1 });
+    });
+
+    it('follows changes; an unusable or missing file keeps the last plan and warns once', async () => {
+        const h = create();
+        await h.load({ version: 1 });
+        await h.command('houseSelect', source);
+        await h.command('housePlace', { x: 0, y: 0, turns: 0 });
+        log = [];
+        files.default = '{"version":3}';
+        await h.refresh();
+        await h.refresh();
+        expect(h.house?.rooms).to.have.length(5);
+        expect(log).to.have.length(1);
+        expect(((await h.command('houseGet', {})) as any).problem).to.equal('unreadable');
+        delete files.default;
+        await h.refresh();
+        expect(h.house?.rooms).to.have.length(5);
+        const plan = testPlan();
+        plan.plans.main.building.floors[0].rooms[3].name = 'Dusche';
+        files.default = JSON.stringify(plan);
+        const before = changes;
+        await h.refresh();
+        await h.refresh();
+        expect(h.house?.rooms[3].name).to.equal('Dusche');
+        expect(changes - before).to.equal(1);
+        expect(((await h.command('houseGet', {})) as any).problem).to.equal(undefined);
+    });
+});

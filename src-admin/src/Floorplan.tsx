@@ -37,11 +37,15 @@ import {
     ask,
     progress,
     type CalibrationInfo,
+    type HouseChoice,
+    type HouseStatus,
     type LearnCheck,
     type LearnPoint,
     type LearnStatus,
     type Translate,
 } from './learn';
+import HouseBar from './HouseBar';
+import { placeHouse, roomAt, type House, type HousePlacement } from '../../src/lib/house-plan';
 import LearnWizard, { toCanvasPoints, type LearnCanvas } from './LearnWizard';
 import NumberInput from './NumberInput';
 import SketchBar from './SketchBar';
@@ -76,6 +80,12 @@ interface FloorplanState extends ConfigGenericState {
     learnRepeat?: LearnPoint;
     /** the user wants to delete: one point or all */
     learnConfirm?: 'point' | 'all';
+    /** floor plan of home3d */
+    house?: HouseStatus;
+    houseVisible: boolean;
+    houseBusy: boolean;
+    /** placement being edited, only stored by "fix" */
+    houseDraft?: HousePlacement;
     calibrations: CalibrationInfo[];
     /** rooms of NSPanels */
     panelRooms: string[];
@@ -135,6 +145,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             learnOpen: false,
             learnBusy: false,
             learnPointsVisible: true,
+            houseVisible: true,
+            houseBusy: false,
             calibrations: [],
             panelRooms: [],
         };
@@ -200,6 +212,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private async load(): Promise<void> {
         const ns = this.ns;
+        if (!this.state.houseDraft) {
+            void this.houseCommand('houseGet', { get: true });
+        }
         // before the nodes, so that the first "show all" knows the sketch; a broken sketch must not hide the plan
         let sketchError: string | undefined;
         try {
@@ -592,6 +607,74 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         this.setState({ calibrate: { device, room, error } });
     }
 
+    private houseCommand = async (command: string, data: Record<string, unknown>): Promise<boolean> => {
+        if (!this.props.alive) {
+            return false;
+        }
+        this.setState({ houseBusy: true });
+        try {
+            const answer = await ask<HouseStatus>(this.socket, this.ns, command, data);
+            if (this.mounted) {
+                this.setState({
+                    house: answer,
+                    houseBusy: false,
+                    error: undefined,
+                    // chosen but never placed: the plan waits for its place
+                    houseDraft: answer.house && !answer.placement ? { x: 0, y: 0, turns: 0 } : undefined,
+                });
+            }
+            return true;
+        } catch (e) {
+            if (this.mounted) {
+                this.setState({
+                    houseBusy: false,
+                    // an older adapter or a page opened too early: no message without a click
+                    ...(command === 'houseGet' ? {} : { error: this.getText((e as Error).message) }),
+                });
+            }
+            return false;
+        }
+    };
+
+    private houseChoices = async (): Promise<HouseChoice[] | undefined> => {
+        try {
+            const { choices } = await ask<{ choices: HouseChoice[] }>(this.socket, this.ns, 'houseChoices', {
+                get: true,
+            });
+            return choices;
+        } catch (e) {
+            this.setState({ error: this.getText((e as Error).message) });
+            return undefined;
+        }
+    };
+
+    private placedHouse: { key: string; house: House } | undefined;
+
+    /** The plan at its place, or where it is being moved to. The same object as long as nothing changes. */
+    private shownHouse(): House | undefined {
+        const { house, houseDraft } = this.state;
+        const placement = houseDraft ?? house?.placement;
+        if (!house?.house || !placement) {
+            return undefined;
+        }
+        const key = `${house.rev} ${JSON.stringify(placement)}`;
+        if (this.placedHouse?.key !== key) {
+            this.placedHouse = { key, house: placeHouse(house.house, placement) };
+        }
+        return this.placedHouse.house;
+    }
+
+    private houseMoveStart: HousePlacement | undefined;
+    private moveHouse = (dx: number, dy: number, start: boolean): void => {
+        if (start) {
+            this.houseMoveStart = this.state.houseDraft;
+        }
+        const from = this.houseMoveStart;
+        if (from) {
+            this.setState({ houseDraft: { ...from, x: roundCm(from.x + dx), y: roundCm(from.y + dy) } });
+        }
+    };
+
     private renderLearnBar(): React.JSX.Element | null {
         const { learn } = this.state;
         if (!learn) {
@@ -771,7 +854,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         const { learn } = this.state;
         return (
             <FloorplanCanvas
-                sketch={this.state.sketch}
+                // the plan shows the same, only more exactly
+                sketch={this.shownHouse() ? undefined : this.state.sketch}
+                house={this.shownHouse()}
                 nodes={nodes}
                 devices={[]}
                 points={learn ? toCanvasPoints(learn, this.tr, this.roomName) : []}
@@ -792,6 +877,13 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         );
     }
 
+    /** Learned room at a place of the floor plan. */
+    private learnRoomAt = (x: number, y: number): { id?: string; name: string } | undefined => {
+        const house = this.shownHouse();
+        const room = house && roomAt(house, [x, y]);
+        return room && { id: this.state.learn?.planRooms?.find(r => r.id === room.id)?.room, name: room.name };
+    };
+
     private renderWizard(learn: LearnStatus, nodes: CanvasNode[], devices: CanvasDevice[]): React.JSX.Element {
         const device = learn.session?.device;
         return (
@@ -806,8 +898,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 devices={devices.map(d => ({ id: d.id, name: d.name }))}
                 receiverName={id => this.state.nodeNames[id] ?? id}
                 roomName={this.roomName}
+                roomAtPlace={this.learnRoomAt}
                 repeat={this.state.learnRepeat}
-                planReady={!!this.state.sketch || nodes.some(n => n.pos)}
+                planReady={!!this.state.sketch || !!this.shownHouse() || nodes.some(n => n.pos)}
                 busy={this.state.learnBusy}
                 onRepeat={learnRepeat => this.setState({ learnRepeat })}
                 onSession={change => void this.learnCommand('learnSession', change)}
@@ -1169,21 +1262,40 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
                             </Box>
                         </Box>
-                        <SketchBar
-                            sketch={this.state.sketch}
-                            draft={this.state.sketchDraft}
-                            visible={this.state.sketchVisible}
-                            busy={this.state.sketchBusy}
-                            onVisible={sketchVisible => this.setState({ sketchVisible })}
-                            onFile={file => void this.editSketch(file)}
-                            onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
-                            onChange={this.changeSketch}
-                            onFix={() => void this.fixSketch()}
-                            onCancel={() => this.setState({ sketchDraft: undefined })}
-                            onRemove={() => void this.removeSketch()}
-                            t={t}
-                        />
+                        {!this.state.houseDraft && (
+                            <SketchBar
+                                sketch={this.state.sketch}
+                                draft={this.state.sketchDraft}
+                                visible={this.state.sketchVisible}
+                                busy={this.state.sketchBusy}
+                                onVisible={sketchVisible => this.setState({ sketchVisible })}
+                                onFile={file => void this.editSketch(file)}
+                                onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
+                                onChange={this.changeSketch}
+                                onFix={() => void this.fixSketch()}
+                                onCancel={() => this.setState({ sketchDraft: undefined })}
+                                onRemove={() => void this.removeSketch()}
+                                t={t}
+                            />
+                        )}
+                        {!this.state.sketchDraft && (
+                            <HouseBar
+                                status={this.state.house}
+                                draft={this.state.houseDraft}
+                                visible={this.state.houseVisible}
+                                busy={this.state.houseBusy}
+                                loadChoices={this.houseChoices}
+                                onSelect={choice => void this.houseCommand('houseSelect', { ...choice })}
+                                onVisible={houseVisible => this.setState({ houseVisible })}
+                                onDraft={houseDraft => this.setState({ houseDraft, placingNode: undefined })}
+                                onFix={() => void this.houseCommand('housePlace', { ...this.state.houseDraft })}
+                                onRemove={() => void this.houseCommand('houseRemove', { remove: true })}
+                                t={this.tr}
+                            />
+                        )}
                         <FloorplanCanvas
+                            house={this.state.houseDraft || this.state.houseVisible ? this.shownHouse() : undefined}
+                            onMoveHouse={this.state.houseDraft ? this.moveHouse : undefined}
                             sketch={
                                 this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)
                             }
