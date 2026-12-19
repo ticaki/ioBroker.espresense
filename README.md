@@ -325,6 +325,9 @@ The same button contains two trials, both **off by default**:
 | 2 to 5 points per room: without plan / with plan / with walls | 84 / 83 / 83 % | 1.3 / 1.3 / 1.3 m |
 | every third room set up, but not learned, 5 receivers: without plan / with plan / with walls | 60 / 79 / 81 % | 1.7 / 1.3 / 1.3 m |
 
+With 2 to 5 points in every room the plan costs a little and gains a little: over 1250 simulated flats the right room was found
+in 0.35 ± 0.14 percentage points less, the position was 5 cm better.
+
 In a real flat single signals differed from the expected ones by up to 23 dB, therefore learned points remain the recommended way.
 
 3D Home is only read, changes there are taken over at once. The file format is internal to that adapter: if it cannot be read, the last
