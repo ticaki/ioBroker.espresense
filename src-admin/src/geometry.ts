@@ -102,3 +102,37 @@ export function bounds(points: Vec3[], margin = 1): { minX: number; minY: number
 export function cleanId(id: string): string {
     return id.replace(/[^0-9A-Za-z_-]/gu, '_');
 }
+
+/**
+ * Free distance from a place to the next wall, as measured with a tape: to the surface of the wall. Doors count as wall.
+ * Walls between rooms are drawn along their middle, outer walls along their inner side.
+ *
+ * @param walls walls of the floor plan
+ * @param from place in metres
+ * @param direction unit vector along an axis
+ * @returns distance in metres, undefined without a wall in this direction
+ */
+export function wallDistance(
+    walls: { a: [number, number]; b: [number, number]; thickness: number; exterior: boolean }[],
+    from: [number, number],
+    direction: [number, number],
+): number | undefined {
+    let nearest: number | undefined;
+    for (const { a, b, thickness, exterior } of walls) {
+        const [ux, uy] = [b[0] - a[0], b[1] - a[1]];
+        const length = Math.hypot(ux, uy);
+        const cross = direction[0] * uy - direction[1] * ux;
+        if (!(length > 0) || Math.abs(cross) < length * 0.05) {
+            continue; // along the wall
+        }
+        const [wx, wy] = [a[0] - from[0], a[1] - from[1]];
+        const distance = (wx * uy - wy * ux) / cross;
+        const along = (wx * direction[1] - wy * direction[0]) / cross;
+        if (distance <= 0 || along < 0 || along > 1) {
+            continue;
+        }
+        const free = Math.max(distance - (exterior ? 0 : ((thickness / 2) * length) / Math.abs(cross)), 0);
+        nearest = Math.min(nearest ?? Infinity, free);
+    }
+    return nearest;
+}

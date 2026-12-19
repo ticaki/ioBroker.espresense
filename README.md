@@ -268,7 +268,8 @@ press *Learn rooms*. You are guided through five steps:
 5. **Switch on.** The switch can be changed at any time, the points are kept.
 
 Tap a learned point to view or delete it or to record it again. While learning, hold and drag a point to move it. Its values
-stay, so move it only to where you really stood while recording. Rooms without receiver can be renamed; their id below `rooms.*` stays.
+stay, so move it only to where you really stood while recording. With a floor plan of
+home3d the marker shows its distance to the nearest walls (surface, doors count as wall), so places can be measured with a tape. Rooms without receiver can be renamed; their id below `rooms.*` stays.
 
 How it works:
 

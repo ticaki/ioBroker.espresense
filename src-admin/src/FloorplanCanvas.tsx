@@ -10,6 +10,7 @@ import {
     labelEvery,
     roundCm,
     type Vec3,
+    wallDistance,
 } from './geometry';
 import { insidePolygon, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
@@ -906,6 +907,76 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             </g>
         );
     });
+    // ---- distances from the place being chosen to the nearest walls, one across and one upright ----
+    const tape: { x: number; y: number } | undefined =
+        interaction?.kind === 'point' && interaction.moved
+            ? interaction
+            : props.onMoveMarker
+              ? props.marker
+              : undefined;
+    const tapeEls: React.JSX.Element[] = [];
+    if (tape && props.house?.rooms.some(r => insidePolygon([tape.x, tape.y], r.points))) {
+        const { walls } = props.house;
+        const axes: [number, number][][] = [
+            [
+                [-1, 0],
+                [1, 0],
+            ],
+            [
+                [0, -1],
+                [0, 1],
+            ],
+        ];
+        const [x, y] = toScreen(tape.x, tape.y);
+        for (const directions of axes) {
+            const [best] = directions
+                .map(d => ({ d, free: wallDistance(walls, [tape.x, tape.y], d) ?? Infinity }))
+                .sort((a, b) => a.free - b.free);
+            if (!Number.isFinite(best.free)) {
+                continue;
+            }
+            const [dx, dy] = best.d;
+            const [ex, ey] = toScreen(tape.x + dx * best.free, tape.y + dy * best.free);
+            // next to the line, not below the finger: short lines get their number behind the marker's circle
+            const at = Math.max((best.free * v.scale) / 2, 42);
+            tapeEls.push(
+                <g
+                    key={dx ? 'across' : 'upright'}
+                    data-testid={dx ? 'tape-across' : 'tape-upright'}
+                    pointerEvents="none"
+                >
+                    <line
+                        x1={x}
+                        y1={y}
+                        x2={ex}
+                        y2={ey}
+                        stroke={MARKER_COLOR}
+                        strokeWidth={1.25}
+                        strokeDasharray="4 3"
+                    />
+                    <line
+                        x1={ex - (dy ? 5 : 0)}
+                        y1={ey - (dx ? 5 : 0)}
+                        x2={ex + (dy ? 5 : 0)}
+                        y2={ey + (dx ? 5 : 0)}
+                        stroke={MARKER_COLOR}
+                        strokeWidth={1.5}
+                    />
+                    <text
+                        x={dx ? x + dx * at : x + 5}
+                        y={dx ? y - 5 : y - dy * at + 4}
+                        fontSize={11}
+                        fontWeight={600}
+                        textAnchor={dx ? 'middle' : 'start'}
+                        fill={MARKER_COLOR}
+                        {...halo}
+                    >
+                        {`${best.free.toFixed(2)} m`}
+                    </text>
+                </g>,
+            );
+        }
+    }
     let markerEl: React.JSX.Element | null = null;
     if (props.marker) {
         const [x, y] = toScreen(props.marker.x, props.marker.y);
@@ -1150,6 +1221,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 {suggestionEls}
                 {liveEl}
                 {markerEl}
+                {tapeEls}
                 {sketchGrips}
             </svg>
             <div style={{ position: 'absolute', right: 8, top: 8, display: 'flex', gap: 4 }}>
