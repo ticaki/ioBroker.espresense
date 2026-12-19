@@ -393,6 +393,369 @@
                 }
             }
         },
+        "_panels": {
+            "type": "panel",
+            "label": "tabPanels",
+            "items": {
+                "panelsIntro": {
+                    "type": "staticText",
+                    "text": "panelsIntro",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsEnabled": {
+                    "type": "checkbox",
+                    "label": "panelsEnabled",
+                    "default": false,
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsAccessHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "panelsAccessHeader",
+                    "size": 2,
+                    "hidden": "!data.panelsEnabled"
+                },
+                "panelsAccessInfo": {
+                    "type": "staticText",
+                    "text": "panelsAccessInfo",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsSource": {
+                    "type": "instance",
+                    "adapter": "nspanel-lovelace-ui",
+                    "label": "panelsSource",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsFetch": {
+                    "type": "sendTo",
+                    "command": "panelAccess",
+                    "jsonData": "{\"instance\": \"${data.panelsSource}\"}",
+                    "label": "panelsFetch",
+                    "variant": "contained",
+                    "useNative": true,
+                    "showProcess": true,
+                    "timeout": 28000,
+                    "disabled": "!data.panelsSource",
+                    "hidden": "!data.panelsEnabled",
+                    "result": {
+                        "panelAccess_ok": "panelAccess_ok"
+                    },
+                    "error": {
+                        "panelAccess_locked": "panelAccess_locked",
+                        "panelAccess_noInternalBroker": "panelAccess_noInternalBroker",
+                        "panelAccess_invalidName": "panelAccess_invalidName",
+                        "panelAccess_noAddress": "panelAccess_noAddress",
+                        "panelAccess_saveFailed": "panelAccess_saveFailed",
+                        "panelAccess_noInstance": "panelAccess_noInstance",
+                        "panelAccess_notRunning": "panelAccess_notRunning",
+                        "panelAccess_noAnswer": "panelAccess_noAnswer",
+                        "panelAccess_unknownAnswer": "panelAccess_unknownAnswer"
+                    },
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsIp": {
+                    "type": "text",
+                    "label": "panelsIp",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsPort": {
+                    "type": "number",
+                    "min": 1,
+                    "max": 65535,
+                    "default": 8883,
+                    "label": "panelsPort",
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsUsername": {
+                    "type": "text",
+                    "label": "MQTTUsername",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsPassword": {
+                    "type": "password",
+                    "label": "MQTTPassword",
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsTls": {
+                    "type": "checkbox",
+                    "label": "panelsTls",
+                    "default": true,
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsVerifyTls": {
+                    "type": "checkbox",
+                    "label": "panelsVerifyTls",
+                    "help": "panelsVerifyTlsHelp",
+                    "default": true,
+                    "hidden": "!data.panelsEnabled || !data.panelsTls",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsScannerHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "panelsScannerHeader",
+                    "size": 2,
+                    "hidden": "!data.panelsEnabled"
+                },
+                "panelsScanner": {
+                    "type": "checkbox",
+                    "label": "panelsScanner",
+                    "help": "panelsScannerHelp",
+                    "default": false,
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsSelectionEmpty": {
+                    "type": "staticText",
+                    "text": "panelsSelectionEmpty",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled || (data.selectedDevices && data.selectedDevices.length > 0)",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "style": {
+                        "fontWeight": "bold"
+                    }
+                },
+                "panelsSearchHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "panelsSearchHeader",
+                    "size": 2,
+                    "hidden": "!data.panelsEnabled"
+                },
+                "_panelSearchComponent": {
+                    "type": "custom",
+                    "guiApi": 2,
+                    "i18n": false,
+                    "url": "custom/customComponents.js",
+                    "name": "EspresenseAdminComponents/Components/PanelSearch",
+                    "bundlerType": "module",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsRoomsHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "panelsRoomsHeader",
+                    "size": 2,
+                    "hidden": "!data.panelsEnabled"
+                },
+                "panelsRoomsInfo": {
+                    "type": "staticText",
+                    "text": "panelsRoomsInfo",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsRoomsLoad": {
+                    "type": "sendTo",
+                    "command": "panelRooms",
+                    "jsonData": "{\"load\": true}",
+                    "label": "panelsRoomsLoad",
+                    "variant": "outlined",
+                    "useNative": true,
+                    "timeout": 10000,
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "error": {
+                        "panelError_disabled": "panelError_disabled"
+                    },
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panels": {
+                    "type": "table",
+                    "label": "panelsRoomsHeader",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "items": [
+                        {
+                            "type": "text",
+                            "attr": "mac",
+                            "width": "40%",
+                            "title": "panelsRoomMac",
+                            "filter": false,
+                            "sort": false
+                        },
+                        {
+                            "type": "text",
+                            "attr": "name",
+                            "width": "60%",
+                            "title": "panelsRoomName",
+                            "filter": false,
+                            "sort": false
+                        }
+                    ],
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsAdvancedHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "panelsAdvancedHeader",
+                    "size": 2,
+                    "hidden": "!data.panelsEnabled"
+                },
+                "panelsIrks": {
+                    "type": "password",
+                    "label": "panelsIrks",
+                    "help": "panelsIrksHelp",
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsKnownMacs": {
+                    "type": "text",
+                    "label": "panelsKnownMacs",
+                    "help": "panelsKnownMacsHelp",
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6
+                },
+                "panelsRefRssi": {
+                    "type": "number",
+                    "label": "room.ref_rssi",
+                    "min": -100,
+                    "max": -20,
+                    "default": -65,
+                    "newLine": true,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 3,
+                    "lg": 3,
+                    "xl": 3
+                },
+                "panelsRssiWindowMs": {
+                    "type": "number",
+                    "label": "room.rssi_window_ms",
+                    "min": 3000,
+                    "max": 60000,
+                    "default": 15000,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 3,
+                    "lg": 3,
+                    "xl": 3
+                },
+                "panelsSkipMs": {
+                    "type": "number",
+                    "label": "room.skip_ms",
+                    "min": 1000,
+                    "max": 60000,
+                    "default": 5000,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 3,
+                    "lg": 3,
+                    "xl": 3
+                },
+                "panelsSkipDistance": {
+                    "type": "number",
+                    "label": "room.skip_distance",
+                    "min": 0.1,
+                    "max": 10,
+                    "step": 0.1,
+                    "default": 0.5,
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 3,
+                    "lg": 3,
+                    "xl": 3
+                }
+            }
+        },
         "_floorplan": {
             "type": "panel",
             "label": "tabFloorplan",
