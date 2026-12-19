@@ -162,10 +162,14 @@ class FingerprintModel {
       used++;
       if (!Number.isNaN(now) && !Number.isNaN(then)) {
         const variance = SIGMA_DB ** 2 + reference.variance[r];
+        const hidden = (_b = (_a = reference.hidden) == null ? void 0 : _a[r]) != null ? _b : 0;
         heard.push({
           diff: now - then,
           weight: 1 / variance,
-          weaker: 1 / (variance + ((_b = (_a = reference.hidden) == null ? void 0 : _a[r]) != null ? _b : 0))
+          weaker: 1 / (variance + hidden),
+          // a vague expectation fits nearly everything: that makes the place less likely, not more
+          // (width of the two halves of the distribution)
+          vague: 2 * Math.log((Math.sqrt(variance) + Math.sqrt(variance + hidden)) / 2 / SIGMA_DB)
         });
       } else if (!Number.isNaN(now)) {
         oneSided.push([now, this.floors[r], 1]);
@@ -175,9 +179,9 @@ class FingerprintModel {
     }
     const cost = (offset) => {
       let sum = 0;
-      for (const { diff, weight, weaker } of heard) {
+      for (const { diff, weight, weaker, vague } of heard) {
         const error = diff - offset;
-        sum += Math.min(error ** 2 * (error < 0 ? weaker : weight), MAX_DEVIATION ** 2);
+        sum += Math.min(error ** 2 * (error < 0 ? weaker : weight), MAX_DEVIATION ** 2) + vague;
       }
       for (const [value, floor, sign] of oneSided) {
         const above = Math.max(value - sign * offset - floor, 0);

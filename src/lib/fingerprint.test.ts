@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { FingerprintModel, trustOf, type LearnedPoint, type Signals } from './fingerprint';
+import { FingerprintModel, trustOf, type LearnedPoint, type Signals, type ExpectedPlace } from './fingerprint';
 import { multilaterate, type Vec3 } from './positioning';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -207,5 +207,26 @@ describe('fingerprint', () => {
         expect(right.learned / total, 'rooms by learned points').to.be.greaterThan(0.75);
         expect(right.learned / total - right.distance / total, 'better than by distance').to.be.greaterThan(0.15);
         expect(median(errors.learned), 'position error').to.be.lessThan(0.85 * median(errors.distance));
+    });
+
+    it('a room that is only estimated roughly does not win against learned points that fit', () => {
+        const heard = (a: number, b: number, c: number, d: number): Signals =>
+            Object.fromEntries([a, b, c, d].map((rssi, i) => [`r${i}`, { heard: true, rssi, sd: 1, n: 20 }]));
+        const learned = [
+            { id: 'a', room: 'living', x: 1, y: 1, signals: heard(-58, -67, -74, -67) },
+            { id: 'b', room: 'living', x: 3, y: 1, signals: heard(-61, -70, -82, -71) },
+            { id: 'c', room: 'kitchen', x: 8, y: 1, signals: heard(-77, -73, -65, -65) },
+        ];
+        const place = (room: string, x: number, variance: number, rssi: number[]): ExpectedPlace => ({
+            room,
+            x,
+            y: 1,
+            expected: Object.fromEntries(rssi.map((v, i) => [`r${i}`, { rssi: v, variance, hidden: 0 }])),
+        });
+        const model = new FingerprintModel(learned, [
+            place('living', 2, 20, [-60, -68, -78, -69]),
+            place('store', 5, 120, [-66, -72, -80, -76]),
+        ]);
+        expect(model.match(heard(-62, -72, -80, -73))?.rooms[0].room).to.equal('living');
     });
 });
