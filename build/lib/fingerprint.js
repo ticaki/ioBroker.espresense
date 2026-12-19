@@ -45,10 +45,22 @@ function trustOf(deviation) {
   return Math.min(Math.max((DEVIATION_BAD - deviation) / (DEVIATION_BAD - DEVIATION_GOOD), 0), 1);
 }
 class FingerprintModel {
-  constructor(points) {
+  /**
+   * @param points learned points
+   * @param places expected signals, spread evenly over whole rooms. Rooms with such places do not need the points
+   * @param withoutPoints the places alone are enough
+   */
+  constructor(points, places = [], withoutPoints = false) {
     this.points = points;
-    this.receivers = [...new Set(points.flatMap((p) => Object.keys(p.signals)))].sort();
-    this.usable = points.length >= MIN_POINTS && new Set(points.map((p) => p.room)).size >= MIN_ROOMS;
+    this.places = places;
+    this.receivers = [
+      .../* @__PURE__ */ new Set([
+        ...points.flatMap((p) => Object.keys(p.signals)),
+        ...places.slice(0, 1).flatMap((p) => Object.keys(p.expected))
+      ])
+    ].sort();
+    this.usable = points.length >= MIN_POINTS && new Set(points.map((p) => p.room)).size >= MIN_ROOMS || withoutPoints && new Set(places.map((p) => p.room)).size >= MIN_ROOMS;
+    const spread = new Set(places.map((p) => p.room));
     this.floors = this.receivers.map((r) => {
       const values = points.flatMap((p) => {
         var _a;
@@ -56,7 +68,7 @@ class FingerprintModel {
       });
       return Math.min(Math.max(values.length ? Math.min(...values) : FLOOR_MIN, FLOOR_MIN), FLOOR_MAX);
     });
-    const single = points.map((p) => ({
+    const single = points.filter((p) => !spread.has(p.room)).map((p) => ({
       room: p.room,
       x: p.x,
       y: p.y,
@@ -70,7 +82,7 @@ class FingerprintModel {
       }),
       parts: [[p, 1]]
     }));
-    this.references.push(...single);
+    this.references.push(...single, ...places.map((p) => this.fromPlace(p)));
     for (let i = 0; i < single.length; i++) {
       for (let j = i + 1; j < single.length; j++) {
         const [a, b] = [single[i], single[j]];
@@ -85,6 +97,26 @@ class FingerprintModel {
   references = [];
   /** enough points and rooms */
   usable;
+  fromPlace(place) {
+    const expected = this.receivers.map((r) => place.expected[r]);
+    const near = this.points.filter((p) => p.room === place.room).map((p) => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)]).sort((a, b) => b[1] - a[1]).slice(0, 2);
+    const total = near.reduce((sum, [, w]) => sum + w, 0);
+    return {
+      room: place.room,
+      x: place.x,
+      y: place.y,
+      rssi: expected.map((e, r) => !e ? void 0 : e.rssi <= this.floors[r] ? NaN : e.rssi),
+      variance: expected.map((e) => {
+        var _a;
+        return (_a = e == null ? void 0 : e.variance) != null ? _a : 0;
+      }),
+      hidden: expected.map((e) => {
+        var _a;
+        return (_a = e == null ? void 0 : e.hidden) != null ? _a : 0;
+      }),
+      parts: near.map(([p, w]) => [p, w / total])
+    };
+  }
   between(a, b, share) {
     const mix = (u, v) => u + (v - u) * share;
     return {
@@ -118,6 +150,7 @@ class FingerprintModel {
    * @returns deviation and number of compared receivers
    */
   compare(reference, live) {
+    var _a, _b;
     const heard = [];
     const oneSided = [];
     let used = 0;
@@ -128,7 +161,12 @@ class FingerprintModel {
       }
       used++;
       if (!Number.isNaN(now) && !Number.isNaN(then)) {
-        heard.push({ diff: now - then, weight: 1 / (SIGMA_DB ** 2 + reference.variance[r]) });
+        const variance = SIGMA_DB ** 2 + reference.variance[r];
+        heard.push({
+          diff: now - then,
+          weight: 1 / variance,
+          weaker: 1 / (variance + ((_b = (_a = reference.hidden) == null ? void 0 : _a[r]) != null ? _b : 0))
+        });
       } else if (!Number.isNaN(now)) {
         oneSided.push([now, this.floors[r], 1]);
       } else if (!Number.isNaN(then)) {
@@ -137,8 +175,9 @@ class FingerprintModel {
     }
     const cost = (offset) => {
       let sum = 0;
-      for (const { diff, weight } of heard) {
-        sum += Math.min((diff - offset) ** 2 * weight, MAX_DEVIATION ** 2);
+      for (const { diff, weight, weaker } of heard) {
+        const error = diff - offset;
+        sum += Math.min(error ** 2 * (error < 0 ? weaker : weight), MAX_DEVIATION ** 2);
       }
       for (const [value, floor, sign] of oneSided) {
         const above = Math.max(value - sign * offset - floor, 0);
@@ -190,7 +229,33 @@ class FingerprintModel {
         rooms.push({ room: reference.room, deviation });
       }
     }
+    if (this.places.length) {
+      this.addUp(all, rooms, receivers);
+    }
     return { rooms, receivers, estimate: (room) => this.estimate(all, room, receivers) };
+  }
+  /**
+   * With places spread evenly, a room is as likely as its places together: a single one that fits by chance must not
+   * decide. The mean is used, large rooms are not more likely than small ones. The result is a deviation again.
+   *
+   * @param all references with their deviation, best first
+   * @param rooms rooms with the deviation of their best place, are changed
+   * @param receivers number of compared receivers
+   */
+  addUp(all, rooms, receivers) {
+    var _a, _b;
+    const best = all[0].deviation ** 2;
+    const evidence = receivers / 2;
+    for (const entry of rooms) {
+      const own = all.filter((a) => a.reference.room === entry.room);
+      const mean = own.reduce((sum, a) => sum + Math.exp(-evidence * (a.deviation ** 2 - best)), 0) / own.length;
+      entry.deviation = Math.sqrt(best - Math.log(Math.max(mean, 1e-300)) / evidence);
+    }
+    rooms.sort((a, b) => a.deviation - b.deviation);
+    const shift = rooms[0].deviation ** 2 - ((_b = (_a = all.find((a) => a.reference.room === rooms[0].room)) == null ? void 0 : _a.deviation) != null ? _b : 0) ** 2;
+    for (const entry of rooms) {
+      entry.deviation = Math.sqrt(Math.max(entry.deviation ** 2 - shift, 0));
+    }
   }
   /**
    * Position inside a room: mean of its learned and interpolated points, weighted by how well they fit.

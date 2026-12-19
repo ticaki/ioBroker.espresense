@@ -379,6 +379,12 @@ class Espresense extends utils.Adapter {
         },
         save: (data) => this.learnFile.save(data),
         house: () => this.house.house,
+        houseOptions: () => this.house.options,
+        placeOf: (id) => {
+          const p = this.roomDB[id];
+          const [x, y, z] = Array.isArray(p) ? p.map(Number) : [];
+          return Number.isFinite(x) && Number.isFinite(y) ? { x, y, ...Number.isFinite(z) ? { z } : {} } : void 0;
+        },
         receivers: () => this.receiverInfos(),
         roomId: import_panel_bridge.roomId,
         roomIds: () => [
@@ -621,6 +627,14 @@ class Espresense extends utils.Adapter {
     var _a, _b, _c, _d;
     const msg = obj.message;
     let answer;
+    if (obj.command === "learnCheck") {
+      this.learning.check().then((result) => {
+        if (obj.callback) {
+          this.sendTo(obj.from, obj.command, result, obj.callback);
+        }
+      }).catch((e) => this.log.warn(`${obj.command}: ${e}`));
+      return;
+    }
     if (obj.command.startsWith("learn")) {
       answer = { ...this.learning.command(obj.command, msg), panels: (_b = (_a = this.panels) == null ? void 0 : _a.panelRooms) != null ? _b : [] };
     } else {
@@ -1460,6 +1474,7 @@ class Espresense extends utils.Adapter {
           if (typeof data == "string") {
             try {
               this.roomDB[id.split(".")[1]] = JSON.parse(data);
+              this.learning.houseChanged();
               await this.library.writedp(id, state.val, void 0, true);
             } catch (e) {
               this.log.error(e);

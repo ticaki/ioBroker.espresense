@@ -23,6 +23,7 @@ __export(house_source_exports, {
 });
 module.exports = __toCommonJS(house_source_exports);
 var import_house_plan = require("./house-plan");
+const LEVELS = ["empty", "normal", "full"];
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPoint = (v) => Array.isArray(v) && v.length === 2 && v.every((n) => Number.isFinite(n));
 function parseHouseData(raw) {
@@ -36,11 +37,20 @@ function parseHouseData(raw) {
   }
   data.source = { instance, project, plan, floor };
   data.placement = parsePlacement(raw.placement);
+  Object.assign(data, parseOptions(raw));
   const house = raw.house;
   if (isRecord(house) && [house.rooms, house.walls, house.openings, house.obstacles].every((l) => Array.isArray(l)) && house.rooms.every((r) => isRecord(r) && Array.isArray(r.points) && r.points.every(isPoint)) && [...house.walls, ...house.openings].every((w) => isRecord(w) && isPoint(w.a) && isPoint(w.b)) && house.obstacles.every((o) => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))) {
     data.house = house;
   }
   return data;
+}
+function parseOptions(raw) {
+  const levels = isRecord(raw.levels) ? Object.entries(raw.levels).filter(([, level]) => LEVELS.includes(level)) : [];
+  return {
+    ...raw.walls === true ? { walls: true } : {},
+    ...raw.withoutPoints === true ? { withoutPoints: true } : {},
+    ...levels.length ? { levels: Object.fromEntries(levels.slice(0, 500)) } : {}
+  };
 }
 function parsePlacement(v) {
   if (!isRecord(v) || ![v.x, v.y, v.turns].every((n) => typeof n === "number" && Number.isFinite(n))) {
@@ -75,6 +85,10 @@ class HouseSource {
   /** The plan in the coordinates of the nodes; undefined as long as there is none or it is not fixed. */
   get house() {
     return this.placedHouse;
+  }
+  get options() {
+    const { walls, withoutPoints, levels } = this.data;
+    return { walls, withoutPoints, levels };
   }
   place() {
     const { house, placement } = this.data;
@@ -186,6 +200,12 @@ class HouseSource {
       this.host.save(this.data);
       this.place();
       this.host.changed();
+    } else if (command === "houseOptions") {
+      const { version, source, placement, house } = this.data;
+      this.data = { version, source, placement, house, ...parseOptions({ ...this.options, ...msg }) };
+      this.host.save(this.data);
+      this.revision++;
+      this.host.changed();
     } else if (command === "houseRemove") {
       this.data = { version: 1 };
       this.problem = void 0;
@@ -201,6 +221,7 @@ class HouseSource {
       rev: this.revision,
       problem: this.problem,
       placement: this.data.placement,
+      ...parseOptions(this.data),
       // only if something changed
       ...msg.rev === this.revision ? {} : { house: this.data.house }
     };

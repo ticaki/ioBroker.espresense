@@ -295,7 +295,7 @@ and nodes fit together, then *Fix*. The positions of the nodes stay as they are.
 | the same, a cupboard is missing in the plan | 63 % (distances: 52 %) | 1.8 m (2.2 m) |
 | 1 point per room: without plan / with plan / with walls | 77 / 79 / 80 % | 1.6 / 1.4 / 1.4 m |
 | 2 to 5 points per room: without plan / with plan / with walls | 84 / 83 / 83 % | 1.3 / 1.3 / 1.3 m |
-| every third room forgotten, 5 receivers: without plan / with plan / with walls | 60 / 79 / 81 % | 1.7 / 1.3 / 1.3 m |
+| every third room set up, but not learned, 5 receivers: without plan / with plan / with walls | 60 / 79 / 81 % | 1.7 / 1.3 / 1.3 m |
 
 In a real flat single signals differed from the expected ones by up to 23 dB, therefore learned points remain the recommended way.
 
@@ -303,7 +303,7 @@ In a real flat single signals differed from the expected ones by up to 23 dB, th
 valid plan stays in use and the log says why. Without 3D Home everything works as before.
 
 Typical gain in a simulation with walls, noise and changing posture (4 receivers, 7 rooms, 3 of them without receiver): the right
-room in 73 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; step 4 shows the
+room in 76 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; step 4 shows the
 values of yours.
 
 ## Calibration
