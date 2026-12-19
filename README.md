@@ -37,6 +37,7 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 - [Room assignment](#room-assignment)
 - [Coming home](#coming-home)
 - [Position](#position)
+- [Learning rooms and positions](#learning-rooms-and-positions)
 - [Calibration](#calibration)
 - [iPhones and other Apple devices](#iphones-and-other-apple-devices)
 - [NSPanels as receivers](#nspanels-as-receivers)
@@ -216,7 +217,58 @@ Calculation:
 
 Realistic expectations: BLE RSSI positioning reaches roughly 1–2 m accuracy in a good setup. More nodes help a lot —
 with 5 or more nodes hearing a device the position becomes much more stable. Good calibration (next section) matters
-more than anything else.
+more than anything else. Behind walls the distances stay wrong even then; [learned points](#learning-rooms-and-positions)
+solve this.
+
+## Learning rooms and positions
+
+A wall makes a device look farther away, so the nearest receiver is often the wrong room and the calculated position is
+metres off. The *pattern* of the signal strengths at all receivers, however, is characteristic for a place. If you record
+it at some known places, the adapter compares the current pattern with them and gets room **and** position from that, also
+for rooms without an own receiver (bathroom, dressing room).
+
+You need at least 3 receivers (nodes or NSPanels), better 4 or more. Open the *Floorplan* tab, on a phone or a computer, and
+press *Learn rooms*. You are guided through five steps:
+
+1. **Prepare:** choose the device, see which receivers hear it.
+2. **Set up rooms:** take over the rooms of the receivers, add others, choose the size. This gives a recommended number of
+   points: 2 for a small, 3 for a medium, 6 for a large room. Learn **all** rooms you use; a device in a room that was not
+   learned is easily assigned to a neighbouring one.
+3. **Record points:** choose the room, tap the place on the plan or drag the marker, start, stay there for 60 s and turn
+   around slowly once. Accept, repeat or skip. The recording runs in the adapter: the page may go to sleep or be reloaded,
+   and you can interrupt and continue days later.
+4. **Check:** every point is left out once and compared with the others. You see which rooms are mixed up, the typical
+   position error in metres, and live where the device is seen.
+5. **Switch on.** The switch can be changed at any time, the points are kept.
+
+A learned point belongs to the place where it was recorded: it can be viewed, deleted or recorded again at the same place, but
+not moved. Rooms without receiver can be renamed; their id below `rooms.*` stays.
+
+How it works:
+
+- The raw signal strengths are stored, not distances. Changing `rx_offset_rssi`, `absorption` or `rssi@1m` later does not
+  invalidate learned points. Every single report counts, also with a *MQTT handle interval* above 0.
+- "Did not hear the device" is information, "was offline" is not: a receiver that fails or is added later is left out.
+- Other devices and postures are louder or quieter. A common offset of up to ±10 dB over all receivers is compensated.
+- Between the points of a room the position is interpolated, then smoothed like before. It always lies in the recognised room.
+- *Hysteresis* and *Minimum time before switching rooms* apply in the same sense: another room has to fit better by this
+  percentage for this time, or at least slightly better for a minute.
+- The worse the points fit, the more the calculation from the distances counts for the position. If nothing fits any more or
+  fewer than 3 receivers are left, the room by distance is used again (after 20 or 60 s).
+- Whether a device is there at all (`not_home`) is still decided by the distances and `max_distance_ioBroker`.
+
+`positionQuality` then is the **expected error in metres** (1 = about one metre, the smallest value); without learned points it
+remains the residual of the fit. A room without receiver only has `rooms.<id>.devices` and `rooms.<id>.occupancy`,
+`devices.<id>.roomDistance` is empty there. It can also be the entry room (enter its name). On log level *debug* every position
+is explained with signals, best rooms and the points used.
+
+The points are stored in the files of the instance (`learning/points.json`) and are part of the ioBroker backup. Record points
+again if a receiver was moved or furniture changed a lot. If a node gets a new name, learn its room again; renamed NSPanels are
+taken over automatically.
+
+Typical gain in a simulation with walls, noise and changing posture (4 receivers, 7 rooms, 3 of them without receiver): the right
+room in 73 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; step 4 shows the
+values of yours.
 
 ## Calibration
 
@@ -254,7 +306,14 @@ default is used again. This only works for devices for which ESPresense has publ
 
 ### Calibration button `calibrate2m`
 
-For each device and node there is a button `devices.<id>.<node>.calibrate2m`:
+In the *Floorplan* tab select a device and press *Calibrate 2 m*: a window shows the countdown, the number of values and the
+result or the reason of a failure. For NSPanels you can choose what is corrected:
+
+- **the device** (`rssi@1m`): how loud it is. Counts for all receivers, so do it once per device.
+- **the panel** (`rx_offset_rssi`): how well it receives. Counts for this panel only and evens out differences between panels.
+  First correct the device at one panel, then the offset of the others.
+
+For each device and node there is also a button state `devices.<id>.<node>.calibrate2m`, which corrects the device:
 
 1. Place the device **exactly 2 m** away from that node (free line of sight, the way the device is usually
    carried/oriented).
@@ -344,7 +403,7 @@ replaced.
 | `home` | boolean | | – | Coming-home presence (only with an entry room) |
 | `presenceEvent` | string | | – | Last presence event: `arrived` or `left` (only with an entry room) |
 | `position` | array (JSON) | m | – | Position `[x,y,z]` (keeps the last value when the device is gone; check `positionQuality`) |
-| `positionQuality` | number | m | – | RMS residual of the position fit: 0 = perfect, larger = less reliable, `-100` = no position |
+| `positionQuality` | number | m | – | RMS residual of the position fit: 0 = perfect, larger = less reliable, `-100` = no position. With learned points: expected error in metres |
 
 ### `devices.<id>.<node>.*` (one channel per node that hears the device)
 
@@ -402,6 +461,8 @@ replaced.
 | `motion`, `switch`, `button`, `button_1`, `*_timeout` | | | – | ESPresense v4 only (v5 uses `input_<n>`) |
 | `telemetry.*` | | | – | Node telemetry: `ip`, `uptime`, `firm`, `rssi`, `ver`, `count`, `adverts`, `seen`, `reported`, `freeHeap`, `maxHeap`, `scanStack`, `loopStack`, `bleStack` |
 
+A [learned room](#learning-rooms-and-positions) without receiver only has `devices` and `occupancy`.
+
 ### `settings.<id>.config.*`
 
 ESPresense per-device settings (`espresense/settings/<id>/config`), e.g. for enrolled devices or aliases.
@@ -426,6 +487,9 @@ a value sends it to **all** nodes. Node-local values (`positionsArray`, `max_dis
 **All distances are too short (or too long).**
 The rssi@1m of the device does not match. Use `calibrate2m` (or set `settings.<id>.config.rssi_at_1m`). If distances
 are right at 2 m but wrong farther away, adjust `absorption`. If only one node is off, use its `rx_offset_rssi`.
+
+**Devices are shown in the wrong room or position, although everything is calibrated.**
+Walls. [Learn the rooms](#learning-rooms-and-positions).
 
 **Devices flap between two rooms.**
 Increase *Hysteresis* and/or *Minimum time before switching rooms*, calibrate the device, and set
@@ -461,6 +525,9 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
+- (ticaki) Learn rooms and positions: guided recording of points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver
+- (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
+- (ticaki) Floorplan: zoom with two fingers and buttons
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required

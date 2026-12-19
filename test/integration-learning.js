@@ -1,0 +1,284 @@
+/**
+ * Learned rooms: the adapter in a real js-controller with a local broker and simulated nodes.
+ * No connection to anything real.
+ *
+ * Run: npm run build && npm run test:integration:learning
+ */
+const path = require('path');
+const net = require('net');
+const { expect } = require('chai');
+const mqtt = require('mqtt');
+const { tests } = require('@iobroker/testing');
+
+const NS = 'espresense.0';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const NODES = ['kueche', 'flur', 'schlafen', 'wohnen'];
+/** raw signal strengths per place */
+const PLACES = {
+    kueche: [-55, -70, -86, -70],
+    flur: [-80, -71, -66, -80],
+    bad: [-73, -60, -84, -90],
+};
+
+/**
+ * Learned points as they are stored, without the one minute per point.
+ *
+ * @param {boolean} enabled switch
+ */
+function stored(enabled) {
+    const point = (id, room, x, y, place) => ({
+        id,
+        room,
+        x,
+        y,
+        time: 1,
+        device: 'phone_tim',
+        quality: 'good',
+        signals: Object.fromEntries(NODES.map((n, i) => [n, { heard: true, rssi: PLACES[place][i], sd: 2, n: 60 }])),
+    });
+    return {
+        version: 1,
+        enabled,
+        rooms: [
+            { id: 'kueche', name: 'kueche', receiver: true, size: 'medium', target: 1 },
+            { id: 'flur', name: 'flur', receiver: true, size: 'medium', target: 1 },
+            { id: 'Gaeste_Bad', name: 'Gäste Bad', receiver: false, size: 'small', target: 1 },
+        ],
+        points: [point('1', 'kueche', 10, 10, 'kueche'), point('2', 'flur', 5, 6, 'flur'), point('3', 'Gaeste_Bad', 8, 5, 'bad')],
+    };
+}
+
+/**
+ * @param {Function} suite
+ * @param {string} name
+ * @param {{data?: object, native?: object, offset?: number}} options
+ * @param {(ctx: any) => void} defineTests
+ */
+function learnSuite(suite, name, options, defineTests) {
+    suite(name, getHarness => {
+        const ctx = { place: undefined, offline: new Set(), offset: options.offset ?? 0 };
+        ctx.state = async id => (await ctx.harness.states.getStateAsync(`${NS}.${id}`))?.val;
+        ctx.ids = async prefix => {
+            const res = await ctx.harness.objects.getObjectViewAsync('system', 'state', {
+                startkey: `${NS}.${prefix}`,
+                endkey: `${NS}.${prefix}\u9999`,
+            });
+            return res.rows.map(r => r.id.slice(NS.length + 1));
+        };
+        ctx.logs = () => ctx.harness.getLogs().map(l => `${l.level}: ${l.message ?? l}`);
+        ctx.until = async (check, what, ms = 30000) => {
+            const end = Date.now() + ms;
+            while (!(await check())) {
+                if (Date.now() > end) {
+                    throw new Error(`timeout: ${what}\n${ctx.logs().slice(-25).join('\n')}`);
+                }
+                await sleep(200);
+            }
+        };
+        ctx.send = (command, message = {}) =>
+            new Promise((resolve, reject) => {
+                const timer = setTimeout(() => reject(new Error(`no answer to ${command}`)), 20000);
+                ctx.harness.sendTo(NS, command, { device: 'phone_tim', ...message }, resp => {
+                    clearTimeout(timer);
+                    resolve(resp);
+                });
+            });
+        ctx.file = async () => {
+            try {
+                const { file } = await ctx.harness.objects.readFile(NS, 'learning/points.json', null);
+                return JSON.parse(file.toString());
+            } catch {
+                return undefined;
+            }
+        };
+        const publish = () => {
+            NODES.forEach((node, i) => {
+                if (ctx.offline.has(node) || !ctx.place) {
+                    return;
+                }
+                const rawRssi = PLACES[ctx.place][i] + Math.round(Math.random() * 2 - 1);
+                const rssi = rawRssi + ctx.offset;
+                ctx.node.publish(
+                    `espresense/devices/phone:tim/${node}`,
+                    JSON.stringify({
+                        id: 'phone:tim',
+                        name: 'Tim',
+                        rssi,
+                        rawRssi,
+                        'rssi@1m': -59,
+                        distance: Math.round(100 * 10 ** ((-59 - rssi) / 27)) / 100,
+                    }),
+                );
+            });
+        };
+
+        before(async function () {
+            this.timeout(120000);
+            ctx.harness = getHarness();
+            const { Aedes } = await import('aedes');
+            ctx.aedes = await Aedes.createBroker();
+            ctx.server = net.createServer(ctx.aedes.handle);
+            await new Promise(r => ctx.server.listen(0, '127.0.0.1', r));
+            const port = ctx.server.address().port;
+            ctx.node = await mqtt.connectAsync(`mqtt://127.0.0.1:${port}`, { clientId: 'nodes' });
+            for (const node of NODES) {
+                await ctx.node.publishAsync(`espresense/rooms/${node}/status`, 'online', { retain: true });
+            }
+            ctx.clock = setInterval(publish, 1000);
+            // the test directory is kept between two runs
+            await ctx.harness.objects.unlinkAsync(NS, 'learning/points.json').catch(() => {});
+            await ctx.harness.objects.unlinkAsync(NS, 'learning/points.bak.json').catch(() => {});
+            if (options.data) {
+                await ctx.harness.objects.setObjectAsync(NS, { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
+                await ctx.harness.objects.writeFileAsync(NS, 'learning/points.json', JSON.stringify(options.data));
+            }
+            await ctx.harness.enableSendTo();
+            await ctx.harness.changeAdapterConfig('espresense', {
+                common: { loglevel: 'debug' },
+                native: {
+                    MQTTUseServer: false,
+                    MQTTServerIp: '127.0.0.1',
+                    MQTTServerPort: port,
+                    MQTTUsername: '',
+                    MQTTPassword: '',
+                    MQTTHandleInterval: 2,
+                    unseenTime: 10,
+                    selectedDevices: [{ id: 'phone:tim', name: 'Tim' }],
+                    roomHysteresis: 20,
+                    roomMinDwell: 1,
+                    ...options.native,
+                },
+            });
+            await ctx.harness.startAdapterAndWait();
+        });
+        after(async () => {
+            clearInterval(ctx.clock);
+            await ctx.node.endAsync(true);
+            await new Promise(r => ctx.aedes.close(r));
+            await new Promise(r => ctx.server.close(() => r()));
+        });
+        defineTests(ctx);
+        it('no errors, adapter still running', () => {
+            expect(ctx.harness.didAdapterStop()).to.equal(false);
+            expect(ctx.logs().filter(l => l.startsWith('error'))).to.deep.equal([]);
+        });
+    });
+}
+
+tests.integration(path.join(__dirname, '..'), {
+    defineAdditionalTests({ suite }) {
+        learnSuite(suite, 'learning: nothing learned', {}, ctx => {
+            it('rooms by distance, no file, no additional states', async function () {
+                this.timeout(60000);
+                ctx.place = 'flur';
+                // the strongest receiver is the wrong one: this is what learning is for
+                await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'schlafen', 'room by distance');
+                expect(await ctx.file()).to.equal(undefined);
+                expect((await ctx.ids('')).filter(id => /learn/i.test(id))).to.deep.equal([]);
+                expect(ctx.logs().filter(l => /learn/i.test(l))).to.deep.equal([]);
+            });
+
+            it('record a point without the admin page; every value counts', async function () {
+                this.timeout(120000);
+                await ctx.send('learnSession', { step: 'record' });
+                expect((await ctx.send('learnRoomSave', { id: 'flur', name: 'Flur', target: 2 })).rooms).to.have.length(1);
+                expect(await ctx.send('learnStart', { room: 'flur', x: 5, y: 6 })).to.not.have.property('error');
+                // nobody asks for the result meanwhile
+                await sleep(63000);
+                const { pending } = await ctx.send('learnGet');
+                expect(pending).to.include({ room: 'flur', x: 5, y: 6, quality: 'good' });
+                // one value per second although the adapter handles messages only every 2 s
+                expect(pending.signals.schlafen.n).to.be.within(50, 62);
+                expect(pending.signals.schlafen.rssi).to.be.closeTo(-66, 1);
+                await ctx.send('learnAccept');
+                await ctx.until(async () => (await ctx.file())?.points.length === 1, 'stored');
+                expect(await ctx.state('devices.phone_tim.room')).to.equal('schlafen');
+            });
+        });
+
+        learnSuite(
+            suite,
+            'learning: points of an earlier run',
+            { data: stored(true), offset: 12, native: { entryRoom: 'Gäste Bad' } },
+            ctx => {
+                it('room without receiver: room, occupancy, position and presence', async function () {
+                    this.timeout(90000);
+                    ctx.place = 'bad';
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'Gaeste_Bad', 'bath');
+                    expect(JSON.parse(await ctx.state('rooms.Gaeste_Bad.devices'))).to.deep.equal(['phone_tim']);
+                    expect(await ctx.state('rooms.Gaeste_Bad.occupancy')).to.equal(1);
+                    expect(await ctx.state('devices.phone_tim.roomDistance')).to.not.be.a('number');
+                    // the entry room was given by its name
+                    expect(await ctx.state('devices.phone_tim.home')).to.equal(true);
+                    expect(await ctx.state('devices.phone_tim.presenceEvent')).to.equal('arrived');
+                    await ctx.until(async () => !!(await ctx.state('devices.phone_tim.position')), 'position');
+                    const [x, y] = JSON.parse(await ctx.state('devices.phone_tim.position'));
+                    expect(Math.hypot(x - 8, y - 5)).to.be.lessThan(1);
+                    expect(await ctx.state('devices.phone_tim.positionQuality')).to.be.within(1, 4);
+                });
+
+                it('the room is no node', async () => {
+                    const ids = await ctx.ids('rooms.Gaeste_Bad.');
+                    expect(ids.sort()).to.deep.equal(['rooms.Gaeste_Bad.devices', 'rooms.Gaeste_Bad.occupancy']);
+                    const obj = await ctx.harness.objects.getObjectAsync(`${NS}.rooms.Gaeste_Bad`);
+                    expect(obj.common.name).to.equal('Gäste Bad');
+                    expect(obj.native.learnedRoom).to.equal(true);
+                    expect((await ctx.send('learnGet')).receivers.map(r => r.id).sort()).to.deep.equal([...NODES].sort());
+                });
+
+                it('room with receiver, the log explains the decision', async function () {
+                    this.timeout(60000);
+                    ctx.place = 'flur';
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'flur', 'hallway');
+                    expect(await ctx.state('rooms.Gaeste_Bad.occupancy')).to.equal(0);
+                    expect(await ctx.state('rooms.flur.occupancy')).to.equal(1);
+                    expect(await ctx.state('devices.phone_tim.roomDistance')).to.be.a('number');
+                    await ctx.until(
+                        () => ctx.logs().some(l => /Learned points phone_tim: room flur.*points: 2 \[5,6\]/.test(l)),
+                        'explanation',
+                    );
+                });
+
+                it('failure of a receiver does not change the room', async function () {
+                    this.timeout(90000);
+                    ctx.offline.add('kueche');
+                    await ctx.node.publishAsync('espresense/rooms/kueche/status', 'offline', { retain: true });
+                    for (let i = 0; i < 40; i++) {
+                        await sleep(1000);
+                        expect(await ctx.state('devices.phone_tim.room')).to.equal('flur');
+                    }
+                });
+
+                it('switched off: room by distance, the points stay; room deleted: its objects too', async function () {
+                    this.timeout(60000);
+                    await ctx.send('learnEnable', { enabled: false });
+                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'schlafen', 'distance');
+                    expect((await ctx.send('learnGet')).points).to.have.length(3);
+                    await ctx.send('learnRoomDelete', { id: 'Gaeste_Bad' });
+                    await ctx.until(async () => (await ctx.ids('rooms.Gaeste_Bad.')).length === 0, 'objects deleted');
+                    await ctx.until(async () => (await ctx.file()).points.length === 2, 'stored');
+                });
+
+                it('device gone: not_home, leaves', async function () {
+                    this.timeout(90000);
+                    ctx.place = undefined;
+                    await ctx.until(
+                        async () => (await ctx.state('devices.phone_tim.room')) === 'not_home',
+                        'not_home',
+                        60000,
+                    );
+                });
+
+                it('calibration: countdown and reason of the failure', async function () {
+                    this.timeout(60000);
+                    const started = await ctx.send('calibrateStart', { room: 'flur' });
+                    expect(started.calibrations[0]).to.include({ status: 'running', readings: 0, total: 45 });
+                    expect((await ctx.send('calibrateStart', { room: 'flur' })).error).to.equal('running');
+                    await sleep(46000);
+                    const { calibrations } = await ctx.send('calibrateGet');
+                    expect(calibrations[0]).to.include({ status: 'failed', error: 'few' });
+                });
+            },
+        );
+    },
+});

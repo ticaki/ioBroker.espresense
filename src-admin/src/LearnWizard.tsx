@@ -104,7 +104,7 @@ export default function LearnWizard(props: LearnWizardProps): React.JSX.Element 
                 data-testid="learn-step"
             >
                 {t('flStep', { n: index + 1, total: LEARN_STEPS.length })}: <b>{t(`flStep_${step}`)}</b>
-                {total > 0 && ` · ${t('flProgress', { done, total })}`}
+                {total > 0 && step !== 'record' && ` · ${t('flProgress', { done, total })}`}
             </Typography>
             <LinearProgress
                 variant="determinate"
@@ -507,16 +507,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
         }
     };
 
-    let text: string;
-    if (recording) {
-        text = t('flRecording');
-    } else if (repeat) {
-        text = t('flRepeatText');
-    } else if (marker) {
-        text = t('flHold');
-    } else {
-        text = t('flTap');
-    }
+    const text = t(recording ? 'flRecording' : repeat ? 'flRepeatText' : 'flTap');
 
     return (
         <>
@@ -636,6 +627,8 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                 marker: place,
                 onMoveMarker: fixed ? undefined : (x, y) => setMarker({ x, y }),
             })}
+            {/* below the plan: a text above would push the plan away under the finger */}
+            {marker && !fixed && <Typography sx={{ mt: 1 }}>{t('flHold')}</Typography>}
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
                 {pending ? (
                     <>

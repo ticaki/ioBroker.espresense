@@ -65,6 +65,7 @@
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
     "test:integration:panels": "mocha test/integration-panels --exit",
+    "test:integration:learning": "mocha test/integration-learning --exit",
     "test:adversarial": "mocha --config test/mocharc.custom.json \"src/**/*.adversarial.test.ts\"",
     "test:adversarial:integration": "mocha test/integration-adversarial --exit",
     "test": "npm run test:ts && npm run test:package",

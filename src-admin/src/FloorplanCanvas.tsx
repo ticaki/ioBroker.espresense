@@ -148,9 +148,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     useEffect(() => {
         if (!fitted.current) {
             fit();
-            fitted.current = (positioned.length > 0 || !!sketch || !!props.locked) && measured.current;
+            fitted.current = (positioned.length > 0 || !!sketch) && measured.current;
         }
-    }, [fit, positioned.length, sketch, props.locked]);
+    }, [fit, positioned.length, sketch]);
 
     const v = view ?? { scale: 50, ox: 40, oy: height - 40 };
     const toScreen = (x: number, y: number): [number, number] => [v.ox + x * v.scale, v.oy - y * v.scale];
@@ -192,6 +192,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     /** Runs before all other handlers: a second finger turns every interaction into zooming. */
     const onAnyDown = (e: React.PointerEvent): void => {
+        // an empty plan is fitted again with every change, but not under the finger of the user
+        fitted.current = true;
         if (e.isPrimary) {
             pointers.current.clear();
         }
