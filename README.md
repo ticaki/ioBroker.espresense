@@ -323,8 +323,9 @@ and nodes fit together, then *Fix*. The positions of the nodes stay as they are.
   A receiver with the same name or hanging in the room belongs to it.
 - Good places for the points are shown, and the room of a point follows from its place.
 - The calculated position stays inside the outline of the recognised room, also if the room is L-shaped.
-- `devices.<id>.positionHome3d` contains the position as `[x,z]` in metres in the coordinates of 3D Home (z downwards), so it can
-  be shown there without conversion. The room is `devices.<id>.roomId`, the same id as `area_id` in 3D Home.
+- `devices.<id>.positionHome3d` contains the position in metres in the coordinates of 3D Home (z downwards), so it can be shown there
+  without conversion: `{"x":3.42,"z":-1.85,"reference":"home3d.0/default/main"}`. `reference` names instance, project and plan the
+  coordinates belong to. The room is `devices.<id>.roomId`, the same id as `area_id` in 3D Home; the floor follows from it.
 - If the plan is extended in 3D Home, the rest of it stays where it is, its origin is the fixed point.
 
 - While comparing, every place of the rooms takes part, not only the learned points. Between and beside the points the
@@ -496,7 +497,7 @@ replaced.
 | `home` | boolean | | – | Coming-home presence (only with an entry room) |
 | `presenceEvent` | string | | – | Last presence event: `arrived` or `left` (only with an entry room) |
 | `position` | array (JSON) | m | – | Position `[x,y,z]` (keeps the last value when the device is gone; check `positionQuality`) |
-| `positionHome3d` | array (JSON) | m | – | Position `[x,z]` in the coordinates of the adapter home3d. Only with a fixed [floor plan from 3D Home](#floor-plan-from-3d-home). Keeps the last value when the device is gone: check `roomId` for `not_home` |
+| `positionHome3d` | string (JSON) | m | – | Position in the adapter home3d: `{"x":3.42,"z":-1.85,"reference":"home3d.0/default/main"}`. Only with a fixed [floor plan from 3D Home](#floor-plan-from-3d-home). Keeps the last value when the device is gone: check `roomId` for `not_home` |
 | `positionQuality` | number | m | – | RMS residual of the position fit: 0 = perfect, larger = less reliable, `-100` = no position. With learned points: expected error in metres |
 
 ### `devices.<id>.<node>.*` (one channel per node that hears the device)
@@ -632,7 +633,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, number of points and good places for learning come from it; rooms without learned points are found as well
 - (ticaki) Floor plan: walls, doors and furniture can be considered, and the plan can be used without learned points (both optional, off by default)
 - (ticaki) Receivers can be assigned to rooms of ioBroker (`rooms.<receiver>.roomEnum`, also in the admin); new states `devices.<id>.roomId` and `devices.<id>.roomName`, devices per room below `areas.*`; several receivers in one room count as one room
-- (ticaki) New state `devices.<id>.positionHome3d`: position in the coordinates of the adapter home3d
+- (ticaki) New state `devices.<id>.positionHome3d`: position in the coordinates of the adapter home3d and the plan they belong to
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
 
 ### 1.0.0 (2026-12-18)

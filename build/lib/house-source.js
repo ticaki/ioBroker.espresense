@@ -101,6 +101,11 @@ class HouseSource {
     const origin = house && placement && (0, import_house_plan.originOf)(house, placement);
     return origin && (0, import_house_plan.toHome3d)(p, origin, placement.turns);
   }
+  /** Coordinate system of toHome3d: instance, project and plan. All floors of a plan share it. */
+  get reference() {
+    const { source } = this.data;
+    return source ? `${source.instance}/${source.project}/${source.plan}` : "";
+  }
   get options() {
     const { onlyPoints, walls, withoutPoints, levels } = this.data;
     return { onlyPoints, walls, withoutPoints, levels };

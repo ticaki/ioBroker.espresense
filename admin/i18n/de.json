@@ -32,7 +32,7 @@
     "convertFactor": "Konvertierungsfaktor",
     "device.home": "Zu Hause",
     "device.position": "Position [x, y, z] (m)",
-    "device.positionHome3d": "Position im Grundriss von home3d [x, z] (m)",
+    "device.positionHome3d": "Position im Grundriss von home3d (JSON)",
     "device.positionQuality": "Positions-Restfehler (m, 0 = perfekt)",
     "device.presenceEvent": "Letztes Anwesenheitsereignis",
     "device.room": "Raum",

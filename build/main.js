@@ -702,7 +702,7 @@ class Espresense extends utils.Adapter {
     if (converted) {
       await this.library.writedp(
         `devices.${device}.positionHome3d`,
-        JSON.stringify(converted),
+        JSON.stringify({ x: converted[0], z: converted[1], reference: this.house.reference }),
         import_definition.genericStateObjects.positionHome3d
       );
     }

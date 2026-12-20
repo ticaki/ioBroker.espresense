@@ -32,7 +32,7 @@
     "convertFactor": "Коефіцієнт перетворення",
     "device.home": "Вдома",
     "device.position": "Позиція [x, y, z] (m)",
-    "device.positionHome3d": "Позиція на плані home3d [x, z] (м)",
+    "device.positionHome3d": "Позиція на плані home3d (JSON)",
     "device.positionQuality": "Залишок позиції (м, 0 = ідеально)",
     "device.presenceEvent": "Остання подія присутності",
     "device.room": "Кімната",

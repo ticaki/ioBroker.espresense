@@ -321,6 +321,7 @@ describe('house-source', () => {
             const again = create();
             await again.load(parseHouseData(saved));
             expect(again.house).to.deep.equal(h.house);
+            expect(again.reference).to.equal('home3d.0/default/main');
         }
     });
 
