@@ -1,6 +1,8 @@
 import { expect } from 'chai';
 import {
     clampIntoRoom,
+    elevationOf,
+    floorView,
     houseChoices,
     insidePolygon,
     nearestOnPolygon,
@@ -104,6 +106,78 @@ export function testPlan(): any {
     };
 }
 
+/** The same flat with a second floor, shifted to the left, with the same ids; the plan also has a garden. */
+export function testPlan2(): any {
+    const plan = testPlan();
+    const { floors } = plan.plans.main.building;
+    const og = JSON.parse(JSON.stringify(floors[0]));
+    og.id = 'og';
+    og.name = 'Obergeschoss';
+    og.elevation = 2.8;
+    og.height = 2.4;
+    og.rooms[0].points[0][0] = -1;
+    og.rooms[0].points[3][0] = -1;
+    og.rooms[1].name = 'Büro';
+    floors.unshift({ id: 'garden', name: 'Garten', rooms: [] }, og);
+    return plan;
+}
+
+describe('house-plan with several floors', () => {
+    const house = readHouse(testPlan2(), 'main', 'eg');
+    const upstairs = readHouse(testPlan2(), 'main', 'og');
+
+    it('one choice per plan, the floor at the zero level is proposed', () => {
+        expect(houseChoices(testPlan2())).to.deep.equal([
+            {
+                plan: 'main',
+                floor: 'eg',
+                name: 'Testwohnung: Erdgeschoss, Obergeschoss',
+                floors: [
+                    { id: 'eg', name: 'Erdgeschoss' },
+                    { id: 'og', name: 'Obergeschoss' },
+                ],
+            },
+        ]);
+    });
+
+    it('all floors lie on top of each other, the chosen one is at 0,0 and keeps its ids', () => {
+        expect(house.floors).to.deep.equal([
+            { id: 'eg', name: 'Erdgeschoss', elevation: 0, height: 2.5 },
+            { id: 'og', name: 'Obergeschoss', elevation: 2.8, height: 2.4 },
+        ]);
+        expect(new Set(house.rooms.map(r => r.id)).size).to.equal(10);
+        expect(house.rooms.find(r => r.id === 'r2')).to.include({ name: 'Küche', floor: 'eg' });
+        expect(upstairs.rooms.find(r => r.id === 'r2')).to.include({ name: 'Büro', floor: 'og' });
+        expect(house.rooms.find(r => r.id === 'og:r2')!.points).to.deep.equal(
+            house.rooms.find(r => r.id === 'r2')!.points,
+        );
+        expect(house.rooms.find(r => r.id === 'og:r1')!.points[0]).to.deep.equal([-2, 8]);
+        // seen from the upper floor everything is shifted
+        expect(upstairs.rooms.find(r => r.id === 'r1')!.points[0]).to.deep.equal([0, 8]);
+        expect(upstairs.rooms.find(r => r.id === 'eg:r1')!.points[0]).to.deep.equal([2, 8]);
+        for (const turns of [0, 1, 2, 3]) {
+            const placed = placeHouse(house, { x: 3, y: 4, turns });
+            expect(placed.rooms.find(r => r.id === 'og:r2')!.points).to.deep.equal(
+                placed.rooms.find(r => r.id === 'r2')!.points,
+            );
+        }
+    });
+
+    it('rooms, walls and heights per floor', () => {
+        expect(roomAt(house, [8, 6])?.name).to.equal('Küche');
+        expect(roomAt(house, [8, 6], 'og')?.name).to.equal('Büro');
+        expect(roomAt(house, [-1, 6])).to.equal(undefined);
+        const og = floorView(house, 'og');
+        expect(og.rooms).to.have.length(5);
+        expect(og.obstacles.map(o => o.id)).to.deep.equal(['og:f1']);
+        // rooms above each other share no wall
+        expect(og.walls).to.have.length.greaterThan(15);
+        expect(og.walls.every(w => w.floor === 'og')).to.equal(true);
+        expect(elevationOf(house, 'og')).to.equal(2.8);
+        expect(elevationOf(undefined, 'og')).to.equal(0);
+    });
+});
+
 describe('house-plan', () => {
     const house = readHouse(testPlan(), 'main', 'eg');
     const wall = (x: number, y: number): House['walls'] =>
@@ -111,7 +185,12 @@ describe('house-plan', () => {
 
     it('lists the floors', () => {
         expect(houseChoices(testPlan())).to.deep.equal([
-            { plan: 'main', floor: 'eg', name: 'Testwohnung: Erdgeschoss' },
+            {
+                plan: 'main',
+                floor: 'eg',
+                name: 'Testwohnung: Erdgeschoss',
+                floors: [{ id: 'eg', name: 'Erdgeschoss' }],
+            },
         ]);
     });
 
@@ -141,7 +220,7 @@ describe('house-plan', () => {
 
     it('doors, windows and tall furniture', () => {
         expect(house.openings).to.have.length(2);
-        expect(house.openings[0]).to.deep.equal({ a: [2.55, 2.5], b: [3.45, 2.5], kind: 'door' });
+        expect(house.openings[0]).to.deep.equal({ a: [2.55, 2.5], b: [3.45, 2.5], kind: 'door', floor: 'eg' });
         expect(house.obstacles.map(o => o.id)).to.deep.equal(['f1']);
         // turned by 90°: 0.6 m wide, 2 m deep
         const xs = house.obstacles[0].points.map(p => p[0]);
@@ -159,7 +238,7 @@ describe('house-plan', () => {
         expect(Math.max(...points.map(p => p[1]))).to.be.closeTo(7.5, 1e-6);
         // the hallway was in the lower left corner, after a turn to the left it is in the lower right one
         expect(roomAt(placed, [9, -2])?.name).to.equal('Flur');
-        const { corner: _corner, elevation: _elevation, ...unplaced } = house;
+        const { corner: _corner, ...unplaced } = house;
         expect(placeHouse(house, { x: 0, y: 0, turns: 4 })).to.deep.equal(unplaced);
     });
 
@@ -243,6 +322,7 @@ describe('house-source', () => {
     let saved: HouseData | undefined;
     let log: string[];
     let changes: number;
+    let moved: string[];
     let watched: unknown;
     const create = (): HouseSource =>
         new HouseSource({
@@ -252,6 +332,7 @@ describe('house-source', () => {
             watch: w => (watched = w),
             save: data => (saved = JSON.parse(JSON.stringify(data))),
             changed: () => changes++,
+            moved: receiver => moved.push(receiver),
         });
 
     beforeEach(() => {
@@ -259,6 +340,7 @@ describe('house-source', () => {
         saved = undefined;
         log = [];
         changes = 0;
+        moved = [];
         watched = undefined;
     });
 
@@ -274,7 +356,7 @@ describe('house-source', () => {
         const h = create();
         await h.load({ version: 1 });
         expect(((await h.command('houseChoices', {})) as any).choices).to.deep.equal([
-            { ...source, name: 'Testwohnung: Erdgeschoss' },
+            { ...source, name: 'Testwohnung: Erdgeschoss', floors: [{ id: 'eg', name: 'Erdgeschoss' }] },
         ]);
         const answer: any = await h.command('houseSelect', source);
         expect(answer.house.rooms).to.have.length(5);
@@ -343,6 +425,60 @@ describe('house-source', () => {
         await again.load(parseHouseData(old));
         expect(again.house).to.deep.equal(h.house);
         expect(again.toHome3d([3, 3])).to.deep.equal(h.toHome3d([3, 3]));
+    });
+
+    it('floors: receivers keep theirs, home3d gets the right height', async () => {
+        files.default = JSON.stringify(testPlan2());
+        const og = { ...source, floor: 'og' };
+        const h = create();
+        await h.load({ version: 1 });
+        await h.command('houseSelect', og);
+        await h.command('housePlace', { x: 0, y: 0, turns: 0 });
+        expect(h.floorOf('flur')).to.equal('og');
+        expect(((await h.command('houseReceiver', { receiver: 'flur', floor: 'keller' })) as any).error).to.equal(
+            'learnError_invalid',
+        );
+        await h.command('houseReceiver', { receiver: 'flur', floor: 'eg' });
+        await h.command('houseReceiver', { receiver: 'flur', floor: 'eg' });
+        expect(moved).to.deep.equal(['flur']);
+        await h.command('houseOptions', { walls: true });
+        // the same plan again
+        await h.command('houseSelect', source);
+        await h.command('housePlace', { x: 0, y: 0, turns: 0 });
+        const again = create();
+        await again.load(parseHouseData(saved));
+        expect(again.floorOf('flur')).to.equal('eg');
+        expect(again.floorOf('bad')).to.equal('og');
+        expect(again.toHome3d([2, 8], 1.1, 'eg')).to.include({ x: 1, y: 1.1, z: 1 });
+        expect(again.toHome3d([2, 8], 1.1, 'og')).to.include({ x: 1, y: 3.9, z: 1 });
+        expect([-1, 0, 1.1, 2.79, 3.9].map(y => again.floorAt(y))).to.deep.equal(['eg', 'eg', 'eg', 'og', 'og']);
+        again.renameReceiver('flur', 'diele');
+        expect(again.floorOf('diele')).to.equal('eg');
+        // the floor no longer exists
+        const plan = testPlan2();
+        plan.plans.main.building.floors.pop();
+        files.default = JSON.stringify(plan);
+        await again.refresh();
+        expect(again.floorOf('diele')).to.equal('og');
+    });
+
+    it('a plan stored by a version that only knew one floor goes on working without home3d', async () => {
+        const h = create();
+        await h.load({ version: 1 });
+        await h.command('houseSelect', source);
+        await h.command('housePlace', { x: 1, y: 2, turns: 0 });
+        const old = JSON.parse(JSON.stringify(saved));
+        delete old.house.floors;
+        delete old.house.base;
+        for (const list of ['rooms', 'walls', 'openings', 'obstacles']) {
+            old.house[list].forEach((o: any) => delete o.floor);
+        }
+        files = {};
+        const again = create();
+        await again.load(parseHouseData(old));
+        expect(roomAt(again.house!, [2, 3])?.name).to.equal('Flur');
+        expect(again.floorOf('flur')).to.equal(undefined);
+        expect(again.toHome3d([1, 10], 1)).to.deep.equal({ x: 1, y: 1, z: 1, reference: 'home3d.0/default/main' });
     });
 
     it('follows changes; an unusable or missing file keeps the last plan and warns once', async () => {

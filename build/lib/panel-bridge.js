@@ -294,6 +294,7 @@ class PanelBridge extends import_library.BaseClass {
     }
     this.adapter.roomDB[to] = this.adapter.roomDB[from];
     delete this.adapter.roomDB[from];
+    this.adapter.house.renameReceiver(from, to);
     this.adapter.learning.renameReceiver(from, to);
     if (![...this.rooms.values()].includes(from)) {
       await this.library.deleteTree(`rooms.${from}`);

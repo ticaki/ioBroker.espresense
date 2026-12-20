@@ -59,6 +59,12 @@ interface LearnWizardProps {
     planReady: boolean;
     /** the walls of the floor plan are considered */
     walls: boolean;
+    /** floor shown on the plan, if it has several */
+    floor?: string;
+    /** choice of the floor, empty if there is only one */
+    floorSelect: React.JSX.Element | null;
+    onFloor: (floor: string | undefined) => void;
+    floorName: (floor: string | undefined) => string;
     onWalls: (walls: boolean) => Promise<boolean>;
     enums?: EnumInfo;
     onEnum: (id: string, value: string) => void;
@@ -288,7 +294,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
     const { status, command, t } = props;
     const [name, setName] = React.useState('');
     const [remove, setRemove] = React.useState<string | undefined>();
-    const planRooms = (status.planRooms ?? []).filter(p => !p.room);
+    const planRooms = (status.planRooms ?? []).filter(p => !p.room && (!props.floorSelect || p.floor === props.floor));
     // a receiver in a room of the plan is taken over together with the room
     const inPlan = new Set((status.planRooms ?? []).flatMap(p => [...p.receivers, p.receiver]));
     const usedEnums = new Set(status.rooms.flatMap(r => (r.enumId ? [r.enumId] : [])));
@@ -322,6 +328,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
         <>
             <Typography sx={{ mb: 1 }}>{t('flPointMeaning')}</Typography>
             <Typography>{t('flRoomsText')}</Typography>
+            {props.floorSelect}
             {planRooms.length > 0 && (
                 <Box sx={{ my: 1 }}>
                     <Typography variant="subtitle2">{t('fhRooms')}</Typography>
@@ -398,6 +405,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                 <RoomCard
                     key={room.id}
                     room={room}
+                    floor={props.floorName(room.floor)}
                     points={pointsIn(status, room.id)}
                     confirm={remove === room.id}
                     onRemove={() => {
@@ -510,6 +518,8 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
 
 function RoomCard(props: {
     room: LearnRoom;
+    /** name of its floor, empty if there is only one */
+    floor: string;
     points: number;
     confirm: boolean;
     onRemove: () => void;
@@ -545,6 +555,14 @@ function RoomCard(props: {
                         onKeyDown={e => e.key === 'Enter' && rename()}
                         slotProps={{ htmlInput: { maxLength: 60, style: { fontSize: 16, fontWeight: 600 } } }}
                     />
+                )}
+                {props.floor && (
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                    >
+                        {props.floor}
+                    </Typography>
                 )}
                 <Button
                     size="small"
@@ -624,7 +642,12 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const place = (changeable && marker) || fixed;
     const moved = !!fixed && !!marker && (marker.x !== fixed.x || marker.y !== fixed.y);
     const fixedId = repeat?.id ?? pending?.id;
-    React.useEffect(() => setMarker(undefined), [fixedId]);
+    React.useEffect(() => setMarker(undefined), [fixedId, props.floor]);
+    // the plan shows the floor of the room that comes next, or where something is being recorded
+    const next = chosen ?? nextRoom(status);
+    const goal = fixed ? fixed.floor : status.rooms.find(r => r.id === next)?.floor;
+    const { onFloor } = props;
+    React.useEffect(() => onFloor(goal), [goal, next, fixedId]);
     /** where the point was before it was dragged */
     const [undo, setUndo] = React.useState<{ id: string; x: number; y: number } | undefined>();
     const movePoint = (id: string, x: number, y: number): void => {
@@ -766,12 +789,13 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                     </Box>
                 </Alert>
             )}
+            {!fixed && props.floorSelect}
             {props.renderPlan({
                 locked: true,
                 marker: place,
                 onMoveMarker: changeable ? (x, y) => setMarker({ x, y }) : undefined,
                 onMovePoint: fixed || props.busy ? undefined : movePoint,
-                suggestions: fixed || complete ? undefined : plan?.places,
+                suggestions: fixed || complete || plan?.floor !== props.floor ? undefined : plan?.places,
             })}
             {foreign && (
                 <Alert
@@ -907,6 +931,12 @@ function LiveView(props: LearnWizardProps): React.JSX.Element {
     const { status, t, roomName } = props;
     const { live } = status;
     const here = live && live.room !== 'not_home';
+    const floor = here
+        ? (status.rooms.find(r => r.id === live.room)?.floor ??
+          status.planRooms?.find(p => p.room === live.room || p.receivers.includes(live.room))?.floor)
+        : undefined;
+    const { onFloor } = props;
+    React.useEffect(() => onFloor(floor), [floor]);
     return (
         <>
             <Typography
@@ -921,7 +951,10 @@ function LiveView(props: LearnWizardProps): React.JSX.Element {
                 sx={{ p: 1.5, my: 1 }}
                 data-testid="learn-live-room"
             >
-                <Typography variant="h5">{here ? roomName(live.room) : t('flNowhere')}</Typography>
+                <Typography variant="h5">
+                    {here ? roomName(live.room) : t('flNowhere')}
+                    {here && props.floorName(floor) && ` (${props.floorName(floor)})`}
+                </Typography>
                 {here && (
                     <Typography variant="body2">
                         {live.learned ? t('flLiveLearned', { m: live.uncertainty ?? '?' }) : t('flLiveDistance')}
@@ -948,10 +981,11 @@ function LiveView(props: LearnWizardProps): React.JSX.Element {
                     </Box>
                 ))}
             </Paper>
+            {props.floorSelect}
             {props.renderPlan({
                 locked: true,
                 live:
-                    here && live.position
+                    here && live.position && (floor === undefined || floor === props.floor)
                         ? {
                               x: live.position[0],
                               y: live.position[1],
@@ -987,7 +1021,11 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
             .filter(r => r.state !== 'offline' && !inPlan.has(r.id) && !pointsIn(status, r.id))
             .filter(r => !status.rooms.some(l => l.enumId && l.enumId === r.enumId && pointsIn(status, l.id)))
             .map(r => props.receiverName(r.id)),
-        ...(status.planRooms ?? []).filter(p => !p.small && !(p.room && pointsIn(status, p.room))).map(p => p.name),
+        ...(status.planRooms ?? [])
+            // floors that are not learned at all are no oversight
+            .filter(p => status.rooms.some(r => r.floor === p.floor))
+            .filter(p => !p.small && !(p.room && pointsIn(status, p.room)))
+            .map(p => p.name),
     ];
     const suggestion = (id: string, text: string, rooms: string[], severity: 'warning' | 'info'): React.JSX.Element => (
         <Alert

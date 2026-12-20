@@ -22,6 +22,8 @@ export type LearnedPoint = {
     /** metres, coordinates of the floorplan */
     x: number;
     y: number;
+    /** floor of the plan; missing = the one the plan was chosen for */
+    floor?: string;
     signals: Signals;
 };
 
@@ -92,6 +94,9 @@ const PRIOR = 1;
 /** How quickly the share of a place in the position falls with its deviation; per receiver. */
 const SHARPNESS = 2;
 
+/** A floor on which a device is heard louder by this much is e times as likely (dB). */
+const LOUDEST_DB = 8;
+
 /** What has to be expected at a place between or beside the learned points, see WallModel */
 export type ExpectedPlace = {
     room: string;
@@ -99,6 +104,9 @@ export type ExpectedPlace = {
     y: number;
     expected: { [receiver: string]: { rssi: number; variance: number; hidden: number } };
 };
+
+/** Floor of a room or receiver, undefined = not known */
+export type FloorOf = { room(id: string): string | undefined; receiver(id: string): string | undefined };
 
 type Reference = {
     room: string;
@@ -135,11 +143,13 @@ export class FingerprintModel {
      * @param points learned points
      * @param places expected signals, spread evenly over whole rooms. Rooms with such places do not need the points
      * @param withoutPoints the places alone are enough
+     * @param floorOf floor of rooms and receivers, if the plan has several
      */
     constructor(
         readonly points: LearnedPoint[],
         private readonly places: ExpectedPlace[] = [],
         withoutPoints = false,
+        private readonly floorOf?: FloorOf,
     ) {
         this.receivers = [
             ...new Set([
@@ -325,6 +335,7 @@ export class FingerprintModel {
             }
         }
         if (!this.places.length) {
+            this.floorFirst(rooms, receivers, live);
             return { rooms, receivers, estimate: room => this.estimate(all, room, receivers) };
         }
         this.addUp(all, rooms, receivers);
@@ -344,6 +355,7 @@ export class FingerprintModel {
             }
             rooms.sort((a, b) => a.deviation - b.deviation);
         }
+        this.floorFirst(rooms, receivers, live);
         return {
             rooms,
             receivers,
@@ -353,6 +365,58 @@ export class FingerprintModel {
                 return estimate && own.length ? this.follow(estimate, own) : estimate;
             },
         };
+    }
+
+    /**
+     * First the floor, then the room: all rooms of a floor decide together, so that a single room on another floor that
+     * fits by chance does not win. No room of another floor may fit better than the best one on the likeliest floor.
+     *
+     * A ceiling weakens all signals alike, as a pocket does, and such a common offset is allowed above. It also counts
+     * therefore on which floor the device is heard best: there the offset makes no difference.
+     *
+     * @param rooms rooms, best first, are changed
+     * @param receivers number of compared receivers
+     * @param live current signals per receiver index
+     */
+    private floorFirst(rooms: RoomMatch[], receivers: number, live: (number | undefined)[]): void {
+        const { floorOf } = this;
+        if (!floorOf || rooms.length < 2) {
+            return;
+        }
+        const best = rooms[0].deviation ** 2;
+        const evidence = receivers / 2;
+        const floors = new Map<string | undefined, number>();
+        for (const { room, deviation } of rooms) {
+            const floor = floorOf.room(room);
+            floors.set(floor, (floors.get(floor) ?? 0) + Math.exp(-evidence * (deviation ** 2 - best)));
+        }
+        if (floors.size < 2) {
+            return;
+        }
+        const loudest = new Map<string | undefined, number>();
+        this.receivers.forEach((receiver, r) => {
+            const value = live[r];
+            if (value !== undefined) {
+                const floor = floorOf.receiver(receiver);
+                const heard = Number.isNaN(value) ? FLOOR_MIN : Math.max(value, FLOOR_MIN);
+                loudest.set(floor, Math.max(loudest.get(floor) ?? FLOOR_MIN, heard));
+            }
+        });
+        // a floor without a receiver says nothing about it
+        if ([...floors.keys()].every(floor => loudest.has(floor))) {
+            for (const [floor, share] of floors) {
+                floors.set(floor, share * Math.exp((loudest.get(floor) as number) / LOUDEST_DB));
+            }
+        }
+        const [floor] = [...floors].reduce((a, b) => (b[1] > a[1] ? b : a));
+        const own = (r: RoomMatch): boolean => floorOf.room(r.room) === floor;
+        const limit = rooms.find(own)?.deviation ?? 0;
+        for (const entry of rooms) {
+            if (!own(entry)) {
+                entry.deviation = Math.max(entry.deviation, limit);
+            }
+        }
+        rooms.sort((a, b) => a.deviation - b.deviation || Number(own(b)) - Number(own(a)));
     }
 
     /**

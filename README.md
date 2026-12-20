@@ -316,7 +316,7 @@ taken over automatically.
 ### Floor plan from 3D Home
 
 If you drew your flat in the adapter [home3d](https://github.com/psychoschurik/ioBroker.home3d) (3D Home), it can be used here: *Floorplan* tab →
-*Take over floor plan from 3D Home*, choose the floor, drag it (or enter its lower left corner, turn it by 90°) until walls
+*Take over floor plan from 3D Home*, choose the plan, drag it (or enter its lower left corner, turn it by 90°) until walls
 and nodes fit together, then *Fix*. The positions of the nodes stay as they are. The plan replaces the sketch while learning:
 
 - All rooms are offered with their area and a matching number of points; shafts and niches below 1.5 m² are greyed out.
@@ -327,13 +327,23 @@ and nodes fit together, then *Fix*. The positions of the nodes stay as they are.
   without conversion: `{"x":3.42,"y":3.9,"z":-1.85,"reference":"home3d.0/default/main"}`. `reference` names instance, project and plan the
   coordinates belong to, `y` is the height: that of the floor (`elevation` in 3D Home) plus the z of `position`. The room is `devices.<id>.roomId`, the same id as `area_id` in 3D Home.
 - If the plan is extended in 3D Home, the rest of it stays where it is, its origin is the fixed point.
-
 - While comparing, every place of the rooms takes part, not only the learned points. Between and beside the points the
   signals are estimated; a room is as likely as its places together. Rooms you set up but did not learn are found as well. This is on as soon as the
   plan is fixed; switch off *Estimate places between learned points* (button *Walls and furniture* next to the plan) to compare
   with the learned points only.
 
-The same button contains two trials, both **off by default**:
+**Several floors:** all floors of the plan with rooms are taken over, they lie on top of each other as in 3D Home. If there is more than one, a
+selection above every view shows one floor at a time, with the number of devices on each.
+
+- Choose the floor of every receiver in the table of the nodes. Until then it hangs on the floor the plan was placed with (the one at the
+  zero level, if the plan is new). If a receiver is taken to another floor, the learned room it stood for stays with all its points.
+- All heights (z) are measured from the ground of the floor, for receivers and devices. Only `positionHome3d` contains the height of the floor.
+- The floor of a device is that of its room, there is no state of its own for it. All receivers on all floors count when it is determined.
+  One receiver per floor is enough to tell the floors apart most of the time, also if nothing was learned there: the device is then in the room
+  of the receiver. To tell the rooms of a floor apart, hang more receivers there and learn points on it. Hang the receivers of a floor
+  low (about 1 m): just below the ceiling they hear the devices above nearly as well.
+
+The button *Walls and furniture* contains two trials, both **off by default**:
 
 - *Consider walls:* the loss of each wall (way through the material, slanting = more), door, window and piece of furniture is
   estimated from your points, starting from cautious values. Cupboards higher than 1.2 m come from 3D Home and can be classified
@@ -634,6 +644,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: walls, doors and furniture can be considered, and the plan can be used without learned points (both optional, off by default)
 - (ticaki) Receivers can be assigned to rooms of ioBroker (`rooms.<receiver>.roomEnum`, also in the admin); new states `devices.<id>.roomId` and `devices.<id>.roomName`, devices per room below `areas.*`; several receivers in one room count as one room
 - (ticaki) New state `devices.<id>.positionHome3d`: position in the coordinates of the adapter home3d and the plan they belong to
+- (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
 
 ### 1.0.0 (2026-12-18)

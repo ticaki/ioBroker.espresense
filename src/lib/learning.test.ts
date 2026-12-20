@@ -31,6 +31,7 @@ class World {
     options: HouseOptions = {};
     enums: Record<string, string> = {};
     positions: Record<string, [number, number]> = {};
+    floors: Record<string, string> = {};
     private timers: { at: number; run: () => void }[] = [];
     tracker!: SignalTracker;
     learning!: Learning;
@@ -66,11 +67,19 @@ class World {
                 houseOptions: () => this.options,
                 placeOf: id => {
                     const p = this.positions[id];
-                    return p && { x: p[0], y: p[1] };
+                    return p && { x: p[0], y: p[1], floor: this.floors[id] ?? this.house?.base };
                 },
                 enumOf: id => this.enums[id],
                 assign: (id, enumId) => !!(this.enums[id] = enumId),
-                receivers: () => RECEIVERS.map(id => ({ id, name: id, position: this.positions[id] })),
+                release: id => delete this.enums[id],
+                floorOf: id => this.floors[id] ?? this.house?.base,
+                receivers: () =>
+                    RECEIVERS.map(id => ({
+                        id,
+                        name: id,
+                        position: this.positions[id],
+                        floor: this.floors[id] ?? this.house?.base,
+                    })),
                 changed: () => {},
             },
             this.tracker,

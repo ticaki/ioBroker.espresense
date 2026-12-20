@@ -31,6 +31,7 @@ const INTERIOR = { value: 30, sd: 25 };
 const EXTERIOR = { value: 50, sd: 25 };
 const DOOR = { value: 1.5, sd: 1.5 };
 const WINDOW = { value: 12, sd: 6 };
+const CEILING = { value: 15, sd: 7 };
 const OBSTACLE = {
   empty: { value: 2, sd: 3 },
   normal: { value: 8, sd: 6 },
@@ -102,7 +103,7 @@ class WallModel {
     this.levels = levels;
     this.cache = cache;
     for (const p of points) {
-      this.roomOf.set(p, this.room([p.x, p.y]));
+      this.roomOf.set(p, this.room([p.x, p.y], this.floorOf(p)));
     }
     this.fit(points);
     for (const receiver of receivers) {
@@ -113,8 +114,12 @@ class WallModel {
   values = /* @__PURE__ */ new Map();
   fields = /* @__PURE__ */ new Map();
   roomOf = /* @__PURE__ */ new Map();
-  room(p) {
-    return this.house.rooms.find((r) => (0, import_house_plan.insidePolygon)(p, r.points));
+  floorOf(p) {
+    var _a;
+    return (_a = p.floor) != null ? _a : this.house.base;
+  }
+  room(p, floor) {
+    return this.house.rooms.find((r) => r.floor === floor && (0, import_house_plan.insidePolygon)(p, r.points));
   }
   prior(key) {
     var _a, _b, _c;
@@ -130,6 +135,8 @@ class WallModel {
         return this.house.walls[Number(id)].exterior ? EXTERIOR : INTERIOR;
       case "D":
         return DOOR;
+      case "C":
+        return CEILING;
       case "G":
         return WINDOW;
       default:
@@ -141,18 +148,20 @@ class WallModel {
    *
    * @param receiver the receiver
    * @param place the place
+   * @param floor its floor
    * @returns property -> factor
    */
-  features(receiver, place) {
-    const key = `${receiver.id} ${place[0]} ${place[1]}`;
+  features(receiver, place, floor) {
+    const key = `${receiver.id} ${place[0]} ${place[1]} ${floor != null ? floor : ""}`;
     let result = this.cache.get(key);
     if (!result) {
-      result = this.calculate(receiver, place);
+      result = this.calculate(receiver, place, floor);
       this.cache.set(key, result);
     }
     return result;
   }
-  calculate(receiver, place) {
+  calculate(receiver, place, floor) {
+    var _a;
     if (!receiver.place) {
       return /* @__PURE__ */ new Map([
         ["L", 1],
@@ -161,24 +170,37 @@ class WallModel {
     }
     const { x, y, z } = receiver.place;
     const from = [x, y];
-    const distance = Math.hypot(place[0] - from[0], place[1] - from[1], (z != null ? z : RECEIVER_HEIGHT) - DEVICE_HEIGHT);
+    const own = this.floorOf(receiver.place);
+    const height = (f) => (0, import_house_plan.elevationOf)(this.house, f);
+    const distance = Math.hypot(
+      place[0] - from[0],
+      place[1] - from[1],
+      height(own) + (z != null ? z : RECEIVER_HEIGHT) - height(floor) - DEVICE_HEIGHT
+    );
     const result = /* @__PURE__ */ new Map([
       ["L", 1],
       ["N", -10 * Math.log10(Math.max(distance, 0.5))],
       [`O${receiver.id}`, 1]
     ]);
+    if (own !== floor) {
+      const floors = ((_a = this.house.floors) != null ? _a : []).map((f) => f.id);
+      const between = Math.abs(floors.indexOf(own != null ? own : "") - floors.indexOf(floor != null ? floor : ""));
+      return result.set("C", -Math.max(between, 1));
+    }
     const flat = Math.hypot(place[0] - from[0], place[1] - from[1]) || 1;
     this.house.walls.forEach((wall, i) => {
-      var _a;
-      const hit = crossing(from, place, wall.a, wall.b);
+      var _a2;
+      const hit = wall.floor === floor && crossing(from, place, wall.a, wall.b);
       if (!hit) {
         return;
       }
       const at = [from[0] + (place[0] - from[0]) * hit[0], from[1] + (place[1] - from[1]) * hit[0]];
-      const opening = this.house.openings.find((o) => (0, import_house_plan.nearestOnPolygon)(at, [o.a, o.b]).distance < 0.05);
+      const opening = this.house.openings.find(
+        (o) => o.floor === floor && (0, import_house_plan.nearestOnPolygon)(at, [o.a, o.b]).distance < 0.05
+      );
       if (opening) {
         const key = opening.kind === "door" ? "D" : "G";
-        result.set(key, ((_a = result.get(key)) != null ? _a : 0) - 1);
+        result.set(key, ((_a2 = result.get(key)) != null ? _a2 : 0) - 1);
         return;
       }
       const length = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]);
@@ -187,10 +209,10 @@ class WallModel {
       ) / (flat * length);
       result.set(`W${i}`, -wall.thickness * Math.min(1 / Math.max(sine, 0.01), MAX_SLANT));
     });
-    for (const obstacle of this.house.obstacles) {
+    for (const obstacle of this.house.obstacles.filter((o) => o.floor === floor)) {
       const hits = obstacle.points.map((p, i) => {
-        var _a;
-        return (_a = crossing(from, place, p, obstacle.points[(i + 1) % obstacle.points.length])) == null ? void 0 : _a[0];
+        var _a2;
+        return (_a2 = crossing(from, place, p, obstacle.points[(i + 1) % obstacle.points.length])) == null ? void 0 : _a2[0];
       }).filter((t) => t !== void 0);
       if ((0, import_house_plan.insidePolygon)(from, obstacle.points)) {
         hits.push(0);
@@ -224,7 +246,7 @@ class WallModel {
       for (const receiver of this.receivers) {
         const s = p.signals[receiver.id];
         if (s == null ? void 0 : s.heard) {
-          const features = this.features(receiver, [p.x, p.y]);
+          const features = this.features(receiver, [p.x, p.y], this.floorOf(p));
           rows.push({ features, error: s.rssi - this.sum(features) });
         }
       }
@@ -249,16 +271,22 @@ class WallModel {
     const solution = cholesky(A)(b);
     keys.forEach((k, i) => {
       const value = this.prior(k).value + solution[i];
-      this.values.set(k, "WDGF".includes(k[0]) ? Math.max(value, 0) : value);
+      this.values.set(k, "WDGFC".includes(k[0]) ? Math.max(value, 0) : value);
     });
     const exponent = this.values.get("N");
     if (exponent !== void 0) {
       this.values.set("N", Math.min(Math.max(exponent, 1.5), 3.5));
     }
   }
-  similarity(a, roomA, b, roomB) {
-    const d2 = (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
-    return FIELD_SD ** 2 * Math.exp(-d2 / (2 * FIELD_RANGE ** 2)) * (roomA === roomB ? 1 : FIELD_OTHER_ROOM);
+  similarity(a, b) {
+    if (a.floor !== b.floor) {
+      return 0;
+    }
+    const d2 = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+    return FIELD_SD ** 2 * Math.exp(-d2 / (2 * FIELD_RANGE ** 2)) * (a.room === b.room ? 1 : FIELD_OTHER_ROOM);
+  }
+  spotOf(p) {
+    return { x: p.x, y: p.y, floor: this.floorOf(p), room: this.roomOf.get(p) };
   }
   /**
    * What the properties do not explain at the learned points also applies to their surroundings.
@@ -274,14 +302,11 @@ class WallModel {
     if (!known.length) {
       return;
     }
-    const K = known.map(
-      (p, i) => known.map(
-        (q, j) => this.similarity([p.x, p.y], this.roomOf.get(p), [q.x, q.y], this.roomOf.get(q)) + (i === j ? POINT_SD ** 2 : 0)
-      )
-    );
+    const spots = known.map((p) => this.spotOf(p));
+    const K = spots.map((p, i) => spots.map((q, j) => this.similarity(p, q) + (i === j ? POINT_SD ** 2 : 0)));
     const errors = known.map((p) => {
       const s = p.signals[receiver.id];
-      return (s == null ? void 0 : s.heard) ? s.rssi - this.sum(this.features(receiver, [p.x, p.y])) : 0;
+      return (s == null ? void 0 : s.heard) ? s.rssi - this.sum(this.features(receiver, [p.x, p.y], this.floorOf(p))) : 0;
     });
     const solve = cholesky(K);
     this.fields.set(receiver.id, { points: known, weights: solve(errors), solve });
@@ -293,14 +318,16 @@ class WallModel {
    * @param room its room
    * @returns value and variance per receiver
    */
-  expected(place, room = this.room(place)) {
+  expected(place, room = this.room(place, this.house.base)) {
+    const floor = room ? room.floor : this.house.base;
+    const spot = { x: place[0], y: place[1], floor, room };
     const result = {};
     for (const receiver of this.receivers) {
-      let rssi = this.sum(this.features(receiver, place));
+      let rssi = this.sum(this.features(receiver, place, floor));
       let variance = FIELD_SD ** 2;
       const field = this.fields.get(receiver.id);
       if (field) {
-        const k = field.points.map((p) => this.similarity(place, room, [p.x, p.y], this.roomOf.get(p)));
+        const k = field.points.map((p) => this.similarity(spot, this.spotOf(p)));
         rssi += k.reduce((sum, v, i) => sum + v * field.weights[i], 0);
         const reduced = field.solve(k);
         variance -= k.reduce((sum, v, i) => sum + v * reduced[i], 0);

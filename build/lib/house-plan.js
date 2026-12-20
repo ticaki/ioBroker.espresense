@@ -19,6 +19,8 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var house_plan_exports = {};
 __export(house_plan_exports, {
   clampIntoRoom: () => clampIntoRoom,
+  elevationOf: () => elevationOf,
+  floorView: () => floorView,
   houseChoices: () => houseChoices,
   insidePolygon: () => insidePolygon,
   nearestOnLine: () => nearestOnLine,
@@ -34,12 +36,14 @@ __export(house_plan_exports, {
 });
 module.exports = __toCommonJS(house_plan_exports);
 const MAX_ROOMS = 100;
+const MAX_FLOORS = 50;
 const MAX_POINTS = 200;
 const MAX_ITEMS = 2e3;
 const MAX_SIZE = 500;
 const SAME = 0.02;
 const DEFAULT_EXTERIOR = 0.24;
 const DEFAULT_INTERIOR = 0.12;
+const DEFAULT_HEIGHT = 2.5;
 const OBSTACLE_HEIGHT = 1.2;
 const OBSTACLE_AREA = 0.2;
 const NO_OBSTACLE = /lamp|light|rug|stairwell|parking|awning|camera|wifi|switch|socket|curtain|window|door|plant|frame/i;
@@ -121,31 +125,71 @@ function floorsOf(plan, id) {
   if (building.version !== 1) {
     fail(`building version ${(_a = JSON.stringify(building.version)) == null ? void 0 : _a.slice(0, 20)} is unknown`);
   }
-  return list(building.floors, "floors", 50);
+  return list(building.floors, "floors", MAX_FLOORS);
+}
+const nameOf = (v, fallback) => typeof v === "string" && v ? v.slice(0, 100) : fallback;
+function usedFloors(plan, id) {
+  return floorsOf(plan, id).map((f) => record(f, "floor")).filter((raw) => list(raw.rooms, "rooms", MAX_ROOMS).length).map((raw) => {
+    var _a, _b;
+    return {
+      id: str(raw.id, "floor id"),
+      name: nameOf(raw.name, "floor"),
+      elevation: num((_a = raw.elevation) != null ? _a : 0, "elevation of the floor"),
+      height: num((_b = raw.height) != null ? _b : DEFAULT_HEIGHT, "height of the floor", 0, 50) || DEFAULT_HEIGHT,
+      raw
+    };
+  }).sort((a, b) => a.elevation - b.elevation);
 }
 function houseChoices(raw) {
-  const plans = Object.entries(plansOf(raw));
-  return plans.flatMap(
-    ([id, plan]) => floorsOf(plan, id).flatMap((f) => {
-      const floor = record(f, "floor");
-      if (!list(floor.rooms, "rooms", MAX_ROOMS).length) {
-        return [];
+  return Object.entries(plansOf(raw)).flatMap(([plan, data]) => {
+    const floors = usedFloors(data, plan);
+    if (!floors.length) {
+      return [];
+    }
+    const name = nameOf(isRecord(data) ? data.name : void 0, plan);
+    const base = floors.reduce((a, b) => Math.abs(b.elevation) < Math.abs(a.elevation) ? b : a);
+    return [
+      {
+        plan,
+        floor: base.id,
+        name: `${name}: ${floors.map((f) => f.name).join(", ")}`,
+        floors: floors.map((f) => ({ id: f.id, name: f.name }))
       }
-      const name = typeof floor.name === "string" && floor.name ? floor.name.slice(0, 100) : "floor";
-      const planName = isRecord(plan) && typeof plan.name === "string" && plan.name ? plan.name.slice(0, 100) : id;
-      return [{ plan: id, floor: str(floor.id, "floor id"), name: `${planName}: ${name}` }];
-    })
-  );
+    ];
+  });
 }
 function readHouse(raw, planId, floorId) {
-  var _a;
   const plans = plansOf(raw);
   const plan = Object.hasOwn(plans, planId) ? plans[planId] : fail(`plan ${planId} no longer exists`);
-  const floor = record(
-    floorsOf(plan, planId).find((f) => isRecord(f) && f.id === floorId),
-    `floor ${floorId}`
-  );
-  const settings = plan.building.settings;
+  const floors = usedFloors(plan, planId);
+  if (!floors.some((f) => f.id === floorId)) {
+    record(
+      floorsOf(plan, planId).find((f) => isRecord(f) && f.id === floorId),
+      `floor ${floorId}`
+    );
+    fail("the floor has no rooms");
+  }
+  if (new Set(floors.map((f) => f.id)).size !== floors.length) {
+    fail("two floors have the same id");
+  }
+  const { settings } = plan.building;
+  const house = { rooms: [], walls: [], openings: [], obstacles: [] };
+  for (const { id: floor, raw: raw2 } of [...floors].sort((a, b) => Number(b.id === floorId) - Number(a.id === floorId))) {
+    const part = readFloor(raw2, settings);
+    const unique = (items, taken) => {
+      const ids = new Set(taken.map((t) => t.id));
+      return items.map((i) => ({ ...i, id: ids.has(i.id) ? `${floor}:${i.id}` : i.id, floor }));
+    };
+    house.rooms.push(...unique(part.rooms, house.rooms));
+    house.walls.push(...part.walls.map((w) => ({ ...w, floor })));
+    house.openings.push(...part.openings.map((o) => ({ ...o, floor })));
+    house.obstacles.push(...unique(part.obstacles, house.obstacles));
+  }
+  house.base = floorId;
+  house.floors = floors.map(({ raw: _raw, ...floor }) => floor);
+  return { ...placeHouse(house, { x: 0, y: 0, turns: 0 }), corner: cornerOf(house) };
+}
+function readFloor(floor, settings) {
   const thicknessOf = (key, def) => {
     const value = isRecord(settings) ? settings[key] : void 0;
     return value === void 0 || value === null ? def : num(value, key, 0, 2);
@@ -174,9 +218,6 @@ function readHouse(raw, planId, floorId) {
       open: points.map((_p, i) => heights[i] === 0)
     };
   });
-  if (!rooms.length) {
-    fail("the floor has no rooms");
-  }
   if (new Set(rooms.map((r) => r.id)).size !== rooms.length) {
     fail("two rooms have the same id");
   }
@@ -196,14 +237,12 @@ function readHouse(raw, planId, floorId) {
   const obstacles = list(floor.furniture, "furniture", MAX_ITEMS, true).flatMap(
     (f) => obstacleOf(record(f, "furniture"))
   );
-  const house = {
+  return {
     rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
     walls,
     openings: openings.filter((o) => o !== void 0),
     obstacles
   };
-  const elevation = num((_a = floor.elevation) != null ? _a : 0, "elevation of the floor");
-  return { ...normalize(house), corner: cornerOf(house), elevation };
 }
 function wallsOf(rooms, exterior, interior) {
   const corners = rooms.flatMap((r) => r.points);
@@ -319,24 +358,10 @@ const mapHouse = (house, f) => ({
   rooms: house.rooms.map((r) => ({ ...r, points: r.points.map(f) })),
   walls: house.walls.map((w) => ({ ...w, a: f(w.a), b: f(w.b) })),
   openings: house.openings.map((o) => ({ ...o, a: f(o.a), b: f(o.b) })),
-  obstacles: house.obstacles.map((o) => ({ ...o, points: o.points.map(f) }))
+  obstacles: house.obstacles.map((o) => ({ ...o, points: o.points.map(f) })),
+  ...house.floors ? { floors: house.floors } : {},
+  ...house.base ? { base: house.base } : {}
 });
-function cornerOf(house) {
-  const points = house.rooms.flatMap((r) => r.points);
-  return [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1]))];
-}
-function normalize(house) {
-  const [x, y] = cornerOf(house);
-  const round = (v) => Math.round(v * 1e3) / 1e3;
-  return mapHouse(house, (p) => [round(p[0] - x), round(p[1] - y)]);
-}
-function placeHouse(house, placement) {
-  let turned = house;
-  for (let i = 0; i < (placement.turns % 4 + 4) % 4; i++) {
-    turned = mapHouse(turned, ([x, y]) => [-y, x]);
-  }
-  return mapHouse(normalize(turned), ([x, y]) => [x + placement.x, y + placement.y]);
-}
 const turn = ([x, y], turns) => {
   let p = [x, y];
   for (let i = 0; i < (turns % 4 + 4) % 4; i++) {
@@ -344,22 +369,51 @@ const turn = ([x, y], turns) => {
   }
   return p;
 };
+function cornerOf(house, turns = 0) {
+  const points = floorView(house, house.base).rooms.flatMap((r) => r.points).map((p) => turn(p, turns));
+  return [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1]))];
+}
+function floorView(house, floor) {
+  if (!house.floors || house.floors.length < 2) {
+    return house;
+  }
+  const on = (o) => o.floor === floor;
+  return {
+    ...house,
+    rooms: house.rooms.filter(on),
+    walls: house.walls.filter(on),
+    openings: house.openings.filter(on),
+    obstacles: house.obstacles.filter(on)
+  };
+}
+function elevationOf(house, floor) {
+  var _a, _b, _c;
+  const floors = house == null ? void 0 : house.floors;
+  return (_c = (_b = (_a = floors == null ? void 0 : floors.find((f) => f.id === floor)) != null ? _a : floors == null ? void 0 : floors.find((f) => f.id === (house == null ? void 0 : house.base))) == null ? void 0 : _b.elevation) != null ? _c : 0;
+}
+function placeHouse(house, placement) {
+  const [x0, y0] = cornerOf(house, placement.turns);
+  const round = (v) => Math.round(v * 1e3) / 1e3;
+  return mapHouse(house, (p) => {
+    const [x, y] = turn(p, placement.turns);
+    return [round(x - x0) + placement.x, round(y - y0) + placement.y];
+  });
+}
 function originOf(house, placement) {
   if (!house.corner) {
     return void 0;
   }
-  const [cx, cy] = house.corner;
-  const [x, y] = turn([-cx, -cy], placement.turns);
-  const points = house.rooms.flatMap((r) => r.points).map((p) => turn(p, placement.turns));
-  return [x - Math.min(...points.map((p) => p[0])) + placement.x, y - Math.min(...points.map((p) => p[1])) + placement.y];
+  const [x, y] = turn([-house.corner[0], -house.corner[1]], placement.turns);
+  const [x0, y0] = cornerOf(house, placement.turns);
+  return [x - x0 + placement.x, y - y0 + placement.y];
 }
 function toHome3d(p, origin, turns) {
   const [x, y] = turn([p[0] - origin[0], p[1] - origin[1]], -turns);
   const round = (v) => Math.round(v * 100) / 100 || 0;
   return [round(x), round(-y)];
 }
-function roomAt(house, p) {
-  return house.rooms.find((r) => insidePolygon(p, r.points));
+function roomAt(house, p, floor = house.base) {
+  return house.rooms.find((r) => r.floor === floor && insidePolygon(p, r.points));
 }
 function clampIntoRoom(p, room) {
   if (insidePolygon(p, room.points)) {
@@ -405,6 +459,8 @@ function suggestPlaces(room, count, existing = []) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   clampIntoRoom,
+  elevationOf,
+  floorView,
   houseChoices,
   insidePolygon,
   nearestOnLine,

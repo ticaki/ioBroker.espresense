@@ -5,6 +5,7 @@
  */
 
 import {
+    elevationOf,
     houseChoices,
     originOf,
     placeHouse,
@@ -36,8 +37,10 @@ export type HouseData = {
     source?: HouseSelection;
     /** undefined = not fixed yet, the plan is not used */
     placement?: HousePlacement;
-    /** last valid plan, lower left corner at 0,0 */
+    /** last valid plan, lower left corner of the chosen floor at 0,0 */
     house?: House;
+    /** floor per receiver; all others hang on the chosen floor */
+    receivers?: { [receiver: string]: string };
 } & HouseOptions;
 
 export type HouseHost = {
@@ -51,6 +54,8 @@ export type HouseHost = {
     save(data: HouseData): void;
     /** the plan or its place changed */
     changed(): void;
+    /** this receiver hangs on another floor now; called before changed() */
+    moved(receiver: string): void;
 };
 
 const LEVELS: ObstacleLevel[] = ['empty', 'normal', 'full'];
@@ -78,6 +83,12 @@ export function parseHouseData(raw: unknown): HouseData {
     data.source = { instance, project, plan, floor } as HouseSelection;
     data.placement = parsePlacement(raw.placement);
     Object.assign(data, parseOptions(raw));
+    const receivers = isRecord(raw.receivers)
+        ? Object.entries(raw.receivers).filter(([, f]) => typeof f === 'string' && f)
+        : [];
+    if (receivers.length) {
+        data.receivers = Object.fromEntries(receivers) as HouseData['receivers'];
+    }
     const house = raw.house as House;
     if (
         isRecord(house) &&
@@ -89,8 +100,12 @@ export function parseHouseData(raw: unknown): HouseData {
         if (!isPoint(house.corner)) {
             delete house.corner;
         }
-        if (!Number.isFinite(house.elevation)) {
-            delete house.elevation;
+        const { floors } = house;
+        if (
+            !Array.isArray(floors) ||
+            !floors.every(f => isRecord(f) && typeof f.id === 'string' && Number.isFinite(f.elevation))
+        ) {
+            delete house.floors;
         }
         data.house = house;
     }
@@ -151,16 +166,57 @@ export class HouseSource {
      *
      * @param p position in the coordinates of the nodes
      * @param height height above the floor (m)
+     * @param floor the floor, the chosen one without
      * @returns metres, y is the height; undefined as long as no plan is fixed
      */
-    toHome3d(p: Point, height = 0): { x: number; y: number; z: number; reference: string } | undefined {
+    toHome3d(p: Point, height = 0, floor?: string): { x: number; y: number; z: number; reference: string } | undefined {
         const { house, placement } = this.data;
         const origin = house && placement && originOf(house, placement);
         if (!origin) {
             return undefined;
         }
         const [x, z] = toHome3d(p, origin, placement.turns);
-        return { x, y: Math.round(((house.elevation ?? 0) + height) * 100) / 100, z, reference: this.reference };
+        return { x, y: Math.round((elevationOf(house, floor) + height) * 100) / 100, z, reference: this.reference };
+    }
+
+    /**
+     * Floor on which a receiver hangs.
+     *
+     * @param receiver its id below rooms.
+     * @returns id of the floor; undefined without a plan that knows its floors
+     */
+    floorOf(receiver: string): string | undefined {
+        const house = this.placedHouse;
+        const stored = this.data.receivers?.[receiver];
+        return house?.floors?.some(f => f.id === stored) ? stored : house?.base;
+    }
+
+    /**
+     * Floor at a height.
+     *
+     * @param height height in home3d (m)
+     * @returns the highest floor that is not above it
+     */
+    floorAt(height: number): string | undefined {
+        // sorted from the bottom to the top; a little tolerance for rounded values
+        const floors = this.placedHouse?.floors ?? [];
+        return (floors.findLast(f => f.elevation <= height + 0.02) ?? floors[0])?.id;
+    }
+
+    /**
+     * The receiver has a new id.
+     *
+     * @param from old id
+     * @param to new id
+     */
+    renameReceiver(from: string, to: string): void {
+        const { receivers } = this.data;
+        if (receivers?.[from]) {
+            const { [from]: floor, ...others } = receivers;
+            this.data.receivers = { ...others, [to]: floor };
+            this.revision++;
+            this.host.save(this.data);
+        }
     }
 
     /** Coordinate system of toHome3d: instance, project and plan. All floors of a plan share it. */
@@ -206,7 +262,7 @@ export class HouseSource {
             return;
         }
         this.host.log.info(
-            `Floor plan ${source.plan}/${source.floor} read from ${source.instance}: ${house.rooms.length} rooms, ${house.walls.length} walls`,
+            `Floor plan ${source.plan} read from ${source.instance}: ${house.floors?.map(f => f.name).join(', ')} with ${house.rooms.length} rooms, ${house.walls.length} walls`,
         );
         this.keepOrigin(this.data.house, house);
         this.data.house = house;
@@ -245,18 +301,19 @@ export class HouseSource {
         }
     }
 
-    private async choices(): Promise<(HouseSelection & { name: string })[]> {
-        const result: (HouseSelection & { name: string })[] = [];
+    private async choices(): Promise<(HouseSelection & HouseChoice)[]> {
+        const result: (HouseSelection & HouseChoice)[] = [];
         for (const { instance, project } of await this.host.projects()) {
             try {
                 const text = await this.host.read(instance, project);
                 const found: HouseChoice[] = text === undefined ? [] : houseChoices(JSON.parse(text));
-                for (const { plan, floor, name } of found) {
+                for (const { plan, floor, floors, name } of found) {
                     result.push({
                         instance,
                         project,
                         plan,
                         floor,
+                        floors,
                         name: project === 'default' ? name : `${project}: ${name}`,
                     });
                 }
@@ -288,13 +345,21 @@ export class HouseSource {
                     c.instance === msg.instance &&
                     c.project === msg.project &&
                     c.plan === msg.plan &&
-                    c.floor === msg.floor,
+                    (msg.floor === undefined || c.floors.some(f => f.id === msg.floor)),
             );
             if (!choice) {
                 return { error: 'houseError_missing' };
             }
-            const { instance, project, plan, floor } = choice;
-            this.data = { version: 1, source: { instance, project, plan, floor } };
+            const { instance, project, plan } = choice;
+            const { source: old, receivers } = this.data;
+            const same = old?.instance === instance && old.project === project && old.plan === plan;
+            // the same plan again: what hangs on its floors stays there
+            const floor = same && choice.floors.some(f => f.id === old.floor) ? old.floor : (msg.floor as string);
+            this.data = {
+                version: 1,
+                source: { instance, project, plan, floor: floor ?? choice.floor },
+                ...(same && receivers ? { receivers } : {}),
+            };
             this.problem = undefined;
             this.host.watch(this.data.source);
             this.host.save(this.data);
@@ -313,11 +378,31 @@ export class HouseSource {
             this.place();
             this.host.changed();
         } else if (command === 'houseOptions') {
-            const { version, source, placement, house } = this.data;
-            this.data = { version, source, placement, house, ...parseOptions({ ...this.options, ...msg }) };
+            const { version, source, placement, house, receivers } = this.data;
+            this.data = {
+                version,
+                source,
+                placement,
+                house,
+                ...(receivers ? { receivers } : {}),
+                ...parseOptions({ ...this.options, ...msg }),
+            };
             this.host.save(this.data);
             this.revision++;
             this.host.changed();
+        } else if (command === 'houseReceiver') {
+            const { receiver, floor } = msg;
+            const { house } = this.data;
+            if (typeof receiver !== 'string' || !receiver || !house?.floors?.some(f => f.id === floor)) {
+                return { error: 'learnError_invalid' };
+            }
+            if (this.floorOf(receiver) !== floor) {
+                this.data.receivers = { ...this.data.receivers, [receiver]: floor as string };
+                this.host.save(this.data);
+                this.revision++;
+                this.host.moved(receiver);
+                this.host.changed();
+            }
         } else if (command === 'houseRemove') {
             this.data = { version: 1 };
             this.problem = undefined;
@@ -334,6 +419,7 @@ export class HouseSource {
             rev: this.revision,
             problem: this.problem,
             placement: this.data.placement,
+            receivers: this.data.receivers,
             ...parseOptions(this.data),
             // only if something changed
             ...(msg.rev === this.revision ? {} : { house: this.data.house }),

@@ -16,6 +16,7 @@ export interface LearnRoom {
     target: number;
     /** room of ioBroker */
     enumId?: string;
+    floor?: string;
 }
 
 export type Signals = Record<string, { heard: true; rssi: number; sd: number; n: number } | { heard: false }>;
@@ -25,6 +26,7 @@ export interface LearnPoint {
     room: string;
     x: number;
     y: number;
+    floor?: string;
     signals: Signals;
     time: number;
     device: string;
@@ -35,6 +37,7 @@ interface Place {
     room: string;
     x: number;
     y: number;
+    floor?: string;
     device: string;
     replaces?: string;
 }
@@ -54,6 +57,7 @@ export interface LearnLive {
 export interface PlanRoom {
     id: string;
     name: string;
+    floor?: string;
     area: number;
     /** recommended number of points */
     points: number;
@@ -84,7 +88,9 @@ export interface HouseStatus {
     walls?: boolean;
     withoutPoints?: boolean;
     levels?: { [obstacle: string]: ObstacleLevel };
-    /** lower left corner at 0,0 */
+    /** floor per receiver, all others hang on the base floor */
+    receivers?: { [receiver: string]: string };
+    /** lower left corner of the base floor at 0,0 */
     house?: House;
 }
 

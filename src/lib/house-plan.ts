@@ -15,6 +15,7 @@ export type HouseRoom = {
     area: number;
     /** room of ioBroker (enum.rooms.*), if one is linked in home3d */
     enumId?: string;
+    floor?: string;
 };
 
 export type HouseWall = {
@@ -24,9 +25,10 @@ export type HouseWall = {
     thickness: number;
     /** nobody lives on the other side */
     exterior: boolean;
+    floor?: string;
 };
 
-export type HouseOpening = { a: Point; b: Point; kind: 'door' | 'window' };
+export type HouseOpening = { a: Point; b: Point; kind: 'door' | 'window'; floor?: string };
 
 export type HouseObstacle = {
     id: string;
@@ -36,27 +38,43 @@ export type HouseObstacle = {
     points: Point[];
     /** metres */
     height: number;
+    floor?: string;
 };
 
-/** One floor. Metres, y upwards like the positions of the nodes. */
+export type HouseFloor = {
+    id: string;
+    name: string;
+    /** height of its ground above the zero level of home3d (m) */
+    elevation: number;
+    /** height of its rooms (m) */
+    height: number;
+};
+
+/**
+ * The plan with all floors. Metres, y upwards like the positions of the nodes. Everything knows its floor, x and y are
+ * the same on all floors.
+ */
 export type House = {
     rooms: HouseRoom[];
     walls: HouseWall[];
     openings: HouseOpening[];
     obstacles: HouseObstacle[];
-    /** lower left corner in the coordinates of home3d (y upwards), only as long as the plan is not placed */
+    /** floors with rooms from the bottom to the top; missing in plans stored by a version that only knew one */
+    floors?: HouseFloor[];
+    /** floor the place of the plan refers to; everything without a floor of its own belongs to it */
+    base?: string;
+    /** lower left corner of this floor in the coordinates of home3d (y upwards), only as long as the plan is not placed */
     corner?: Point;
-    /** height of the floor in home3d (m), only as long as the plan is not placed */
-    elevation?: number;
 };
 
 /** Where the plan lies: lower left corner in metres and rotation in quarter turns to the left. */
 export type HousePlacement = { x: number; y: number; turns: number };
 
-/** A floor that can be chosen */
-export type HouseChoice = { plan: string; floor: string; name: string };
+/** A plan that can be chosen; floor = the one that is proposed as base */
+export type HouseChoice = { plan: string; floor: string; name: string; floors: { id: string; name: string }[] };
 
 const MAX_ROOMS = 100;
+const MAX_FLOORS = 50;
 const MAX_POINTS = 200;
 const MAX_ITEMS = 2000;
 const MAX_SIZE = 500;
@@ -65,6 +83,7 @@ const SAME = 0.02;
 /** Thickness if the plan does not say it (m). */
 const DEFAULT_EXTERIOR = 0.24;
 const DEFAULT_INTERIOR = 0.12;
+const DEFAULT_HEIGHT = 2.5;
 /** Lower furniture does not stand between a receiver at the wall and a device (m). */
 const OBSTACLE_HEIGHT = 1.2;
 const OBSTACLE_AREA = 0.2;
@@ -195,49 +214,101 @@ function floorsOf(plan: unknown, id: string): unknown[] {
     if (building.version !== 1) {
         fail(`building version ${JSON.stringify(building.version)?.slice(0, 20)} is unknown`);
     }
-    return list(building.floors, 'floors', 50);
+    return list(building.floors, 'floors', MAX_FLOORS);
+}
+
+const nameOf = (v: unknown, fallback: string): string => (typeof v === 'string' && v ? v.slice(0, 100) : fallback);
+
+/**
+ * Floors with rooms: the others (garden, roof) are not needed.
+ *
+ * @param plan a plan of home3d
+ * @param id its id
+ * @returns the floors with their raw data, lowest first
+ */
+function usedFloors(plan: unknown, id: string): (HouseFloor & { raw: Json })[] {
+    return floorsOf(plan, id)
+        .map(f => record(f, 'floor'))
+        .filter(raw => list(raw.rooms, 'rooms', MAX_ROOMS).length)
+        .map(raw => ({
+            id: str(raw.id, 'floor id'),
+            name: nameOf(raw.name, 'floor'),
+            elevation: num(raw.elevation ?? 0, 'elevation of the floor'),
+            height: num(raw.height ?? DEFAULT_HEIGHT, 'height of the floor', 0, 50) || DEFAULT_HEIGHT,
+            raw,
+        }))
+        .sort((a, b) => a.elevation - b.elevation);
 }
 
 /**
- * All floors with rooms.
+ * All plans with rooms.
  *
  * @param raw parsed file of home3d
- * @returns the floors; throws if the file cannot be understood
+ * @returns the plans; throws if the file cannot be understood
  */
 export function houseChoices(raw: unknown): HouseChoice[] {
-    const plans = Object.entries(plansOf(raw));
-    return plans.flatMap(([id, plan]) =>
-        floorsOf(plan, id).flatMap(f => {
-            const floor = record(f, 'floor');
-            if (!list(floor.rooms, 'rooms', MAX_ROOMS).length) {
-                return [];
-            }
-            const name = typeof floor.name === 'string' && floor.name ? floor.name.slice(0, 100) : 'floor';
-            const planName =
-                isRecord(plan) && typeof plan.name === 'string' && plan.name ? plan.name.slice(0, 100) : id;
-            return [{ plan: id, floor: str(floor.id, 'floor id'), name: `${planName}: ${name}` }];
-        }),
-    );
+    return Object.entries(plansOf(raw)).flatMap(([plan, data]) => {
+        const floors = usedFloors(data, plan);
+        if (!floors.length) {
+            return [];
+        }
+        const name = nameOf(isRecord(data) ? data.name : undefined, plan);
+        const base = floors.reduce((a, b) => (Math.abs(b.elevation) < Math.abs(a.elevation) ? b : a));
+        return [
+            {
+                plan,
+                floor: base.id,
+                name: `${name}: ${floors.map(f => f.name).join(', ')}`,
+                floors: floors.map(f => ({ id: f.id, name: f.name })),
+            },
+        ];
+    });
 }
 
 type RawRoom = HouseRoom & { thickness: (number | undefined)[]; open: boolean[] };
 
 /**
- * Read one floor.
+ * Read a plan with all its floors.
  *
  * @param raw parsed file of home3d
  * @param planId chosen plan
- * @param floorId chosen floor
- * @returns the floor, its lower left corner is 0,0; throws with the reason if it cannot be understood
+ * @param floorId floor the place of the plan refers to
+ * @returns the plan, the lower left corner of this floor is 0,0; throws with the reason if it cannot be understood
  */
 export function readHouse(raw: unknown, planId: string, floorId: string): House {
     const plans = plansOf(raw);
     const plan = Object.hasOwn(plans, planId) ? plans[planId] : fail(`plan ${planId} no longer exists`);
-    const floor = record(
-        floorsOf(plan, planId).find(f => isRecord(f) && f.id === floorId),
-        `floor ${floorId}`,
-    );
-    const settings = (plan as { building: Json }).building.settings;
+    const floors = usedFloors(plan, planId);
+    if (!floors.some(f => f.id === floorId)) {
+        record(
+            floorsOf(plan, planId).find(f => isRecord(f) && f.id === floorId),
+            `floor ${floorId}`,
+        );
+        fail('the floor has no rooms');
+    }
+    if (new Set(floors.map(f => f.id)).size !== floors.length) {
+        fail('two floors have the same id');
+    }
+    const { settings } = (plan as { building: Json }).building;
+    const house: House = { rooms: [], walls: [], openings: [], obstacles: [] };
+    // the ids of the base floor stay as they are, home3d does not promise that others do not repeat them
+    for (const { id: floor, raw } of [...floors].sort((a, b) => Number(b.id === floorId) - Number(a.id === floorId))) {
+        const part = readFloor(raw, settings);
+        const unique = <T extends { id: string }>(items: T[], taken: { id: string }[]): T[] => {
+            const ids = new Set(taken.map(t => t.id));
+            return items.map(i => ({ ...i, id: ids.has(i.id) ? `${floor}:${i.id}` : i.id, floor }));
+        };
+        house.rooms.push(...unique(part.rooms, house.rooms));
+        house.walls.push(...part.walls.map(w => ({ ...w, floor })));
+        house.openings.push(...part.openings.map(o => ({ ...o, floor })));
+        house.obstacles.push(...unique(part.obstacles, house.obstacles));
+    }
+    house.base = floorId;
+    house.floors = floors.map(({ raw: _raw, ...floor }) => floor);
+    return { ...placeHouse(house, { x: 0, y: 0, turns: 0 }), corner: cornerOf(house) };
+}
+
+function readFloor(floor: Json, settings: unknown): House {
     const thicknessOf = (key: string, def: number): number => {
         const value = isRecord(settings) ? settings[key] : undefined;
         return value === undefined || value === null ? def : num(value, key, 0, 2);
@@ -269,9 +340,6 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
             open: points.map((_p, i) => heights[i] === 0),
         };
     });
-    if (!rooms.length) {
-        fail('the floor has no rooms');
-    }
     if (new Set(rooms.map(r => r.id)).size !== rooms.length) {
         fail('two rooms have the same id');
     }
@@ -291,14 +359,12 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
     const obstacles = list(floor.furniture, 'furniture', MAX_ITEMS, true).flatMap(f =>
         obstacleOf(record(f, 'furniture')),
     );
-    const house: House = {
+    return {
         rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
         walls,
         openings: openings.filter(o => o !== undefined),
         obstacles,
     };
-    const elevation = num(floor.elevation ?? 0, 'elevation of the floor');
-    return { ...normalize(house), corner: cornerOf(house), elevation };
 }
 
 /**
@@ -435,33 +501,9 @@ const mapHouse = (house: House, f: (p: Point) => Point): House => ({
     walls: house.walls.map(w => ({ ...w, a: f(w.a), b: f(w.b) })),
     openings: house.openings.map(o => ({ ...o, a: f(o.a), b: f(o.b) })),
     obstacles: house.obstacles.map(o => ({ ...o, points: o.points.map(f) })),
+    ...(house.floors ? { floors: house.floors } : {}),
+    ...(house.base ? { base: house.base } : {}),
 });
-
-function cornerOf(house: House): Point {
-    const points = house.rooms.flatMap(r => r.points);
-    return [Math.min(...points.map(p => p[0])), Math.min(...points.map(p => p[1]))];
-}
-
-function normalize(house: House): House {
-    const [x, y] = cornerOf(house);
-    const round = (v: number): number => Math.round(v * 1000) / 1000;
-    return mapHouse(house, p => [round(p[0] - x), round(p[1] - y)]);
-}
-
-/**
- * Put the plan into the coordinates of the nodes.
- *
- * @param house plan with its lower left corner at 0,0
- * @param placement where it lies
- * @returns the plan in world coordinates
- */
-export function placeHouse(house: House, placement: HousePlacement): House {
-    let turned = house;
-    for (let i = 0; i < ((placement.turns % 4) + 4) % 4; i++) {
-        turned = mapHouse(turned, ([x, y]) => [-y, x]);
-    }
-    return mapHouse(normalize(turned), ([x, y]) => [x + placement.x, y + placement.y]);
-}
 
 const turn = ([x, y]: Point, turns: number): Point => {
     let p: Point = [x, y];
@@ -472,9 +514,72 @@ const turn = ([x, y]: Point, turns: number): Point => {
 };
 
 /**
- * Where the origin of home3d lies in the coordinates of the nodes.
+ * Lower left corner of the base floor after a rotation.
  *
- * @param house plan with its lower left corner at 0,0
+ * @param house the plan
+ * @param turns quarter turns to the left
+ * @returns the corner
+ */
+function cornerOf(house: House, turns = 0): Point {
+    const points = floorView(house, house.base)
+        .rooms.flatMap(r => r.points)
+        .map(p => turn(p, turns));
+    return [Math.min(...points.map(p => p[0])), Math.min(...points.map(p => p[1]))];
+}
+
+/**
+ * Everything on one floor.
+ *
+ * @param house the plan
+ * @param floor id of the floor
+ * @returns the plan without the other floors; a plan that only knows one is returned unchanged
+ */
+export function floorView(house: House, floor: string | undefined): House {
+    if (!house.floors || house.floors.length < 2) {
+        return house;
+    }
+    const on = (o: { floor?: string }): boolean => o.floor === floor;
+    return {
+        ...house,
+        rooms: house.rooms.filter(on),
+        walls: house.walls.filter(on),
+        openings: house.openings.filter(on),
+        obstacles: house.obstacles.filter(on),
+    };
+}
+
+/**
+ * Height of the ground of a floor.
+ *
+ * @param house the plan
+ * @param floor id of the floor
+ * @returns metres above the zero level of home3d
+ */
+export function elevationOf(house: House | undefined, floor: string | undefined): number {
+    const floors = house?.floors;
+    return (floors?.find(f => f.id === floor) ?? floors?.find(f => f.id === house?.base))?.elevation ?? 0;
+}
+
+/**
+ * Put the plan into the coordinates of the nodes.
+ *
+ * @param house the plan
+ * @param placement where the lower left corner of its base floor lies
+ * @returns the plan in world coordinates
+ */
+export function placeHouse(house: House, placement: HousePlacement): House {
+    const [x0, y0] = cornerOf(house, placement.turns);
+    const round = (v: number): number => Math.round(v * 1000) / 1000;
+    return mapHouse(house, p => {
+        const [x, y] = turn(p, placement.turns);
+        return [round(x - x0) + placement.x, round(y - y0) + placement.y];
+    });
+}
+
+/**
+ * Where the origin of home3d lies in the coordinates of the nodes. All floors share it.
+ *
+ * @param house plan with the lower left corner of its base floor at 0,0
  * @param placement where it lies
  * @returns the origin; undefined if the plan was stored by a version that did not know it
  */
@@ -482,10 +587,9 @@ export function originOf(house: House, placement: HousePlacement): Point | undef
     if (!house.corner) {
         return undefined;
     }
-    const [cx, cy] = house.corner;
-    const [x, y] = turn([-cx, -cy], placement.turns);
-    const points = house.rooms.flatMap(r => r.points).map(p => turn(p, placement.turns));
-    return [x - Math.min(...points.map(p => p[0])) + placement.x, y - Math.min(...points.map(p => p[1])) + placement.y];
+    const [x, y] = turn([-house.corner[0], -house.corner[1]], placement.turns);
+    const [x0, y0] = cornerOf(house, placement.turns);
+    return [x - x0 + placement.x, y - y0 + placement.y];
 }
 
 /**
@@ -507,10 +611,11 @@ export function toHome3d(p: Point, origin: Point, turns: number): Point {
  *
  * @param house placed plan
  * @param p the place
+ * @param floor its floor
  * @returns the room, undefined outside
  */
-export function roomAt(house: House, p: Point): HouseRoom | undefined {
-    return house.rooms.find(r => insidePolygon(p, r.points));
+export function roomAt(house: House, p: Point, floor = house.base): HouseRoom | undefined {
+    return house.rooms.find(r => r.floor === floor && insidePolygon(p, r.points));
 }
 
 /**

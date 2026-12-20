@@ -22,6 +22,8 @@ export interface CanvasNode {
     name: string;
     pos?: Vec3;
     online: boolean;
+    /** number of its colour, the same as in the tables */
+    color?: number;
 }
 
 export interface CanvasDevice {
@@ -446,13 +448,13 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         interaction?.kind === 'node' && interaction.id === n.id && n.pos
             ? [interaction.x, interaction.y, n.pos[2]]
             : n.pos;
-    const nodeColor = (id: string): string =>
-        NODE_PALETTE[
-            Math.max(
-                0,
-                nodes.findIndex(n => n.id === id),
-            ) % NODE_PALETTE.length
-        ];
+    const nodeColor = (id: string): string => {
+        const index = Math.max(
+            nodes.findIndex(n => n.id === id),
+            0,
+        );
+        return NODE_PALETTE[(nodes[index]?.color ?? index) % NODE_PALETTE.length];
+    };
 
     // ---- grid ----
     const step = gridStep(v.scale);

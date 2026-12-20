@@ -45,6 +45,7 @@ const STEPS = [0.25, 0.5, 0.75];
 const MAX_SPAN = 6;
 const PRIOR = 1;
 const SHARPNESS = 2;
+const LOUDEST_DB = 8;
 function trustOf(deviation) {
   return Math.min(Math.max((DEVIATION_BAD - deviation) / (DEVIATION_BAD - DEVIATION_GOOD), 0), 1);
 }
@@ -53,10 +54,12 @@ class FingerprintModel {
    * @param points learned points
    * @param places expected signals, spread evenly over whole rooms. Rooms with such places do not need the points
    * @param withoutPoints the places alone are enough
+   * @param floorOf floor of rooms and receivers, if the plan has several
    */
-  constructor(points, places = [], withoutPoints = false) {
+  constructor(points, places = [], withoutPoints = false, floorOf) {
     this.points = points;
     this.places = places;
+    this.floorOf = floorOf;
     this.receivers = [
       .../* @__PURE__ */ new Set([
         ...points.flatMap((p) => Object.keys(p.signals)),
@@ -238,6 +241,7 @@ class FingerprintModel {
       }
     }
     if (!this.places.length) {
+      this.floorFirst(rooms, receivers, live);
       return { rooms, receivers, estimate: (room) => this.estimate(all, room, receivers) };
     }
     this.addUp(all, rooms, receivers);
@@ -254,6 +258,7 @@ class FingerprintModel {
       }
       rooms.sort((a, b) => a.deviation - b.deviation);
     }
+    this.floorFirst(rooms, receivers, live);
     return {
       rooms,
       receivers,
@@ -263,6 +268,58 @@ class FingerprintModel {
         return estimate && own.length ? this.follow(estimate, own) : estimate;
       }
     };
+  }
+  /**
+   * First the floor, then the room: all rooms of a floor decide together, so that a single room on another floor that
+   * fits by chance does not win. No room of another floor may fit better than the best one on the likeliest floor.
+   *
+   * A ceiling weakens all signals alike, as a pocket does, and such a common offset is allowed above. It also counts
+   * therefore on which floor the device is heard best: there the offset makes no difference.
+   *
+   * @param rooms rooms, best first, are changed
+   * @param receivers number of compared receivers
+   * @param live current signals per receiver index
+   */
+  floorFirst(rooms, receivers, live) {
+    var _a, _b, _c;
+    const { floorOf } = this;
+    if (!floorOf || rooms.length < 2) {
+      return;
+    }
+    const best = rooms[0].deviation ** 2;
+    const evidence = receivers / 2;
+    const floors = /* @__PURE__ */ new Map();
+    for (const { room, deviation } of rooms) {
+      const floor2 = floorOf.room(room);
+      floors.set(floor2, ((_a = floors.get(floor2)) != null ? _a : 0) + Math.exp(-evidence * (deviation ** 2 - best)));
+    }
+    if (floors.size < 2) {
+      return;
+    }
+    const loudest = /* @__PURE__ */ new Map();
+    this.receivers.forEach((receiver, r) => {
+      var _a2;
+      const value = live[r];
+      if (value !== void 0) {
+        const floor2 = floorOf.receiver(receiver);
+        const heard = Number.isNaN(value) ? FLOOR_MIN : Math.max(value, FLOOR_MIN);
+        loudest.set(floor2, Math.max((_a2 = loudest.get(floor2)) != null ? _a2 : FLOOR_MIN, heard));
+      }
+    });
+    if ([...floors.keys()].every((floor2) => loudest.has(floor2))) {
+      for (const [floor2, share] of floors) {
+        floors.set(floor2, share * Math.exp(loudest.get(floor2) / LOUDEST_DB));
+      }
+    }
+    const [floor] = [...floors].reduce((a, b) => b[1] > a[1] ? b : a);
+    const own = (r) => floorOf.room(r.room) === floor;
+    const limit = (_c = (_b = rooms.find(own)) == null ? void 0 : _b.deviation) != null ? _c : 0;
+    for (const entry of rooms) {
+      if (!own(entry)) {
+        entry.deviation = Math.max(entry.deviation, limit);
+      }
+    }
+    rooms.sort((a, b) => a.deviation - b.deviation || Number(own(b)) - Number(own(a)));
   }
   /**
    * Does the device lie exactly where this point was recorded?

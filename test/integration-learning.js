@@ -233,7 +233,9 @@ tests.integration(path.join(__dirname, '..'), {
                 await db.setObjectAsync('system.adapter.home3d.0', { type: 'instance', common: { name: 'home3d' }, native: {} });
                 await db.setObjectAsync('home3d.0', { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
                 await write(JSON.stringify(plan('Bad')));
-                expect((await ctx.send('houseChoices')).choices).to.deep.equal([{ ...source, name: 'main: EG' }]);
+                expect((await ctx.send('houseChoices')).choices).to.deep.equal([
+                    { ...source, name: 'main: EG', floors: [{ id: 'eg', name: 'EG' }] },
+                ]);
                 expect((await ctx.send('houseSelect', source)).house.rooms).to.have.length(2);
                 // not used before it was placed
                 expect(await ctx.send('learnGet')).to.not.have.property('planRooms');
@@ -371,6 +373,89 @@ tests.integration(path.join(__dirname, '..'), {
                     await sleep(46000);
                     const { calibrations } = await ctx.send('calibrateGet');
                     expect(calibrations[0]).to.include({ status: 'failed', error: 'few' });
+                });
+            },
+        );
+
+        const floorsData = stored(true);
+        // learned upstairs before one of the receivers was taken downstairs: the points do not know it
+        floorsData.points = [
+            ['1', 'kueche', 6, 4, [-55, -70, -86]],
+            ['2', 'kueche', 7, 6, [-58, -74, -88]],
+            ['3', 'flur', 2, 4, [-80, -56, -66]],
+        ].map(([id, room, x, y, rssi]) => ({
+            ...floorsData.points[0],
+            id,
+            room,
+            x,
+            y,
+            signals: Object.fromEntries(rssi.map((v, i) => [NODES[i], { heard: true, rssi: v, sd: 2, n: 60 }])),
+        }));
+        floorsData.rooms = [
+            { id: 'kueche', name: 'kueche', receiver: true, size: 'medium', target: 1, planRoom: 'b' },
+            { id: 'flur', name: 'flur', receiver: true, size: 'medium', target: 1, planRoom: 'f' },
+        ];
+        learnSuite(
+            suite,
+            'several floors',
+            {
+                data: floorsData,
+                prepare: async ctx => {
+                    const db = ctx.harness.objects;
+                    const two = plan('Bad');
+                    const { floors } = two.plans.main.building;
+                    floors[0] = { ...floors[0], elevation: 2.8, height: 2.5, id: 'og', name: 'OG' };
+                    const rooms = floors[0].rooms.map(r => ({ ...r, id: `eg_${r.id}`, name: `EG ${r.name}` }));
+                    floors.unshift({ ...floors[0], id: 'eg', name: 'EG', elevation: 0, rooms });
+                    await db.setObjectAsync('system.adapter.home3d.0', { type: 'instance', common: { name: 'home3d' }, native: {} });
+                    await db.setObjectAsync('home3d.0', { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
+                    await db.writeFileAsync('home3d.0', 'default/data.json', JSON.stringify(two));
+                },
+            },
+            ctx => {
+                const room = () => ctx.state('devices.phone_tim.room');
+                const home3d = async () => JSON.parse((await ctx.state('devices.phone_tim.positionHome3d')) ?? '{}');
+
+                it('a receiver downstairs is enough to tell the floors apart', async function () {
+                    this.timeout(120000);
+                    const source = { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'og' };
+                    await ctx.until(async () => !(await ctx.send('houseGet')).error, 'ready');
+                    // positions of unknown receivers are ignored
+                    await ctx.until(async () => (await ctx.ids('rooms.wohnen.')).some(id => id.endsWith('roomEnum')), 'nodes');
+                    await sleep(2000);
+                    expect((await ctx.send('houseSelect', source)).house.floors.map(f => f.id)).to.deep.equal(['eg', 'og']);
+                    await ctx.send('housePlace', { x: 0, y: 0, turns: 0 });
+                    for (const [i, p] of [[5, 3, 1.1], [1, 5, 1.1], [1, 1, 1.1], [4.5, 4, 1]].entries()) {
+                        await ctx.harness.states.setStateAsync(`${NS}.rooms.${NODES[i]}.positionsArray`, {
+                            val: JSON.stringify(p),
+                            ack: false,
+                        });
+                    }
+                    const { receivers } = await ctx.send('houseReceiver', { receiver: 'wohnen', floor: 'eg' });
+                    expect(receivers).to.deep.equal({ wohnen: 'eg' });
+                    PLACES.up = [-56, -71, -87, -84];
+                    PLACES.down = [-80, -84, -93, -50];
+                    ctx.place = 'up';
+                    await ctx.until(async () => (await room()) === 'kueche', 'upstairs');
+                    await ctx.until(async () => (await home3d()).y > 3.6, 'height upstairs');
+                    ctx.place = 'down';
+                    await ctx.until(async () => (await room()) === 'wohnen', 'downstairs');
+                    await ctx.until(async () => (await home3d()).y < 2.5, 'height downstairs');
+                    const [x, y, z] = JSON.parse(await ctx.state('devices.phone_tim.position'));
+                    expect(x).to.be.within(4, 8);
+                    expect(y).to.be.within(0, 8);
+                    expect(z).to.be.within(0, 2.5);
+                    expect((await ctx.send('learnGet')).points.map(p => p.floor)).to.deep.equal(['og', 'og', 'og']);
+                });
+
+                it('away: the position stays on its floor, also if the plan changes', async function () {
+                    this.timeout(90000);
+                    const before = await home3d();
+                    ctx.place = undefined;
+                    await ctx.until(async () => (await room()) === 'not_home', 'not_home', 60000);
+                    await ctx.send('housePlace', { x: 0, y: 0, turns: 0 });
+                    await sleep(1500);
+                    expect(await home3d()).to.deep.equal(before);
                 });
             },
         );

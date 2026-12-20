@@ -11,7 +11,9 @@ import {
     DialogTitle,
     FormControlLabel,
     Grid,
+    MenuItem,
     Paper,
+    Select,
     Switch,
     Table,
     TableBody,
@@ -22,7 +24,7 @@ import {
     Typography,
 } from '@mui/material';
 import CalibrateDialog from './CalibrateDialog';
-import FloorplanCanvas, { NODE_PALETTE, type CanvasDevice, type CanvasNode } from './FloorplanCanvas';
+import FloorplanCanvas, { NODE_PALETTE, type CanvasDevice, type CanvasNode, type CanvasPoint } from './FloorplanCanvas';
 import {
     cleanId,
     deviationColor,
@@ -45,8 +47,17 @@ import {
     type LearnStatus,
     type Translate,
 } from './learn';
+import FloorSelect from './FloorSelect';
 import HouseBar from './HouseBar';
-import { placeHouse, roomAt, type House, type HousePlacement } from '../../src/lib/house-plan';
+import {
+    elevationOf,
+    floorView,
+    placeHouse,
+    roomAt,
+    type House,
+    type HouseFloor,
+    type HousePlacement,
+} from '../../src/lib/house-plan';
 import LearnWizard, { toCanvasPoints, type LearnCanvas } from './LearnWizard';
 import NumberInput from './NumberInput';
 import RoomSelect from './RoomSelect';
@@ -84,6 +95,8 @@ interface FloorplanState extends ConfigGenericState {
     learnConfirm?: 'point' | 'all';
     /** floor plan of home3d */
     house?: HouseStatus;
+    /** floor shown in all views, undefined = the base floor */
+    floor?: string;
     houseVisible: boolean;
     houseBusy: boolean;
     /** placement being edited, only stored by "fix" */
@@ -421,8 +434,10 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         return [...ids].sort();
     }
 
-    private nodes(): (CanvasNode & { absorption?: number; rxOffset?: number })[] {
-        return this.nodeIds().map(id => ({
+    private nodes(): (CanvasNode & { absorption?: number; rxOffset?: number; floor?: string })[] {
+        return this.nodeIds().map((id, color) => ({
+            color,
+            floor: this.floorOfNode(id),
             id,
             name: this.state.nodeNames[id] ?? id,
             pos: parsePosition(this.values[`${this.ns}.rooms.${id}.positionsArray`]),
@@ -432,7 +447,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         }));
     }
 
-    private devices(nodeIds: string[]): (CanvasDevice & { named: boolean })[] {
+    private devices(nodeIds: string[]): (CanvasDevice & { named: boolean; floor?: string })[] {
         const prefix = `${this.ns}.devices.`;
         const ids = new Set(Object.keys(this.state.deviceNames));
         for (const id of Object.keys(this.values)) {
@@ -465,6 +480,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 pos: parsePosition(this.values[`${prefix}${id}.position`]),
                 quality: this.num(`devices.${id}.positionQuality`),
                 room: typeof room === 'string' && room ? room : undefined,
+                floor: typeof room === 'string' ? this.floorOfRoom(room) : undefined,
                 distances,
             };
         });
@@ -544,6 +560,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     }
 
     private learnCommand = async (command: string, data: Record<string, unknown> = {}): Promise<boolean> => {
+        if (data.x !== undefined) {
+            data = { floor: this.floor, ...data };
+        }
         this.learnCount++;
         this.setState({ learnBusy: true });
         let ok = false;
@@ -673,18 +692,89 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         }
     };
 
+    private moveToFloor = async (receiver: string, floor: string): Promise<void> => {
+        if (await this.houseCommand('houseReceiver', { receiver, floor })) {
+            this.setState({ floor, selectedNode: receiver });
+            // learned rooms may have got another receiver
+            await this.load();
+            await this.pollLearn();
+        }
+    };
+
     private placedHouse: { key: string; house: House } | undefined;
 
-    /** The plan at its place, or where it is being moved to. The same object as long as nothing changes. */
+    /** Floors of the plan, empty if there is only one. */
+    private get floors(): HouseFloor[] {
+        const { house, houseDraft } = this.state;
+        const floors = house?.placement || houseDraft ? house?.house?.floors : undefined;
+        return floors && floors.length > 1 ? floors : [];
+    }
+
+    /** The floor that is shown. */
+    private get floor(): string | undefined {
+        const { house, floor } = this.state;
+        return this.floors.some(f => f.id === floor) ? floor : house?.house?.base;
+    }
+
+    private floorOfNode(id: string): string | undefined {
+        const { house } = this.state;
+        const floor = house?.receivers?.[id];
+        return this.floors.some(f => f.id === floor) ? floor : house?.house?.base;
+    }
+
+    /**
+     * Floor of the room in which a device is; undefined while it is away
+     *
+     * @param room id below rooms.
+     */
+    private floorOfRoom(room: string): string | undefined {
+        const learned = this.state.learn?.rooms.find(r => r.id === room);
+        return learned ? learned.floor : this.state.nodeNames[room] ? this.floorOfNode(room) : undefined;
+    }
+
+    private showFloor = (floor: string | undefined): void => {
+        if (floor && floor !== this.floor) {
+            this.setState({ floor });
+        }
+    };
+
+    private floorName = (floor: string | undefined): string => this.floors.find(f => f.id === floor)?.name ?? '';
+
+    private renderFloorSelect(devices: { floor?: string }[] = [], disabled = false): React.JSX.Element | null {
+        const { floors } = this;
+        const count: Record<string, number> = {};
+        for (const { floor } of devices) {
+            if (floor) {
+                count[floor] = (count[floor] ?? 0) + 1;
+            }
+        }
+        return floors.length ? (
+            <FloorSelect
+                floors={floors}
+                value={this.floor}
+                devices={count}
+                disabled={disabled}
+                onChange={this.showFloor}
+                t={this.tr}
+            />
+        ) : null;
+    }
+
+    /** Height above the zero level: only with it distances between floors are right. */
+    private absolute(pos: Vec3, floor: string | undefined): Vec3 {
+        return [pos[0], pos[1], pos[2] + elevationOf(this.state.house?.house, floor)];
+    }
+
+    /** The shown floor of the plan at its place, or where it is being moved to. The same object as long as nothing changes. */
     private shownHouse(): House | undefined {
         const { house, houseDraft } = this.state;
         const placement = houseDraft ?? house?.placement;
         if (!house?.house || !placement) {
             return undefined;
         }
-        const key = `${house.rev} ${JSON.stringify(placement)}`;
+        const key = `${house.rev} ${JSON.stringify(placement)} ${this.floor}`;
         if (this.placedHouse?.key !== key) {
-            this.placedHouse = { key, house: placeHouse(house.house, placement) };
+            this.placedHouse = { key, house: floorView(placeHouse(house.house, placement), this.floor) };
         }
         return this.placedHouse.house;
     }
@@ -885,6 +975,12 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private deviceName = (id: string): string => this.state.deviceNames[id] ?? id;
 
+    /** Learned points on the shown floor; the colours stay the same on all floors. */
+    private shownPoints(learn: LearnStatus | undefined): CanvasPoint[] {
+        const on = new Set(learn?.points.filter(p => p.floor === undefined || p.floor === this.floor).map(p => p.id));
+        return learn ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName).filter(p => on.has(p.id)) : [];
+    }
+
     private renderLearnPlan(nodes: CanvasNode[], canvas: LearnCanvas): React.JSX.Element {
         const { learn } = this.state;
         return (
@@ -894,7 +990,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 house={this.shownHouse()}
                 nodes={nodes}
                 devices={[]}
-                points={learn ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName) : []}
+                points={this.shownPoints(learn)}
                 // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
                     learn?.recording || learn?.pending || learn?.interrupted || this.state.learnRepeat
@@ -918,11 +1014,15 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     /** Learned room at a place of the floor plan. */
     private learnRoomAt = (x: number, y: number): { id?: string; name: string } | undefined => {
         const house = this.shownHouse();
-        const room = house && roomAt(house, [x, y]);
+        const room = house && roomAt(house, [x, y], this.floor);
         return room && { id: this.state.learn?.planRooms?.find(r => r.id === room.id)?.room, name: room.name };
     };
 
-    private renderWizard(learn: LearnStatus, nodes: CanvasNode[], devices: CanvasDevice[]): React.JSX.Element {
+    private renderWizard(
+        learn: LearnStatus,
+        nodes: (CanvasNode & { floor?: string })[],
+        devices: CanvasDevice[],
+    ): React.JSX.Element {
         const device = learn.session?.device;
         return (
             <LearnWizard
@@ -940,6 +1040,10 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 repeat={this.state.learnRepeat}
                 planReady={!!this.state.sketch || !!this.shownHouse() || nodes.some(n => n.pos)}
                 walls={!!this.state.house?.walls}
+                floor={this.floor}
+                floorSelect={this.renderFloorSelect([], !!learn.recording || !!learn.pending)}
+                onFloor={this.showFloor}
+                floorName={this.floorName}
                 onWalls={walls => this.houseCommand('houseOptions', { walls })}
                 enums={this.state.enums}
                 onEnum={this.chooseEnum}
@@ -952,15 +1056,23 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     this.setState({ learnOpen: false, learnRepeat: undefined });
                     void this.load();
                 }}
-                renderPlan={canvas => this.renderLearnPlan(nodes, canvas)}
+                renderPlan={canvas => this.renderLearnPlan(this.onFloor(nodes), canvas)}
                 t={this.tr}
             />
         );
     }
 
+    /** What is on the shown floor; without a known floor it is shown on all of them. */
+    private onFloor<T extends { floor?: string }>(items: T[]): T[] {
+        return items.filter(i => i.floor === undefined || i.floor === this.floor);
+    }
+
     private renderNodeTable(nodes: ReturnType<Floorplan['nodes']>): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
-        const others = (id: string): string[] => nodes.filter(n => n.id !== id && n.pos).map(n => n.id);
+        const { floors } = this;
+        // a ceiling makes the measured distance too long, that says nothing about the node
+        const others = (node: (typeof nodes)[number]): string[] =>
+            nodes.filter(n => n.id !== node.id && n.pos && n.floor === node.floor).map(n => n.id);
         return (
             <Paper
                 variant="outlined"
@@ -976,9 +1088,14 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     <span>{t('frRoom')}</span>
                                 </Tooltip>
                             </TableCell>
+                            {floors.length > 0 && <TableCell>{t('fhFloor')}</TableCell>}
                             <TableCell>x (m)</TableCell>
                             <TableCell>y (m)</TableCell>
-                            <TableCell>z (m)</TableCell>
+                            <TableCell>
+                                <Tooltip title={t('fhHeightHint')}>
+                                    <span>z (m)</span>
+                                </Tooltip>
+                            </TableCell>
                             <TableCell>
                                 <Tooltip title={t('fpAbsorptionHint')}>
                                     <span>{t('fpAbsorption')}</span>
@@ -998,7 +1115,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             // worst deviation of this node against all other placed nodes
                             let worst: { other: string; rel: number } | undefined;
                             if (n.pos) {
-                                for (const o of others(n.id)) {
+                                for (const o of others(n)) {
                                     const m = this.measuredBetween(n.id, o);
                                     const op = nodes.find(x => x.id === o)?.pos;
                                     if (m === undefined || !op) {
@@ -1029,7 +1146,10 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     key={n.id}
                                     selected={selected}
                                     hover
-                                    onClick={() => this.setState({ selectedNode: n.id })}
+                                    onClick={() => {
+                                        this.showFloor(n.floor);
+                                        this.setState({ selectedNode: n.id });
+                                    }}
                                     data-testid={`node-row-${n.id}`}
                                 >
                                     <TableCell sx={{ whiteSpace: 'nowrap' }}>
@@ -1054,6 +1174,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                                 variant={this.state.placingNode === n.id ? 'contained' : 'outlined'}
                                                 onClick={e => {
                                                     e.stopPropagation();
+                                                    this.showFloor(n.floor);
                                                     this.setState({
                                                         placingNode: this.state.placingNode === n.id ? undefined : n.id,
                                                     });
@@ -1072,6 +1193,31 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                             t={this.tr}
                                         />
                                     </TableCell>
+                                    {floors.length > 0 && (
+                                        <TableCell onClick={e => e.stopPropagation()}>
+                                            <Select
+                                                variant="standard"
+                                                value={n.floor ?? ''}
+                                                disabled={!this.props.alive || this.state.houseBusy}
+                                                onChange={e => void this.moveToFloor(n.id, e.target.value)}
+                                                SelectDisplayProps={
+                                                    {
+                                                        'data-testid': `floor-of-${n.id}`,
+                                                    } as React.HTMLAttributes<HTMLDivElement>
+                                                }
+                                            >
+                                                {floors.map(f => (
+                                                    <MenuItem
+                                                        key={f.id}
+                                                        value={f.id}
+                                                        sx={{ minHeight: 44 }}
+                                                    >
+                                                        {f.name}
+                                                    </MenuItem>
+                                                ))}
+                                            </Select>
+                                        </TableCell>
+                                    )}
                                     {([0, 1, 2] as const).map(axis => (
                                         <TableCell key={axis}>
                                             <NumberInput
@@ -1107,7 +1253,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         })}
                         {!nodes.length && (
                             <TableRow>
-                                <TableCell colSpan={8}>{t('fpNoNodes')}</TableCell>
+                                <TableCell colSpan={9}>{t('fpNoNodes')}</TableCell>
                             </TableRow>
                         )}
                     </TableBody>
@@ -1123,7 +1269,11 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         );
     }
 
-    private renderDevicePanel(devices: CanvasDevice[], allCount: number, nodes: CanvasNode[]): React.JSX.Element {
+    private renderDevicePanel(
+        devices: (CanvasDevice & { floor?: string })[],
+        allCount: number,
+        nodes: (CanvasNode & { floor?: string })[],
+    ): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
         const sel = devices.find(d => d.id === this.state.selectedDevice);
         return (
@@ -1149,12 +1299,14 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         <Chip
                             key={d.id}
                             size="small"
-                            label={`${d.name}${d.room ? ` · ${d.room}` : ''}`}
+                            label={[d.name, d.room, this.floorName(d.floor)].filter(Boolean).join(' · ')}
                             color={d.id === this.state.selectedDevice ? 'primary' : 'default'}
                             variant={d.pos ? 'filled' : 'outlined'}
-                            onClick={() =>
-                                void this.selectDevice(d.id === this.state.selectedDevice ? undefined : d.id)
-                            }
+                            onClick={() => {
+                                this.showFloor(d.floor);
+                                void this.selectDevice(d.id === this.state.selectedDevice ? undefined : d.id);
+                            }}
+                            data-testid={`device-${d.id}`}
                         />
                     ))}
                     {!devices.length && <Typography variant="body2">{t('fpNoDevices')}</Typography>}
@@ -1184,7 +1336,13 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             <TableBody>
                                 {nodes.map((n, index) => {
                                     const m = sel.distances[n.id];
-                                    const fromPos = sel.pos && n.pos ? distance3(sel.pos, n.pos) : undefined;
+                                    const fromPos =
+                                        sel.pos && n.pos
+                                            ? distance3(
+                                                  this.absolute(sel.pos, sel.floor ?? n.floor),
+                                                  this.absolute(n.pos, n.floor),
+                                              )
+                                            : undefined;
                                     const rssi = this.num(`devices.${sel.id}.${n.id}.rssi`);
                                     const running = this.state.calibrations.find(
                                         c => c.device === sel.id && c.room === n.id && c.status === 'running',
@@ -1351,6 +1509,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 t={this.tr}
                             />
                         )}
+                        {this.renderFloorSelect(devices.filter(d => d.pos))}
                         <FloorplanCanvas
                             house={this.state.houseDraft || this.state.houseVisible ? this.shownHouse() : undefined}
                             onMoveHouse={this.state.houseDraft ? this.moveHouse : undefined}
@@ -1358,13 +1517,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)
                             }
                             onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
-                            nodes={nodes}
-                            devices={devices}
-                            points={
-                                learn && this.state.learnPointsVisible
-                                    ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName)
-                                    : []
-                            }
+                            nodes={this.onFloor(nodes)}
+                            devices={this.onFloor(devices)}
+                            points={this.state.learnPointsVisible ? this.shownPoints(learn) : []}
                             onSelectPoint={id => this.setState({ learnPoint: id })}
                             measuredBetween={this.measuredBetween}
                             selectedNode={this.state.selectedNode}
@@ -1380,6 +1535,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 this.writePosition(id, [x, y, z]);
                             }}
                             onPlaceNode={(id, x, y) => {
+                                if (this.floors.length && this.floorOfNode(id) !== this.floor) {
+                                    void this.moveToFloor(id, this.floor as string);
+                                }
                                 this.writePosition(id, [x, y, 0]);
                                 this.setState({ placingNode: undefined, selectedNode: id });
                             }}

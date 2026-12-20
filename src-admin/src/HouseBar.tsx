@@ -38,9 +38,9 @@ interface HouseBarProps {
 }
 
 /** Room in which a piece of furniture stands */
-function roomName(status: HouseStatus, points: Point[]): string | undefined {
+function roomName(status: HouseStatus, points: Point[], floor: string | undefined): string | undefined {
     const centre = [0, 1].map(k => points.reduce((s, p) => s + p[k], 0) / points.length) as Point;
-    return status.house && roomAt(status.house, centre)?.name;
+    return status.house && roomAt(status.house, centre, floor)?.name;
 }
 
 /** Controls for the floor plan of home3d. Like the sketch, a fixed plan can only be changed after a confirmation. */
@@ -276,7 +276,7 @@ export default function HouseBar(props: HouseBarProps): React.JSX.Element | null
                         >
                             <Typography sx={{ flex: '1 1 140px' }}>
                                 {o.name || o.type.replace(/_/g, ' ')}
-                                {roomName(status, o.points) && ` (${roomName(status, o.points)})`}
+                                {roomName(status, o.points, o.floor) && ` (${roomName(status, o.points, o.floor)})`}
                             </Typography>
                             <ToggleButtonGroup
                                 exclusive

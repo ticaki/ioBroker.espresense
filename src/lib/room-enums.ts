@@ -149,6 +149,19 @@ export class RoomEnums {
         }
     }
 
+    /**
+     * The receiver hangs somewhere else: the choice of the user is no longer valid, fill it automatically again.
+     *
+     * @param receiver its id below rooms.
+     */
+    release(receiver: string): void {
+        if (this.assignments.has(receiver)) {
+            this.assignments.set(receiver, { value: '', chosen: false });
+            this.update();
+            this.host.changed();
+        }
+    }
+
     forget(receiver: string): void {
         this.assignments.delete(receiver);
         this.written.delete(receiver);

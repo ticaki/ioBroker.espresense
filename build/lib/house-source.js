@@ -38,13 +38,18 @@ function parseHouseData(raw) {
   data.source = { instance, project, plan, floor };
   data.placement = parsePlacement(raw.placement);
   Object.assign(data, parseOptions(raw));
+  const receivers = isRecord(raw.receivers) ? Object.entries(raw.receivers).filter(([, f]) => typeof f === "string" && f) : [];
+  if (receivers.length) {
+    data.receivers = Object.fromEntries(receivers);
+  }
   const house = raw.house;
   if (isRecord(house) && [house.rooms, house.walls, house.openings, house.obstacles].every((l) => Array.isArray(l)) && house.rooms.every((r) => isRecord(r) && Array.isArray(r.points) && r.points.every(isPoint)) && [...house.walls, ...house.openings].every((w) => isRecord(w) && isPoint(w.a) && isPoint(w.b)) && house.obstacles.every((o) => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))) {
     if (!isPoint(house.corner)) {
       delete house.corner;
     }
-    if (!Number.isFinite(house.elevation)) {
-      delete house.elevation;
+    const { floors } = house;
+    if (!Array.isArray(floors) || !floors.every((f) => isRecord(f) && typeof f.id === "string" && Number.isFinite(f.elevation))) {
+      delete house.floors;
     }
     data.house = house;
   }
@@ -98,17 +103,55 @@ class HouseSource {
    *
    * @param p position in the coordinates of the nodes
    * @param height height above the floor (m)
+   * @param floor the floor, the chosen one without
    * @returns metres, y is the height; undefined as long as no plan is fixed
    */
-  toHome3d(p, height = 0) {
-    var _a;
+  toHome3d(p, height = 0, floor) {
     const { house, placement } = this.data;
     const origin = house && placement && (0, import_house_plan.originOf)(house, placement);
     if (!origin) {
       return void 0;
     }
     const [x, z] = (0, import_house_plan.toHome3d)(p, origin, placement.turns);
-    return { x, y: Math.round((((_a = house.elevation) != null ? _a : 0) + height) * 100) / 100, z, reference: this.reference };
+    return { x, y: Math.round(((0, import_house_plan.elevationOf)(house, floor) + height) * 100) / 100, z, reference: this.reference };
+  }
+  /**
+   * Floor on which a receiver hangs.
+   *
+   * @param receiver its id below rooms.
+   * @returns id of the floor; undefined without a plan that knows its floors
+   */
+  floorOf(receiver) {
+    var _a, _b;
+    const house = this.placedHouse;
+    const stored = (_a = this.data.receivers) == null ? void 0 : _a[receiver];
+    return ((_b = house == null ? void 0 : house.floors) == null ? void 0 : _b.some((f) => f.id === stored)) ? stored : house == null ? void 0 : house.base;
+  }
+  /**
+   * Floor at a height.
+   *
+   * @param height height in home3d (m)
+   * @returns the highest floor that is not above it
+   */
+  floorAt(height) {
+    var _a, _b, _c, _d;
+    const floors = (_b = (_a = this.placedHouse) == null ? void 0 : _a.floors) != null ? _b : [];
+    return (_d = (_c = floors.findLast((f) => f.elevation <= height + 0.02)) != null ? _c : floors[0]) == null ? void 0 : _d.id;
+  }
+  /**
+   * The receiver has a new id.
+   *
+   * @param from old id
+   * @param to new id
+   */
+  renameReceiver(from, to) {
+    const { receivers } = this.data;
+    if (receivers == null ? void 0 : receivers[from]) {
+      const { [from]: floor, ...others } = receivers;
+      this.data.receivers = { ...others, [to]: floor };
+      this.revision++;
+      this.host.save(this.data);
+    }
   }
   /** Coordinate system of toHome3d: instance, project and plan. All floors of a plan share it. */
   get reference() {
@@ -126,7 +169,7 @@ class HouseSource {
   }
   /** Read the plan again. An unusable one leaves the last valid plan in use. */
   async refresh() {
-    var _a;
+    var _a, _b;
     const { source } = this.data;
     if (!source) {
       return;
@@ -151,7 +194,7 @@ class HouseSource {
       return;
     }
     this.host.log.info(
-      `Floor plan ${source.plan}/${source.floor} read from ${source.instance}: ${house.rooms.length} rooms, ${house.walls.length} walls`
+      `Floor plan ${source.plan} read from ${source.instance}: ${(_b = house.floors) == null ? void 0 : _b.map((f) => f.name).join(", ")} with ${house.rooms.length} rooms, ${house.walls.length} walls`
     );
     this.keepOrigin(this.data.house, house);
     this.data.house = house;
@@ -193,12 +236,13 @@ class HouseSource {
       try {
         const text = await this.host.read(instance, project);
         const found = text === void 0 ? [] : (0, import_house_plan.houseChoices)(JSON.parse(text));
-        for (const { plan, floor, name } of found) {
+        for (const { plan, floor, floors, name } of found) {
           result.push({
             instance,
             project,
             plan,
             floor,
+            floors,
             name: project === "default" ? name : `${project}: ${name}`
           });
         }
@@ -216,6 +260,7 @@ class HouseSource {
    * @returns the current state or an error
    */
   async command(command, message) {
+    var _a;
     const msg = isRecord(message) ? message : {};
     if (!this.ready) {
       return { error: "learnError_notReady" };
@@ -225,13 +270,20 @@ class HouseSource {
     }
     if (command === "houseSelect") {
       const choice = (await this.choices()).find(
-        (c) => c.instance === msg.instance && c.project === msg.project && c.plan === msg.plan && c.floor === msg.floor
+        (c) => c.instance === msg.instance && c.project === msg.project && c.plan === msg.plan && (msg.floor === void 0 || c.floors.some((f) => f.id === msg.floor))
       );
       if (!choice) {
         return { error: "houseError_missing" };
       }
-      const { instance, project, plan, floor } = choice;
-      this.data = { version: 1, source: { instance, project, plan, floor } };
+      const { instance, project, plan } = choice;
+      const { source: old, receivers } = this.data;
+      const same = (old == null ? void 0 : old.instance) === instance && old.project === project && old.plan === plan;
+      const floor = same && choice.floors.some((f) => f.id === old.floor) ? old.floor : msg.floor;
+      this.data = {
+        version: 1,
+        source: { instance, project, plan, floor: floor != null ? floor : choice.floor },
+        ...same && receivers ? { receivers } : {}
+      };
       this.problem = void 0;
       this.host.watch(this.data.source);
       this.host.save(this.data);
@@ -250,11 +302,31 @@ class HouseSource {
       this.place();
       this.host.changed();
     } else if (command === "houseOptions") {
-      const { version, source, placement, house } = this.data;
-      this.data = { version, source, placement, house, ...parseOptions({ ...this.options, ...msg }) };
+      const { version, source, placement, house, receivers } = this.data;
+      this.data = {
+        version,
+        source,
+        placement,
+        house,
+        ...receivers ? { receivers } : {},
+        ...parseOptions({ ...this.options, ...msg })
+      };
       this.host.save(this.data);
       this.revision++;
       this.host.changed();
+    } else if (command === "houseReceiver") {
+      const { receiver, floor } = msg;
+      const { house } = this.data;
+      if (typeof receiver !== "string" || !receiver || !((_a = house == null ? void 0 : house.floors) == null ? void 0 : _a.some((f) => f.id === floor))) {
+        return { error: "learnError_invalid" };
+      }
+      if (this.floorOf(receiver) !== floor) {
+        this.data.receivers = { ...this.data.receivers, [receiver]: floor };
+        this.host.save(this.data);
+        this.revision++;
+        this.host.moved(receiver);
+        this.host.changed();
+      }
     } else if (command === "houseRemove") {
       this.data = { version: 1 };
       this.problem = void 0;
@@ -270,6 +342,7 @@ class HouseSource {
       rev: this.revision,
       problem: this.problem,
       placement: this.data.placement,
+      receivers: this.data.receivers,
       ...parseOptions(this.data),
       // only if something changed
       ...msg.rev === this.revision ? {} : { house: this.data.house }

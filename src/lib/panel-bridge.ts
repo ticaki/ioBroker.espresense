@@ -331,6 +331,7 @@ export class PanelBridge extends BaseClass {
         }
         this.adapter.roomDB[to] = this.adapter.roomDB[from];
         delete this.adapter.roomDB[from];
+        this.adapter.house.renameReceiver(from, to);
         this.adapter.learning.renameReceiver(from, to);
         // another panel may have taken over the old name in the meantime
         if (![...this.rooms.values()].includes(from)) {

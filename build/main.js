@@ -96,6 +96,7 @@ class Espresense extends utils.Adapter {
   houseFile;
   /** Floor plan of home3d, if one was chosen */
   house;
+  houseLoaded = false;
   houseWatched;
   /** Room assignment per cleaned device id. */
   roomAssignments = /* @__PURE__ */ Object.create(null);
@@ -266,6 +267,9 @@ class Espresense extends utils.Adapter {
     await this.loadHouse();
     await this.loadLearning();
     await this.loadRoomEnums();
+    if (this.houseLoaded) {
+      await this.updateHome3d();
+    }
     if (this.config.MQTTUseServer) {
       const port = this.config.MQTTServerPort;
       const holders = await this.otherInstancesUsingPort(port);
@@ -547,11 +551,13 @@ class Espresense extends utils.Adapter {
         placeOf: (id) => {
           const p = this.roomDB[id];
           const [x, y, z] = Array.isArray(p) ? p.map(Number) : [];
-          return Number.isFinite(x) && Number.isFinite(y) ? { x, y, ...Number.isFinite(z) ? { z } : {} } : void 0;
+          return Number.isFinite(x) && Number.isFinite(y) ? { x, y, ...Number.isFinite(z) ? { z } : {}, floor: this.house.floorOf(id) } : void 0;
         },
         receivers: () => this.receiverInfos(),
+        floorOf: (id) => this.house.floorOf(id),
         enumOf: (id) => this.roomEnums.enumOf(id),
         assign: (id, enumId) => this.roomEnums.choose(id, enumId),
+        release: (id) => this.roomEnums.release(id),
         roomId: import_panel_bridge.roomId,
         roomIds: () => [
           ...new Set(Object.keys(this.library.getStates("^rooms\\.")).map((id) => id.split(".")[1]))
@@ -630,6 +636,7 @@ class Espresense extends utils.Adapter {
         this.watchHouse(source && { instance: source.instance, file: `${source.project}/${HOME3D_FILE}` });
       },
       save: (data) => this.houseFile.save(data),
+      moved: (receiver) => this.learning.receiverMoved(receiver),
       changed: () => {
         this.roomEnums.update();
         this.learning.houseChanged();
@@ -674,8 +681,8 @@ class Espresense extends utils.Adapter {
       this.log.error(`Loading the floor plan failed: ${(e == null ? void 0 : e.message) || e}`);
       return;
     }
-    await this.updateHome3d();
     this.setInterval(() => this.refreshHouse(), HOUSE_REFRESH_MS);
+    this.houseLoaded = true;
   }
   /** The plan or its place changed: convert the last positions again, without a plan the states are removed. */
   async updateHome3d() {
@@ -693,12 +700,32 @@ class Espresense extends utils.Adapter {
         continue;
       }
       if (Array.isArray(position)) {
-        await this.writeHome3d(id.split(".")[1], position);
+        const device = id.split(".")[1];
+        await this.writeHome3d(device, position, this.lastFloor(device));
       }
     }
   }
-  async writeHome3d(device, [x, y, z]) {
-    const converted = [x, y].every((v) => Number.isFinite(v)) ? this.house.toHome3d([x, y], Number.isFinite(z) ? z : 0) : void 0;
+  /**
+   * Floor of the last position of a device.
+   *
+   * @param device cleaned device id
+   * @returns id of the floor
+   */
+  lastFloor(device) {
+    var _a, _b;
+    const room = (_a = this.library.readdb(`devices.${device}.room`)) == null ? void 0 : _a.val;
+    if (typeof room === "string" && room && room !== import_room_assignment.NOT_HOME) {
+      return this.learning.floorOf(room);
+    }
+    try {
+      const before = JSON.parse(String((_b = this.library.readdb(`devices.${device}.positionHome3d`)) == null ? void 0 : _b.val));
+      return Number.isFinite(before == null ? void 0 : before.y) ? this.house.floorAt(before.y) : void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  async writeHome3d(device, [x, y, z], floor) {
+    const converted = [x, y].every((v) => Number.isFinite(v)) ? this.house.toHome3d([x, y], Number.isFinite(z) ? z : 0, floor) : void 0;
     if (converted) {
       await this.library.writedp(
         `devices.${device}.positionHome3d`,
@@ -715,7 +742,8 @@ class Espresense extends utils.Adapter {
       return {
         id,
         name: this.namedDevices[id] || id,
-        ...(position == null ? void 0 : position.every((v) => Number.isFinite(v))) ? { position: [...position] } : {}
+        ...(position == null ? void 0 : position.every((v) => Number.isFinite(v))) ? { position: [...position] } : {},
+        floor: this.house.floorOf(id)
       };
     });
   }
@@ -1477,50 +1505,63 @@ class Espresense extends utils.Adapter {
    * @param device cleaned device id below devices.
    */
   async calculatePosition(device) {
-    var _a, _b, _c, _d, _e;
+    var _a, _b, _c, _d, _e, _f, _g;
     const now = Date.now();
+    const learned = this.learnedStates[device];
+    const learnedRoom = (learned == null ? void 0 : learned.learned) ? learned.room : "";
+    const room = learnedRoom || ((_a = this.roomAssignments[device]) == null ? void 0 : _a.room);
+    const floor = room && room !== import_room_assignment.NOT_HOME ? this.learning.floorOf(room) : this.lastFloor(device);
+    const { house } = this.house;
+    const ground = (0, import_house_plan.elevationOf)(house, floor);
     const measurements = [];
-    for (const room of Object.keys(this.roomDB)) {
-      const pos = this.roomDB[room];
+    for (const receiver of Object.keys(this.roomDB)) {
+      const pos = this.roomDB[receiver];
       if (!pos || !Array.isArray(pos) || pos.length < 2) {
         continue;
       }
-      const state = this.library.readdb(`devices.${device}.${room}.distanceConverted`);
+      const state = this.library.readdb(`devices.${device}.${receiver}.distanceConverted`);
       if (!state || typeof state.val !== "number" || now - state.ts > this.unseenTimeMs) {
         continue;
       }
+      const on = this.house.floorOf(receiver);
       measurements.push({
-        pos: [Number(pos[0]), Number(pos[1]), Number((_a = pos[2]) != null ? _a : 0)],
-        distance: state.val
+        pos: [Number(pos[0]), Number(pos[1]), Number((_b = pos[2]) != null ? _b : 0) + (0, import_house_plan.elevationOf)(house, on) - ground],
+        distance: state.val,
+        own: on === floor
       });
     }
-    const learned = this.learnedStates[device];
+    const own = measurements.filter((m) => m.own);
+    const used = own.length >= 3 ? own : measurements;
     if (learned == null ? void 0 : learned.learned) {
       this.log.debug((0, import_ble_identify.maskIrk)(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
       if (!learned.estimate) {
         return;
       }
     }
-    let filter = (_c = (_b = this.positionFilters)[device]) != null ? _c : _b[device] = { filter: new import_positioning.PositionFilter(), room: "" };
-    const learnedRoom = (learned == null ? void 0 : learned.learned) ? learned.room : "";
-    if (learnedRoom !== filter.room) {
+    let filter = (_d = (_c = this.positionFilters)[device]) != null ? _d : _c[device] = { filter: new import_positioning.PositionFilter(), room: "", floor };
+    if (learnedRoom !== filter.room || floor !== filter.floor) {
       filter = this.positionFilters[device] = {
-        filter: learnedRoom ? new import_positioning.PositionFilter() : filter.filter,
-        room: learnedRoom
+        filter: learnedRoom || floor !== filter.floor ? new import_positioning.PositionFilter() : filter.filter,
+        room: learnedRoom,
+        floor
       };
     }
     const trust = (learned == null ? void 0 : learned.estimate) ? learned.trust : 0;
-    const byDistance = trust < 1 ? (0, import_positioning.multilaterate)(measurements, (_d = filter.filter.position) != null ? _d : void 0) : null;
+    const byDistance = trust < 1 ? (0, import_positioning.multilaterate)(used, (_e = filter.filter.position) != null ? _e : void 0) : null;
     let raw = byDistance ? { position: byDistance.position, quality: byDistance.rmse } : void 0;
+    const storey = (_f = house == null ? void 0 : house.floors) == null ? void 0 : _f.find((f) => f.id === floor);
+    if (raw && storey && used !== own) {
+      raw.position[2] = Math.min(Math.max(raw.position[2], 0), storey.height);
+    }
     if (learned == null ? void 0 : learned.estimate) {
       const { x, y, uncertainty } = learned.estimate;
-      const height = this.receiverHeight(learned.room);
+      const height = this.receiverHeight(learned.room, floor);
       const mix = (a, b) => b === void 0 ? a : a * trust + b * (1 - trust);
       raw = {
         position: [
           mix(x, raw == null ? void 0 : raw.position[0]),
           mix(y, raw == null ? void 0 : raw.position[1]),
-          mix((_e = height != null ? height : raw == null ? void 0 : raw.position[2]) != null ? _e : 0, raw == null ? void 0 : raw.position[2])
+          mix((_g = height != null ? height : raw == null ? void 0 : raw.position[2]) != null ? _g : 0, raw == null ? void 0 : raw.position[2])
         ],
         quality: mix(uncertainty, raw == null ? void 0 : raw.quality)
       };
@@ -1542,7 +1583,7 @@ class Espresense extends utils.Adapter {
       JSON.stringify(position),
       import_definition.genericStateObjects.position
     );
-    await this.writeHome3d(device, position);
+    await this.writeHome3d(device, position, floor);
     await this.library.writedp(
       `devices.${device}.positionQuality`,
       Math.round(raw.quality * 100) / 100,
@@ -1550,14 +1591,17 @@ class Espresense extends utils.Adapter {
     );
   }
   /**
-   * Height for a learned position: that of the receiver in the room, otherwise the mean of all receivers.
+   * Height for a learned position: that of the receiver in the room, otherwise the mean of the receivers on its floor.
    *
    * @param room cleaned room id
+   * @param floor its floor
    * @returns height in m, undefined if no receiver has a position
    */
-  receiverHeight(room) {
-    const own = this.roomDB[room];
-    const positions = own ? [own] : Object.values(this.roomDB).filter((p) => Array.isArray(p));
+  receiverHeight(room, floor) {
+    const own = this.house.floorOf(room) === floor ? this.roomDB[room] : void 0;
+    const all = Object.entries(this.roomDB).filter(([, p]) => Array.isArray(p));
+    const near = all.filter(([id]) => this.house.floorOf(id) === floor);
+    const positions = own ? [own] : (near.length ? near : all).map(([, p]) => p);
     const heights = positions.map((p) => {
       var _a;
       return Number((_a = p == null ? void 0 : p[2]) != null ? _a : 0);

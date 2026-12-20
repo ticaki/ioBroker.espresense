@@ -94,6 +94,7 @@ function parseLearnData(raw) {
       room: p.room,
       x,
       y,
+      ...floorIn(p),
       signals,
       time: Number(p.time) || 0,
       device: text(p.device),
@@ -119,12 +120,16 @@ function parseLearnData(raw) {
         room: raw.recording.room,
         x,
         y,
+        ...floorIn(raw.recording),
         device: text(raw.recording.device),
         ...replacesOf(raw.recording)
       };
     }
   }
   return data;
+}
+function floorIn(v) {
+  return text(v.floor) ? { floor: text(v.floor) } : {};
 }
 function replacesOf(v) {
   const id = isRecord(v) ? text(v.replaces) : "";
@@ -174,6 +179,8 @@ class Learning {
   features = /* @__PURE__ */ new Map();
   /** receivers the model without points was made for */
   modelReceivers = 0;
+  /** there is a floor without learned points: receivers that appear there change the model */
+  openFloor = false;
   recording;
   rooms = /* @__PURE__ */ new Map();
   watched;
@@ -262,7 +269,7 @@ class Learning {
    * @returns undefined if the learned points are not used
    */
   decide(device, byDistance) {
-    if (this.withoutPoints && !this.learned && this.tracker.receiverIds.length !== this.modelReceivers) {
+    if ((this.openFloor || this.withoutPoints && !this.learned) && this.tracker.receiverIds.length !== this.modelReceivers) {
       this.rebuild();
     }
     return this.active ? this.evaluate(device, byDistance) : void 0;
@@ -425,7 +432,46 @@ class Learning {
   }
   /** Points with the room that stands for all with the same ioBroker room; the stored ones are not changed. */
   get groupedPoints() {
-    return this.data.points.map((p) => ({ ...p, room: this.canonical(p.room) }));
+    return this.data.points.map((p) => ({ ...this.onFloor(p), room: this.canonical(p.room) }));
+  }
+  /**
+   * Floor of a receiver or learned room.
+   *
+   * @param id receiver or learned room
+   * @returns id of the floor; undefined without a floor plan
+   */
+  floorOf(id) {
+    var _a, _b;
+    return (_b = this.knownFloorOf(id)) != null ? _b : (_a = this.host.house()) == null ? void 0 : _a.base;
+  }
+  knownFloorOf(id) {
+    var _a;
+    const house = this.host.house();
+    const room = house && this.planRoomOf(id);
+    if (!house || room) {
+      return room == null ? void 0 : room.floor;
+    }
+    const known = this.data.rooms.find((r) => r.id === id);
+    return known && !known.receiver ? (_a = this.data.points.find((p) => {
+      var _a2;
+      return p.room === id && ((_a2 = house.floors) == null ? void 0 : _a2.some((f) => f.id === p.floor));
+    })) == null ? void 0 : _a.floor : this.host.floorOf(id);
+  }
+  /**
+   * The room knows best on which floor a point lies: points of earlier versions do not know it themselves.
+   *
+   * @param p point or recording
+   * @returns the same with its floor, if there is a plan
+   */
+  onFloor(p) {
+    var _a, _b, _c, _d;
+    const house = this.host.house();
+    if (!house) {
+      return p;
+    }
+    const known = ((_a = house.floors) == null ? void 0 : _a.some((f) => f.id === p.floor)) ? p.floor : void 0;
+    const floor = (_d = (_c = (_b = this.planRoomOf(p.room)) == null ? void 0 : _b.floor) != null ? _c : known) != null ? _d : house.base;
+    return floor === void 0 ? p : { ...p, floor };
   }
   rebuild() {
     this.model = this.createModel(this.groupedPoints);
@@ -445,7 +491,8 @@ class Learning {
     }
     const receiver = this.host.receivers().find((r) => r.id === id);
     const learned = (_a = this.data.rooms.find((r) => r.id === id)) == null ? void 0 : _a.planRoom;
-    const room = (_c = (_b = house.rooms.find((r) => r.id === learned)) != null ? _b : house.rooms.find((r) => sameName(r.name, id) || receiver && sameName(r.name, receiver.name))) != null ? _c : (receiver == null ? void 0 : receiver.position) && (0, import_house_plan.roomAt)(house, receiver.position);
+    const near = house.rooms.filter((r) => !receiver || r.floor === receiver.floor);
+    const room = (_c = (_b = house.rooms.find((r) => r.id === learned)) != null ? _b : near.find((r) => sameName(r.name, id) || receiver && sameName(r.name, receiver.name))) != null ? _c : (receiver == null ? void 0 : receiver.position) && (0, import_house_plan.roomAt)(house, receiver.position, receiver.floor);
     return room == null ? void 0 : room.enumId;
   }
   /**
@@ -455,10 +502,90 @@ class Learning {
    * @returns the room of the plan, if both are known
    */
   planRoomOf(id) {
-    var _a, _b;
-    const planRoom = (_a = this.data.rooms.find((r) => r.id === id)) == null ? void 0 : _a.planRoom;
+    const house = this.host.house();
+    const learned = this.data.rooms.find((r) => r.id === id);
     const enumId = this.host.enumOf(id);
-    return (_b = this.host.house()) == null ? void 0 : _b.rooms.find((r) => r.id === planRoom || enumId && r.enumId === enumId);
+    const room = house == null ? void 0 : house.rooms.find((r) => r.id === (learned == null ? void 0 : learned.planRoom) || enumId && r.enumId === enumId);
+    if (room || !house || learned) {
+      return room;
+    }
+    const receiver = this.host.receivers().find((r) => r.id === id);
+    return (receiver == null ? void 0 : receiver.position) && this.roomNear(house, receiver.position, receiver.floor);
+  }
+  roomNear(house, p, floor) {
+    const inside = (0, import_house_plan.roomAt)(house, p, floor);
+    if (inside) {
+      return inside;
+    }
+    const near = house.rooms.filter((r) => r.floor === floor).map((r) => ({ r, distance: (0, import_house_plan.nearestOnPolygon)(p, r.points).distance })).sort((a, b) => a.distance - b.distance)[0];
+    return (near == null ? void 0 : near.distance) <= WALL_REACH ? near.r : void 0;
+  }
+  /**
+   * A receiver was taken to another floor. The learned room it stood for stays where it is, with all its points: from
+   * now on another receiver in this room stands for it, or it goes on without one.
+   *
+   * @param id the receiver
+   */
+  receiverMoved(id) {
+    var _a, _b;
+    const house = this.host.house();
+    const floor = this.host.floorOf(id);
+    const enumId = this.host.enumOf(id);
+    const room = this.data.rooms.find((r) => r.id === id);
+    const linked = enumId ? house == null ? void 0 : house.rooms.find((r) => r.enumId === enumId) : void 0;
+    const before = (_a = house == null ? void 0 : house.rooms.find((r) => r.id === (room == null ? void 0 : room.planRoom))) != null ? _a : linked;
+    if (!house || !before || before.floor === floor) {
+      return;
+    }
+    if (room) {
+      const other = this.host.receivers().find(
+        (r) => r.id !== id && r.floor === before.floor && (enumId ? this.host.enumOf(r.id) === enumId : r.position && (0, import_house_plan.roomAt)(house, r.position, r.floor) === before)
+      );
+      const to = (_b = other == null ? void 0 : other.id) != null ? _b : this.freeRoomId(before.name);
+      if (to) {
+        this.replaceRoom(room, to, !other, enumId);
+      }
+    }
+    this.host.release(id);
+    this.host.log.info(`${id} is on another floor now (${floor})`);
+  }
+  freeRoomId(name) {
+    const id = this.host.roomId(name);
+    const taken = [...this.host.roomIds(), ...this.tracker.receiverIds, ...this.data.rooms.map((r) => r.id)].map(
+      (t) => t.toLowerCase()
+    );
+    return id && ["", "_2", "_3", "_4"].map((s) => id + s).find((i) => i !== import_room_assignment.NOT_HOME && !taken.includes(i.toLowerCase()));
+  }
+  /**
+   * A learned room with all its points gets another id.
+   *
+   * @param room the room
+   * @param to its new id, may be a learned room already
+   * @param standalone there is no receiver with this id
+   * @param enumId its room of ioBroker
+   */
+  replaceRoom(room, to, standalone, enumId) {
+    const { data } = this;
+    const from = room.id;
+    if (data.rooms.some((r) => r.id === to)) {
+      data.rooms = data.rooms.filter((r) => r !== room);
+    } else {
+      room.id = to;
+      room.receiver = !standalone;
+    }
+    for (const place of [...data.points, data.pending, data.recording, data.session, this.recording]) {
+      if ((place == null ? void 0 : place.room) === from) {
+        place.room = to;
+      }
+    }
+    this.host.log.info(`The learned room ${from} is called ${to} now`);
+    if (standalone) {
+      this.host.writeRoom(room);
+      if (enumId) {
+        this.host.assign(to, enumId);
+      }
+    }
+    this.store();
   }
   /** The floor plan, its place or the rooms of ioBroker changed: connect the rooms that are the same. */
   houseChanged() {
@@ -482,8 +609,13 @@ class Learning {
       const enumId = this.host.enumOf(room.id);
       const linked = enumId && house.rooms.find((r) => r.enumId === enumId);
       const own = this.data.points.filter((p) => p.room === room.id);
-      const votes = house.rooms.filter((r) => !this.data.rooms.some((o) => o.planRoom === r.id)).map((r) => ({ r, votes: own.filter((p) => (0, import_house_plan.roomAt)(house, [p.x, p.y]) === r).length })).sort((a, b) => b.votes - a.votes);
-      const found = linked || (votes[0] && votes[0].votes * 2 > own.length ? votes[0].r : (_a = votes.find(({ r }) => sameName(r.name, room.name) || proposals.get(r.id) === room.id)) == null ? void 0 : _a.r);
+      const votes = house.rooms.filter((r) => !this.data.rooms.some((o) => o.planRoom === r.id)).map((r) => ({
+        r,
+        votes: own.filter((p) => (0, import_house_plan.roomAt)(house, [p.x, p.y], this.onFloor(p).floor) === r).length
+      })).sort((a, b) => b.votes - a.votes);
+      const found = linked || (votes[0] && votes[0].votes * 2 > own.length ? votes[0].r : (_a = votes.find(
+        ({ r }) => sameName(r.name, room.name) && r.floor === this.floorOf(room.id) || proposals.get(r.id) === room.id
+      )) == null ? void 0 : _a.r);
       if (found) {
         room.planRoom = found.id;
         changed = true;
@@ -504,14 +636,27 @@ class Learning {
    * @returns the model
    */
   createModel(points, walls = this.host.houseOptions().walls === true, size) {
+    var _a, _b, _c;
     const house = this.host.house();
     const rooms = this.data.rooms.flatMap(({ id }) => {
       const room = this.canonical(id) === id ? this.planRoomOf(id) : void 0;
       return room ? [{ id, room }] : [];
     });
+    const several = ((_b = (_a = house == null ? void 0 : house.floors) == null ? void 0 : _a.length) != null ? _b : 0) > 1;
+    const floors = /* @__PURE__ */ new Map();
+    const floorOf = several ? {
+      room: (id) => {
+        if (!floors.has(id)) {
+          floors.set(id, this.floorOf(id));
+        }
+        return floors.get(id);
+      },
+      receiver: (id) => this.host.floorOf(id)
+    } : void 0;
+    this.openFloor = false;
     const withoutPoints = this.withoutPoints;
     if (this.host.houseOptions().onlyPoints && points.length >= import_fingerprint.MIN_POINTS) {
-      return new import_fingerprint.FingerprintModel(points);
+      return new import_fingerprint.FingerprintModel(points, [], false, floorOf);
     }
     this.modelReceivers = this.tracker.receiverIds.length;
     if (!house || !rooms.length || !(points.length || withoutPoints)) {
@@ -521,10 +666,26 @@ class Learning {
     if (withoutPoints) {
       this.tracker.receiverIds.forEach((id) => ids.add(id));
     }
+    const known = new Set(rooms.map((r) => r.room.floor));
+    const learned = new Set(points.map((p) => {
+      var _a2;
+      return (_a2 = p.floor) != null ? _a2 : house.base;
+    }));
+    this.openFloor = several && ((_c = house.floors) == null ? void 0 : _c.some((f) => !learned.has(f.id))) === true;
+    for (const receiver of this.openFloor ? this.host.receivers() : []) {
+      const room = this.planRoomOf(receiver.id);
+      if (!receiver.position || !room || room.floor !== receiver.floor || learned.has(room.floor)) {
+        continue;
+      }
+      ids.add(receiver.id);
+      if (!known.has(room.floor) && !rooms.some((r) => r.room === room)) {
+        rooms.push({ id: receiver.id, room });
+      }
+    }
     const receivers = [...ids].map((id) => {
       const place = this.host.placeOf(id);
       const room = this.planRoomOf(id);
-      if (!place || !room || (0, import_house_plan.nearestOnPolygon)([place.x, place.y], room.points).distance > WALL_REACH) {
+      if (!place || !room || room.floor !== place.floor || (0, import_house_plan.nearestOnPolygon)([place.x, place.y], room.points).distance > WALL_REACH) {
         return { id, place };
       }
       const [x, y] = (0, import_house_plan.clampIntoRoom)([place.x, place.y], room);
@@ -539,7 +700,7 @@ class Learning {
       this.host.houseOptions().levels,
       walls ? this.features : /* @__PURE__ */ new Map()
     );
-    return new import_fingerprint.FingerprintModel(points, model.cells(rooms, size), withoutPoints);
+    return new import_fingerprint.FingerprintModel(points, model.cells(rooms, size), withoutPoints, floorOf);
   }
   /**
    * Receiver of every room: the one with the same ioBroker room or name, otherwise one that hangs in it.
@@ -558,13 +719,15 @@ class Learning {
       }
     }
     for (const room of house.rooms.filter((r) => !result.has(r.id))) {
-      const found = receivers.find((r) => free(r.id) && (sameName(room.name, r.name) || sameName(room.name, r.id)));
+      const found = receivers.find(
+        (r) => r.floor === room.floor && free(r.id) && (sameName(room.name, r.name) || sameName(room.name, r.id))
+      );
       if (found) {
         result.set(room.id, found.id);
       }
     }
     for (const receiver of receivers) {
-      const room = receiver.position && (0, import_house_plan.roomAt)(house, receiver.position);
+      const room = receiver.position && (0, import_house_plan.roomAt)(house, receiver.position, receiver.floor);
       if (room && free(receiver.id) && !result.has(room.id)) {
         result.set(room.id, receiver.id);
       }
@@ -592,12 +755,13 @@ class Learning {
           return {
             id: r.id,
             name: r.name,
+            floor: r.floor,
             area: round1(r.area),
             points: (0, import_house_plan.pointsForArea)(r.area),
             small: r.area < SMALL_AREA,
             room: learned == null ? void 0 : learned.id,
             receiver: this.data.rooms.some((l) => l.id === proposal) ? void 0 : proposal,
-            receivers: positions.filter((p) => p.position && (0, import_house_plan.roomAt)(house, p.position) === r).map((p) => p.id),
+            receivers: positions.filter((p) => p.position && (0, import_house_plan.roomAt)(house, p.position, p.floor) === r).map((p) => p.id),
             places: learned ? (0, import_house_plan.suggestPlaces)(
               r,
               Math.max(learned.target - own.length, 1),
@@ -622,16 +786,17 @@ class Learning {
       enabled: data.enabled,
       usable: this.learned,
       needed: { points: import_fingerprint.MIN_POINTS, rooms: import_fingerprint.MIN_ROOMS, receivers: import_fingerprint.MIN_RECEIVERS },
-      rooms: data.rooms.map((r) => ({ ...r, enumId: this.host.enumOf(r.id) })),
+      rooms: data.rooms.map((r) => ({ ...r, enumId: this.host.enumOf(r.id), floor: this.floorOf(r.id) })),
       // the points can be many: only if they changed
-      ...msg.rev === this.revision ? {} : { points: data.points },
+      ...msg.rev === this.revision ? {} : { points: data.points.map((p) => this.onFloor(p)) },
       session: data.session,
-      pending: data.pending,
-      interrupted: recording ? void 0 : data.recording,
+      pending: data.pending && this.onFloor(data.pending),
+      interrupted: recording || !data.recording ? void 0 : this.onFloor(data.recording),
       recording: recording && {
         room: recording.room,
         x: recording.x,
         y: recording.y,
+        floor: this.onFloor(recording).floor,
         replaces: recording.replaces,
         device: recording.device,
         remaining: Math.max(Math.ceil((recording.end - now) / 1e3), 0),
@@ -803,20 +968,24 @@ class Learning {
   /**
    * Place and room of a point. The floor plan knows better than the choice in which room the place lies.
    *
-   * @param msg x, y and room as chosen by the user
+   * @param msg x, y, floor and room as chosen by the user
    * @returns the place or why it cannot be used
    */
   placeOf(msg) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e;
     const x = coordinate(msg.x);
     const y = coordinate(msg.y);
     if (x === void 0 || y === void 0) {
       return "invalid";
     }
     const house = this.host.house();
-    const planRoom = house && (0, import_house_plan.roomAt)(house, [x, y]);
-    const room = (_c = planRoom && ((_b = (_a = this.planRooms()) == null ? void 0 : _a.find((r) => r.id === planRoom.id)) == null ? void 0 : _b.room)) != null ? _c : text(msg.room);
-    return this.data.rooms.some((r) => r.id === room) ? { room, x, y } : "noRoom";
+    const floor = ((_a = house == null ? void 0 : house.floors) == null ? void 0 : _a.some((f) => f.id === msg.floor)) ? msg.floor : this.floorOf(text(msg.room));
+    const planRoom = house && (0, import_house_plan.roomAt)(house, [x, y], floor);
+    const room = (_d = planRoom && ((_c = (_b = this.planRooms()) == null ? void 0 : _b.find((r) => r.id === planRoom.id)) == null ? void 0 : _c.room)) != null ? _d : text(msg.room);
+    if (!this.data.rooms.some((r) => r.id === room) || ((_e = this.knownFloorOf(room)) != null ? _e : floor) !== floor) {
+      return "noRoom";
+    }
+    return { room, x, y, ...floor ? { floor } : {} };
   }
   /**
    * The user was at another place than marked: the values stay, only the place is corrected.
@@ -884,12 +1053,12 @@ class Learning {
     if (typeof chosen === "string") {
       return chosen;
     }
-    const { room, x, y } = chosen;
+    const { room, x, y, floor } = chosen;
     if (!old && this.data.points.length >= MAX_POINTS) {
       return "tooMany";
     }
     const start = this.host.now();
-    const place = { room, x, y, ...old ? { replaces: old.id } : {} };
+    const place = { room, x, y, ...floor ? { floor } : {}, ...old ? { replaces: old.id } : {} };
     const recording = { ...place, device, start, end: start + RECORD_MS, samples: [] };
     this.recording = recording;
     this.data.pending = void 0;
@@ -910,7 +1079,7 @@ class Learning {
     }
     this.recording = void 0;
     this.data.recording = void 0;
-    const { room, x, y, device, start, end, samples, replaces } = recording;
+    const { room, x, y, floor, device, start, end, samples, replaces } = recording;
     const working = this.tracker.receiverIds.filter((r) => this.tracker.onlineSince(r, start));
     const { signals, quality } = summarize(samples, start, end, working);
     this.data.pending = {
@@ -918,6 +1087,7 @@ class Learning {
       room,
       x,
       y,
+      ...floor ? { floor } : {},
       signals,
       quality,
       time: end,
@@ -939,7 +1109,8 @@ class Learning {
       return place;
     }
     const { replaces, ...recorded } = pending;
-    const point = { ...recorded, room: place.room, x: place.x, y: place.y };
+    const { room, x, y, floor } = place;
+    const point = { ...recorded, room, x, y, ...floor ? { floor } : {} };
     this.data.points = [...this.data.points.filter((p) => p.id !== replaces && p.id !== point.id), point];
     this.data.pending = void 0;
     this.store();
