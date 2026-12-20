@@ -741,12 +741,14 @@ export class Espresense extends utils.Adapter {
         }
     }
 
-    private async writeHome3d(device: string, [x, y]: number[]): Promise<void> {
-        const converted = Number.isFinite(x) && Number.isFinite(y) ? this.house.toHome3d([x, y]) : undefined;
+    private async writeHome3d(device: string, [x, y, z]: number[]): Promise<void> {
+        const converted = [x, y].every(v => Number.isFinite(v))
+            ? this.house.toHome3d([x, y], Number.isFinite(z) ? z : 0)
+            : undefined;
         if (converted) {
             await this.library.writedp(
                 `devices.${device}.positionHome3d`,
-                JSON.stringify({ x: converted[0], z: converted[1], reference: this.house.reference }),
+                JSON.stringify(converted),
                 genericStateObjects.positionHome3d,
             );
         }

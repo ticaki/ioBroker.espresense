@@ -254,7 +254,8 @@ tests.integration(path.join(__dirname, '..'), {
                 }
                 await ctx.until(async () => !!(await converted()), 'position for home3d');
                 const [x, y] = JSON.parse(await ctx.state('devices.phone_tim.position'));
-                const { x: hx, z: hz, reference } = JSON.parse(await converted());
+                const { x: hx, y: hy, z: hz, reference } = JSON.parse(await converted());
+                expect(hy).to.be.closeTo(JSON.parse(await ctx.state('devices.phone_tim.position'))[2], 0.3);
                 expect(reference).to.equal('home3d.0/default/main');
                 const points = plan('Bad').plans.main.building.floors[0].rooms.flatMap(r => r.points);
                 expect(hx).to.be.closeTo(x - 1 + Math.min(...points.map(p => p[0])), 0.6);

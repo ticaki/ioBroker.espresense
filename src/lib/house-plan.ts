@@ -46,6 +46,8 @@ export type House = {
     obstacles: HouseObstacle[];
     /** lower left corner in the coordinates of home3d (y upwards), only as long as the plan is not placed */
     corner?: Point;
+    /** height of the floor in home3d (m), only as long as the plan is not placed */
+    elevation?: number;
 };
 
 /** Where the plan lies: lower left corner in metres and rotation in quarter turns to the left. */
@@ -295,7 +297,8 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
         openings: openings.filter(o => o !== undefined),
         obstacles,
     };
-    return { ...normalize(house), corner: cornerOf(house) };
+    const elevation = num(floor.elevation ?? 0, 'elevation of the floor');
+    return { ...normalize(house), corner: cornerOf(house), elevation };
 }
 
 /**

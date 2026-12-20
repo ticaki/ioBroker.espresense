@@ -324,8 +324,8 @@ and nodes fit together, then *Fix*. The positions of the nodes stay as they are.
 - Good places for the points are shown, and the room of a point follows from its place.
 - The calculated position stays inside the outline of the recognised room, also if the room is L-shaped.
 - `devices.<id>.positionHome3d` contains the position in metres in the coordinates of 3D Home (z downwards), so it can be shown there
-  without conversion: `{"x":3.42,"z":-1.85,"reference":"home3d.0/default/main"}`. `reference` names instance, project and plan the
-  coordinates belong to. The room is `devices.<id>.roomId`, the same id as `area_id` in 3D Home; the floor follows from it.
+  without conversion: `{"x":3.42,"y":3.9,"z":-1.85,"reference":"home3d.0/default/main"}`. `reference` names instance, project and plan the
+  coordinates belong to, `y` is the height: that of the floor (`elevation` in 3D Home) plus the z of `position`. The room is `devices.<id>.roomId`, the same id as `area_id` in 3D Home.
 - If the plan is extended in 3D Home, the rest of it stays where it is, its origin is the fixed point.
 
 - While comparing, every place of the rooms takes part, not only the learned points. Between and beside the points the
@@ -497,7 +497,7 @@ replaced.
 | `home` | boolean | | – | Coming-home presence (only with an entry room) |
 | `presenceEvent` | string | | – | Last presence event: `arrived` or `left` (only with an entry room) |
 | `position` | array (JSON) | m | – | Position `[x,y,z]` (keeps the last value when the device is gone; check `positionQuality`) |
-| `positionHome3d` | string (JSON) | m | – | Position in the adapter home3d: `{"x":3.42,"z":-1.85,"reference":"home3d.0/default/main"}`. Only with a fixed [floor plan from 3D Home](#floor-plan-from-3d-home). Keeps the last value when the device is gone: check `roomId` for `not_home` |
+| `positionHome3d` | string (JSON) | m | – | Position in the adapter home3d: `{"x":3.42,"y":3.9,"z":-1.85,"reference":"home3d.0/default/main"}`. Only with a fixed [floor plan from 3D Home](#floor-plan-from-3d-home). Keeps the last value when the device is gone: check `roomId` for `not_home` |
 | `positionQuality` | number | m | – | RMS residual of the position fit: 0 = perfect, larger = less reliable, `-100` = no position. With learned points: expected error in metres |
 
 ### `devices.<id>.<node>.*` (one channel per node that hears the device)

@@ -138,6 +138,7 @@ function houseChoices(raw) {
   );
 }
 function readHouse(raw, planId, floorId) {
+  var _a;
   const plans = plansOf(raw);
   const plan = Object.hasOwn(plans, planId) ? plans[planId] : fail(`plan ${planId} no longer exists`);
   const floor = record(
@@ -201,7 +202,8 @@ function readHouse(raw, planId, floorId) {
     openings: openings.filter((o) => o !== void 0),
     obstacles
   };
-  return { ...normalize(house), corner: cornerOf(house) };
+  const elevation = num((_a = floor.elevation) != null ? _a : 0, "elevation of the floor");
+  return { ...normalize(house), corner: cornerOf(house), elevation };
 }
 function wallsOf(rooms, exterior, interior) {
   const corners = rooms.flatMap((r) => r.points);

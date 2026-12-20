@@ -89,6 +89,9 @@ export function parseHouseData(raw: unknown): HouseData {
         if (!isPoint(house.corner)) {
             delete house.corner;
         }
+        if (!Number.isFinite(house.elevation)) {
+            delete house.elevation;
+        }
         data.house = house;
     }
     return data;
@@ -147,16 +150,21 @@ export class HouseSource {
      * Position in the coordinates of home3d.
      *
      * @param p position in the coordinates of the nodes
-     * @returns x and z in metres; undefined as long as no plan is fixed
+     * @param height height above the floor (m)
+     * @returns metres, y is the height; undefined as long as no plan is fixed
      */
-    toHome3d(p: Point): Point | undefined {
+    toHome3d(p: Point, height = 0): { x: number; y: number; z: number; reference: string } | undefined {
         const { house, placement } = this.data;
         const origin = house && placement && originOf(house, placement);
-        return origin && toHome3d(p, origin, placement.turns);
+        if (!origin) {
+            return undefined;
+        }
+        const [x, z] = toHome3d(p, origin, placement.turns);
+        return { x, y: Math.round(((house.elevation ?? 0) + height) * 100) / 100, z, reference: this.reference };
     }
 
     /** Coordinate system of toHome3d: instance, project and plan. All floors of a plan share it. */
-    get reference(): string {
+    private get reference(): string {
         const { source } = this.data;
         return source ? `${source.instance}/${source.project}/${source.plan}` : '';
     }

@@ -159,7 +159,7 @@ describe('house-plan', () => {
         expect(Math.max(...points.map(p => p[1]))).to.be.closeTo(7.5, 1e-6);
         // the hallway was in the lower left corner, after a turn to the left it is in the lower right one
         expect(roomAt(placed, [9, -2])?.name).to.equal('Flur');
-        const { corner: _corner, ...unplaced } = house;
+        const { corner: _corner, elevation: _elevation, ...unplaced } = house;
         expect(placeHouse(house, { x: 0, y: 0, turns: 4 })).to.deep.equal(unplaced);
     });
 
@@ -292,14 +292,16 @@ describe('house-source', () => {
 
     it('a room added on the left and below moves nothing else', async () => {
         for (const turns of [0, 1, 2, 3]) {
-            files.default = JSON.stringify(testPlan());
+            const first = testPlan();
+            first.plans.main.building.floors[0].elevation = 2.8;
+            files.default = JSON.stringify(first);
             const h = create();
             await h.load({ version: 1 });
             await h.command('houseSelect', source);
             expect(h.toHome3d([0, 0])).to.equal(undefined);
             await h.command('housePlace', { x: 1, y: 2, turns });
             const before = h.house!.rooms[0].points;
-            const plan = testPlan();
+            const plan = JSON.parse(files.default);
             plan.plans.main.building.floors[0].rooms.push({
                 id: 'b',
                 name: 'Balkon',
@@ -316,12 +318,17 @@ describe('house-source', () => {
                 expect(p[0]).to.be.closeTo(before[i][0], 0.002);
                 expect(p[1]).to.be.closeTo(before[i][1], 0.002);
             });
-            expect(h.toHome3d(h.house!.rooms[0].points[0])).to.deep.equal([1, 1]);
+            expect(h.toHome3d(h.house!.rooms[0].points[0], 1.2)).to.deep.equal({
+                x: 1,
+                y: 4,
+                z: 1,
+                reference: 'home3d.0/default/main',
+            });
             // stored as well
             const again = create();
             await again.load(parseHouseData(saved));
             expect(again.house).to.deep.equal(h.house);
-            expect(again.reference).to.equal('home3d.0/default/main');
+            expect(again.toHome3d([3, 3])).to.deep.equal(h.toHome3d([3, 3]));
         }
     });
 
