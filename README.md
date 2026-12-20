@@ -282,8 +282,14 @@ there):
 | screen down, turned by 30° | nearly exact |
 | turned by another 40° | 4 m |
 
-So record places where a device often lies several times, each time lying differently (screen up and down, turned by a quarter).
-Several points at the same place are allowed.
+What to do about it:
+
+- The device always lies the same way (charging dock, holder): record the place once without moving the device. It is then shown
+  nearly exactly.
+- It lies differently every time (desk, sofa): turn the device slowly once all the way round while recording. The error is then
+  about 1 m, whatever its orientation.
+
+Recording such a place several times in different orientations hardly improves this (simulated).
 
 How it works:
 
