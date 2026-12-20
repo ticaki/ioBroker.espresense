@@ -36,6 +36,7 @@ export const genericStateObjects: {
     deviceDB: ioBroker.StateObject;
     position: ioBroker.StateObject;
     positionQuality: ioBroker.StateObject;
+    positionHome3d: ioBroker.StateObject;
     room: ioBroker.StateObject;
     roomDistance: ioBroker.StateObject;
     roomId: ioBroker.StateObject;
@@ -109,6 +110,18 @@ export const genericStateObjects: {
         type: 'state',
         common: {
             name: 'device.position',
+            type: 'array',
+            role: 'list',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    positionHome3d: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.positionHome3d',
             type: 'array',
             role: 'list',
             read: true,

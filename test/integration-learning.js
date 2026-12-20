@@ -243,12 +243,28 @@ tests.integration(path.join(__dirname, '..'), {
                 expect((await ctx.send('learnGet')).planRooms[0].receiver).to.equal('flur');
                 await write(JSON.stringify(plan('Dusche')));
                 await ctx.until(async () => (await names())[1] === 'Dusche', 'changed plan', 10000);
+                // [x,z] of home3d: the same place as in the plan
+                const converted = () => ctx.state('devices.phone_tim.positionHome3d');
+                expect(await converted()).to.equal(undefined);
+                for (const [i, p] of [[1, 2, 1], [9, 2, 1], [1, 9, 1], [9, 9, 1]].entries()) {
+                    await ctx.harness.states.setStateAsync(`${NS}.rooms.${NODES[i]}.positionsArray`, {
+                        val: JSON.stringify(p),
+                        ack: false,
+                    });
+                }
+                await ctx.until(async () => !!(await converted()), 'position for home3d');
+                const [x, y] = JSON.parse(await ctx.state('devices.phone_tim.position'));
+                const [hx, hz] = JSON.parse(await converted());
+                const points = plan('Bad').plans.main.building.floors[0].rooms.flatMap(r => r.points);
+                expect(hx).to.be.closeTo(x - 1 + Math.min(...points.map(p => p[0])), 0.6);
+                expect(hz).to.be.closeTo(2 - y + Math.max(...points.map(p => p[1])), 0.6);
                 await write('{"version": 3}');
                 await ctx.until(async () => (await ctx.send('houseGet')).problem === 'unreadable', 'warning', 10000);
                 expect(await names()).to.deep.equal(['Flur', 'Dusche']);
                 // home3d is only read
                 expect((await db.readFile('home3d.0', 'default/data.json', null)).file.toString()).to.equal('{"version": 3}');
                 await ctx.send('houseRemove');
+                await ctx.until(async () => !(await ctx.ids('devices.')).some(id => id.endsWith('positionHome3d')), 'removed');
                 expect(await ctx.send('learnGet')).to.not.have.property('planRooms');
             });
 

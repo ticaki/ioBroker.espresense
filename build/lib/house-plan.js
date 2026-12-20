@@ -23,12 +23,14 @@ __export(house_plan_exports, {
   insidePolygon: () => insidePolygon,
   nearestOnLine: () => nearestOnLine,
   nearestOnPolygon: () => nearestOnPolygon,
+  originOf: () => originOf,
   placeHouse: () => placeHouse,
   pointsForArea: () => pointsForArea,
   polygonArea: () => polygonArea,
   readHouse: () => readHouse,
   roomAt: () => roomAt,
-  suggestPlaces: () => suggestPlaces
+  suggestPlaces: () => suggestPlaces,
+  toHome3d: () => toHome3d
 });
 module.exports = __toCommonJS(house_plan_exports);
 const MAX_ROOMS = 100;
@@ -193,12 +195,13 @@ function readHouse(raw, planId, floorId) {
   const obstacles = list(floor.furniture, "furniture", MAX_ITEMS, true).flatMap(
     (f) => obstacleOf(record(f, "furniture"))
   );
-  return normalize({
+  const house = {
     rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
     walls,
     openings: openings.filter((o) => o !== void 0),
     obstacles
-  });
+  };
+  return { ...normalize(house), corner: cornerOf(house) };
 }
 function wallsOf(rooms, exterior, interior) {
   const corners = rooms.flatMap((r) => r.points);
@@ -316,10 +319,12 @@ const mapHouse = (house, f) => ({
   openings: house.openings.map((o) => ({ ...o, a: f(o.a), b: f(o.b) })),
   obstacles: house.obstacles.map((o) => ({ ...o, points: o.points.map(f) }))
 });
-function normalize(house) {
+function cornerOf(house) {
   const points = house.rooms.flatMap((r) => r.points);
-  const x = Math.min(...points.map((p) => p[0]));
-  const y = Math.min(...points.map((p) => p[1]));
+  return [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1]))];
+}
+function normalize(house) {
+  const [x, y] = cornerOf(house);
   const round = (v) => Math.round(v * 1e3) / 1e3;
   return mapHouse(house, (p) => [round(p[0] - x), round(p[1] - y)]);
 }
@@ -329,6 +334,27 @@ function placeHouse(house, placement) {
     turned = mapHouse(turned, ([x, y]) => [-y, x]);
   }
   return mapHouse(normalize(turned), ([x, y]) => [x + placement.x, y + placement.y]);
+}
+const turn = ([x, y], turns) => {
+  let p = [x, y];
+  for (let i = 0; i < (turns % 4 + 4) % 4; i++) {
+    p = [-p[1], p[0]];
+  }
+  return p;
+};
+function originOf(house, placement) {
+  if (!house.corner) {
+    return void 0;
+  }
+  const [cx, cy] = house.corner;
+  const [x, y] = turn([-cx, -cy], placement.turns);
+  const points = house.rooms.flatMap((r) => r.points).map((p) => turn(p, placement.turns));
+  return [x - Math.min(...points.map((p) => p[0])) + placement.x, y - Math.min(...points.map((p) => p[1])) + placement.y];
+}
+function toHome3d(p, origin, turns) {
+  const [x, y] = turn([p[0] - origin[0], p[1] - origin[1]], -turns);
+  const round = (v) => Math.round(v * 100) / 100 || 0;
+  return [round(x), round(-y)];
 }
 function roomAt(house, p) {
   return house.rooms.find((r) => insidePolygon(p, r.points));
@@ -381,11 +407,13 @@ function suggestPlaces(room, count, existing = []) {
   insidePolygon,
   nearestOnLine,
   nearestOnPolygon,
+  originOf,
   placeHouse,
   pointsForArea,
   polygonArea,
   readHouse,
   roomAt,
-  suggestPlaces
+  suggestPlaces,
+  toHome3d
 });
 //# sourceMappingURL=house-plan.js.map

@@ -241,7 +241,10 @@ class Espresense extends utils.Adapter {
     [this.learning, this.signalTracker] = this.createLearning();
     if ((this.config.selectedDevices || []).length > 0) {
       await this.library.cleanUpTree(
-        this.config.selectedDevices.map((a) => `devices.${this.library.cleandp(a.id, false, true)}`),
+        [
+          ...this.config.selectedDevices.map((a) => `devices.${this.library.cleandp(a.id, false, true)}`),
+          "devices.node_"
+        ],
         [`devices.`],
         -1
       );
@@ -630,6 +633,7 @@ class Espresense extends utils.Adapter {
       changed: () => {
         this.roomEnums.update();
         this.learning.houseChanged();
+        this.updateHome3d().catch((e) => this.log.warn(`Positions for home3d failed: ${e}`));
         this.updateAllRooms().catch((e) => this.log.warn(`Room update failed: ${e}`));
       }
     });
@@ -670,7 +674,38 @@ class Espresense extends utils.Adapter {
       this.log.error(`Loading the floor plan failed: ${(e == null ? void 0 : e.message) || e}`);
       return;
     }
+    await this.updateHome3d();
     this.setInterval(() => this.refreshHouse(), HOUSE_REFRESH_MS);
+  }
+  /** The plan or its place changed: convert the last positions again, without a plan the states are removed. */
+  async updateHome3d() {
+    const placed = !!this.house.toHome3d([0, 0]);
+    const key = placed ? "position" : "positionHome3d";
+    for (const [id, state] of Object.entries(this.library.getStates(`^devices\\.[^.]+\\.${key}$`))) {
+      if (!placed) {
+        await this.library.deleteTree(id);
+        continue;
+      }
+      let position;
+      try {
+        position = JSON.parse(String(state == null ? void 0 : state.val));
+      } catch {
+        continue;
+      }
+      if (Array.isArray(position)) {
+        await this.writeHome3d(id.split(".")[1], position);
+      }
+    }
+  }
+  async writeHome3d(device, [x, y]) {
+    const converted = Number.isFinite(x) && Number.isFinite(y) ? this.house.toHome3d([x, y]) : void 0;
+    if (converted) {
+      await this.library.writedp(
+        `devices.${device}.positionHome3d`,
+        JSON.stringify(converted),
+        import_definition.genericStateObjects.positionHome3d
+      );
+    }
   }
   /** Names and positions of the receivers, to find their rooms in the floor plan */
   receiverInfos() {
@@ -910,7 +945,7 @@ class Espresense extends utils.Adapter {
       this.deviceDB[device] = { name: this.namedDevices[device] || device, lc: Date.now() };
       this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB).catch((e) => this.log.warn(`Persisting deviceDB failed: ${e}`));
       if (this.config.selectedDevices.length > 0) {
-        if (index == -1) {
+        if (index == -1 && !device.startsWith("node:")) {
           return;
         }
       }
@@ -1507,6 +1542,7 @@ class Espresense extends utils.Adapter {
       JSON.stringify(position),
       import_definition.genericStateObjects.position
     );
+    await this.writeHome3d(device, position);
     await this.library.writedp(
       `devices.${device}.positionQuality`,
       Math.round(raw.quality * 100) / 100,

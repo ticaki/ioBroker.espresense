@@ -740,6 +740,14 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             label={this.getText('flUse')}
                             data-testid="learn-use"
                         />
+                        {learn.usable && !learn.enabled && (
+                            <Alert
+                                severity="warning"
+                                data-testid="learn-unused"
+                            >
+                                {this.getText('flDisabled')}
+                            </Alert>
+                        )}
                         <FormControlLabel
                             control={
                                 <Switch

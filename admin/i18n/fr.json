@@ -32,6 +32,7 @@
     "convertFactor": "Facteur de conversion",
     "device.home": "À la maison",
     "device.position": "Position [x, y, z] (m)",
+    "device.positionHome3d": "Position dans le plan de home3d [x, z] (m)",
     "device.positionQuality": "Erreur résiduelle de position (m, 0 = parfait)",
     "device.presenceEvent": "Dernier événement de présence",
     "device.room": "Pièce",

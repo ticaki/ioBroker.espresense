@@ -44,6 +44,8 @@ export type House = {
     walls: HouseWall[];
     openings: HouseOpening[];
     obstacles: HouseObstacle[];
+    /** lower left corner in the coordinates of home3d (y upwards), only as long as the plan is not placed */
+    corner?: Point;
 };
 
 /** Where the plan lies: lower left corner in metres and rotation in quarter turns to the left. */
@@ -287,12 +289,13 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
     const obstacles = list(floor.furniture, 'furniture', MAX_ITEMS, true).flatMap(f =>
         obstacleOf(record(f, 'furniture')),
     );
-    return normalize({
+    const house: House = {
         rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
         walls,
         openings: openings.filter(o => o !== undefined),
         obstacles,
-    });
+    };
+    return { ...normalize(house), corner: cornerOf(house) };
 }
 
 /**
@@ -431,10 +434,13 @@ const mapHouse = (house: House, f: (p: Point) => Point): House => ({
     obstacles: house.obstacles.map(o => ({ ...o, points: o.points.map(f) })),
 });
 
-function normalize(house: House): House {
+function cornerOf(house: House): Point {
     const points = house.rooms.flatMap(r => r.points);
-    const x = Math.min(...points.map(p => p[0]));
-    const y = Math.min(...points.map(p => p[1]));
+    return [Math.min(...points.map(p => p[0])), Math.min(...points.map(p => p[1]))];
+}
+
+function normalize(house: House): House {
+    const [x, y] = cornerOf(house);
     const round = (v: number): number => Math.round(v * 1000) / 1000;
     return mapHouse(house, p => [round(p[0] - x), round(p[1] - y)]);
 }
@@ -452,6 +458,45 @@ export function placeHouse(house: House, placement: HousePlacement): House {
         turned = mapHouse(turned, ([x, y]) => [-y, x]);
     }
     return mapHouse(normalize(turned), ([x, y]) => [x + placement.x, y + placement.y]);
+}
+
+const turn = ([x, y]: Point, turns: number): Point => {
+    let p: Point = [x, y];
+    for (let i = 0; i < ((turns % 4) + 4) % 4; i++) {
+        p = [-p[1], p[0]];
+    }
+    return p;
+};
+
+/**
+ * Where the origin of home3d lies in the coordinates of the nodes.
+ *
+ * @param house plan with its lower left corner at 0,0
+ * @param placement where it lies
+ * @returns the origin; undefined if the plan was stored by a version that did not know it
+ */
+export function originOf(house: House, placement: HousePlacement): Point | undefined {
+    if (!house.corner) {
+        return undefined;
+    }
+    const [cx, cy] = house.corner;
+    const [x, y] = turn([-cx, -cy], placement.turns);
+    const points = house.rooms.flatMap(r => r.points).map(p => turn(p, placement.turns));
+    return [x - Math.min(...points.map(p => p[0])) + placement.x, y - Math.min(...points.map(p => p[1])) + placement.y];
+}
+
+/**
+ * Position in the coordinates of home3d.
+ *
+ * @param p position in the coordinates of the nodes
+ * @param origin origin of home3d, see originOf
+ * @param turns rotation of the plan
+ * @returns x and z in metres, z downwards
+ */
+export function toHome3d(p: Point, origin: Point, turns: number): Point {
+    const [x, y] = turn([p[0] - origin[0], p[1] - origin[1]], -turns);
+    const round = (v: number): number => Math.round(v * 100) / 100 || 0;
+    return [round(x), round(-y)];
 }
 
 /**

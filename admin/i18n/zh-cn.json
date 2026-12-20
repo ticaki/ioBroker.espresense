@@ -32,6 +32,7 @@
     "convertFactor": "转换因子",
     "device.home": "在家",
     "device.position": "位置 [x, y, z] (m)",
+    "device.positionHome3d": "home3d 平面图中的位置 [x, z] (m)",
     "device.positionQuality": "位置残差（m，0 = 完美）",
     "device.presenceEvent": "最近的在场事件",
     "device.room": "房间",

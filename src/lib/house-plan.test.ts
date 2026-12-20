@@ -9,6 +9,8 @@ import {
     readHouse,
     roomAt,
     suggestPlaces,
+    originOf,
+    toHome3d,
     type House,
 } from './house-plan';
 import { HouseSource, parseHouseData, type HouseData } from './house-source';
@@ -157,7 +159,8 @@ describe('house-plan', () => {
         expect(Math.max(...points.map(p => p[1]))).to.be.closeTo(7.5, 1e-6);
         // the hallway was in the lower left corner, after a turn to the left it is in the lower right one
         expect(roomAt(placed, [9, -2])?.name).to.equal('Flur');
-        expect(placeHouse(house, { x: 0, y: 0, turns: 4 })).to.deep.equal(house);
+        const { corner: _corner, ...unplaced } = house;
+        expect(placeHouse(house, { x: 0, y: 0, turns: 4 })).to.deep.equal(unplaced);
     });
 
     it('clamps positions into a room that is not convex', () => {
@@ -220,6 +223,20 @@ describe('house-plan', () => {
     });
 });
 
+describe('coordinates of home3d', () => {
+    it('corners come back unchanged, however the plan is turned', () => {
+        const raw = testPlan().plans.main.building.floors[0].rooms;
+        const house = readHouse(testPlan(), 'main', 'eg');
+        for (const turns of [0, 1, 2, 3]) {
+            const placement = { x: 2.5, y: -3, turns };
+            const origin = originOf(house, placement)!;
+            placeHouse(house, placement).rooms.forEach((r, i) =>
+                expect(r.points.map(p => toHome3d(p, origin, turns))).to.deep.equal(raw[i].points),
+            );
+        }
+    });
+});
+
 describe('house-source', () => {
     const source = { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'eg' };
     let files: Record<string, string>;
@@ -271,6 +288,53 @@ describe('house-source', () => {
         await again.command('houseRemove', {});
         expect(again.house).to.equal(undefined);
         expect(saved).to.deep.equal({ version: 1 });
+    });
+
+    it('a room added on the left and below moves nothing else', async () => {
+        for (const turns of [0, 1, 2, 3]) {
+            files.default = JSON.stringify(testPlan());
+            const h = create();
+            await h.load({ version: 1 });
+            await h.command('houseSelect', source);
+            expect(h.toHome3d([0, 0])).to.equal(undefined);
+            await h.command('housePlace', { x: 1, y: 2, turns });
+            const before = h.house!.rooms[0].points;
+            const plan = testPlan();
+            plan.plans.main.building.floors[0].rooms.push({
+                id: 'b',
+                name: 'Balkon',
+                points: [
+                    [-1.5, 8],
+                    [1, 8],
+                    [1, 10.25],
+                    [-1.5, 10.25],
+                ],
+            });
+            files.default = JSON.stringify(plan);
+            await h.refresh();
+            h.house!.rooms[0].points.forEach((p, i) => {
+                expect(p[0]).to.be.closeTo(before[i][0], 0.002);
+                expect(p[1]).to.be.closeTo(before[i][1], 0.002);
+            });
+            expect(h.toHome3d(h.house!.rooms[0].points[0])).to.deep.equal([1, 1]);
+            // stored as well
+            const again = create();
+            await again.load(parseHouseData(saved));
+            expect(again.house).to.deep.equal(h.house);
+        }
+    });
+
+    it('a plan stored without its origin stays where it is and gets the origin', async () => {
+        const h = create();
+        await h.load({ version: 1 });
+        await h.command('houseSelect', source);
+        await h.command('housePlace', { x: 1, y: 2, turns: 1 });
+        const old = JSON.parse(JSON.stringify(saved));
+        delete old.house.corner;
+        const again = create();
+        await again.load(parseHouseData(old));
+        expect(again.house).to.deep.equal(h.house);
+        expect(again.toHome3d([3, 3])).to.deep.equal(h.toHome3d([3, 3]));
     });
 
     it('follows changes; an unusable or missing file keeps the last plan and warns once', async () => {

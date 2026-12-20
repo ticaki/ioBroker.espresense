@@ -103,6 +103,18 @@ const genericStateObjects = {
     },
     native: {}
   },
+  positionHome3d: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.positionHome3d",
+      type: "array",
+      role: "list",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
   positionQuality: {
     _id: "",
     type: "state",

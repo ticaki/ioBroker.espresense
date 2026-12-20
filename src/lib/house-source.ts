@@ -6,8 +6,10 @@
 
 import {
     houseChoices,
+    originOf,
     placeHouse,
     readHouse,
+    toHome3d,
     type House,
     type HouseChoice,
     type HousePlacement,
@@ -84,6 +86,9 @@ export function parseHouseData(raw: unknown): HouseData {
         [...house.walls, ...house.openings].every(w => isRecord(w) && isPoint(w.a) && isPoint(w.b)) &&
         house.obstacles.every(o => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))
     ) {
+        if (!isPoint(house.corner)) {
+            delete house.corner;
+        }
         data.house = house;
     }
     return data;
@@ -105,7 +110,7 @@ function parsePlacement(v: unknown): HousePlacement | undefined {
     if (!isRecord(v) || ![v.x, v.y, v.turns].every(n => typeof n === 'number' && Number.isFinite(n))) {
         return undefined;
     }
-    const round = (n: unknown): number => Math.round(Math.min(Math.max(n as number, -1000), 1000) * 100) / 100;
+    const round = (n: unknown): number => Math.round(Math.min(Math.max(n as number, -1000), 1000) * 1000) / 1000;
     return { x: round(v.x), y: round(v.y), turns: ((((v.turns as number) % 4) + 4) % 4) | 0 };
 }
 
@@ -136,6 +141,18 @@ export class HouseSource {
     /** The plan in the coordinates of the nodes; undefined as long as there is none or it is not fixed. */
     get house(): House | undefined {
         return this.placedHouse;
+    }
+
+    /**
+     * Position in the coordinates of home3d.
+     *
+     * @param p position in the coordinates of the nodes
+     * @returns x and z in metres; undefined as long as no plan is fixed
+     */
+    toHome3d(p: Point): Point | undefined {
+        const { house, placement } = this.data;
+        const origin = house && placement && originOf(house, placement);
+        return origin && toHome3d(p, origin, placement.turns);
     }
 
     get options(): HouseOptions {
@@ -177,10 +194,31 @@ export class HouseSource {
         this.host.log.info(
             `Floor plan ${source.plan}/${source.floor} read from ${source.instance}: ${house.rooms.length} rooms, ${house.walls.length} walls`,
         );
+        this.keepOrigin(this.data.house, house);
         this.data.house = house;
         this.host.save(this.data);
         this.place();
         this.host.changed();
+    }
+
+    /**
+     * Something was added at the left or lower side: the rest of the plan has to stay where it is.
+     *
+     * @param before plan used until now
+     * @param after changed plan
+     */
+    private keepOrigin(before: House | undefined, after: House): void {
+        const { placement } = this.data;
+        const from = before && placement && originOf(before, placement);
+        const to = placement && originOf(after, placement);
+        if (from && to) {
+            const round = (v: number): number => Math.round(v * 1000) / 1000;
+            this.data.placement = {
+                ...placement,
+                x: round(placement.x + from[0] - to[0]),
+                y: round(placement.y + from[1] - to[1]),
+            };
+        }
     }
 
     private report(problem: HouseProblem, text: string): void {
