@@ -271,6 +271,20 @@ Tap a learned point to view or delete it or to record it again. While learning, 
 stay, so move it only to where you really stood while recording. With a floor plan of
 home3d the marker shows its distance to the nearest walls (surface, doors count as wall), so places can be measured with a tape. Rooms without receiver can be renamed; their id below `rooms.*` stays.
 
+**The orientation of the device matters.** The antennas of a phone do not transmit equally in all directions, and the table,
+windows and metal nearby reflect. Example of one phone that stayed at the same place on a desk (6 receivers, one learned point
+there):
+
+| Orientation | Error of the shown position |
+|---|---|
+| screen up | 2.5 m |
+| screen down | 1 m |
+| screen down, turned by 30° | nearly exact |
+| turned by another 40° | 4 m |
+
+So record places where a device often lies several times, each time lying differently (screen up and down, turned by a quarter).
+Several points at the same place are allowed.
+
 How it works:
 
 - The raw signal strengths are stored, not distances. Changing `rx_offset_rssi`, `absorption` or `rssi@1m` later does not
