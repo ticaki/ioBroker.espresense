@@ -139,8 +139,8 @@ class World {
     record(place: string, room: string, x: number, y: number): void {
         expect(this.send('learnStart', { room, x, y })).to.not.have.property('error');
         this.stay(place, RECORD_MS / 1000 + 2);
-        expect(this.send('learnGet').pending.quality).to.equal('good');
-        expect(this.send('learnAccept')).to.not.have.property('error');
+        // stored at once
+        expect(this.send('learnGet').last.quality).to.equal('good');
     }
 
     /** all rooms with their points */
@@ -178,14 +178,16 @@ describe('learning', () => {
         // the place is fixed from the start on
         expect(w.send('learnStart', { room: 'schlafen', x: 5, y: 5 }).error).to.equal('learnError_busy');
         w.stay('schlafen', 17);
-        const { pending, recording } = w.send('learnGet');
+        const { pending, recording, last } = w.send('learnGet');
+        expect(pending).to.equal(undefined);
         expect(recording).to.equal(undefined);
-        expect(pending.signals).to.deep.equal({
+        expect(last.signals).to.deep.equal({
             kueche: { heard: false },
             schlafen: { heard: true, rssi: -55, sd: 0.8, n: 90 },
             wohnen: { heard: false },
         });
-        expect(pending.quality).to.equal('few');
+        expect(last.quality).to.equal('few');
+        expect(w.data.points).to.have.length(1);
     });
 
     it('a recording is finished by the adapter and survives a restart', () => {
@@ -197,11 +199,16 @@ describe('learning', () => {
         w.stay('kueche', 70);
         w.restart();
         const after = w.send('learnGet');
-        expect(after.pending).to.include({ room: 'kueche', x: 1, y: 2, quality: 'good' });
+        expect(after.pending).to.equal(undefined);
+        expect(after.points).to.have.length(1);
+        expect(after.points[0]).to.include({ room: 'kueche', x: 1, y: 2, quality: 'good' });
         expect(after.session).to.deep.equal({ device: 'phone', step: 'record' });
-        w.send('learnAccept');
+        // waiting for a decision, stored by an earlier version: taken over at the start
+        const data = w.data;
+        const [point] = data.points;
+        w.saved = JSON.stringify({ ...data, points: [], pending: { ...point, id: 'old' } });
         w.restart();
-        expect(w.send('learnGet').points).to.have.length(1);
+        expect(w.send('learnGet').points.map((p: { id: string }) => p.id)).to.deep.equal(['old']);
     });
 
     it('a restart during the recording: same place, progress is kept', () => {
@@ -290,23 +297,20 @@ describe('learning', () => {
         w.learnAll();
         const point = w.data.points[2];
         w.send('learnStart', { replaces: point.id });
-        w.stay('flur2', 62);
-        expect(w.data.points).to.deep.include(point);
-        w.send('learnAccept');
+        w.stay('flur2', 32);
         const again = w.data.points.find(p => p.id === point.id)!;
         expect(again).to.include({ room: point.room, x: point.x, y: point.y });
         expect(again.time).to.be.greaterThan(point.time);
         expect(w.data.points).to.have.length(7);
         w.send('learnStart', { replaces: point.id, x: 7, y: 8 });
-        w.stay('flur2', 62);
-        w.send('learnAccept');
+        w.stay('flur2', 32);
         expect(w.data.points.find(p => p.id === point.id)).to.include({ room: point.room, x: 7, y: 8 });
         expect(w.data.points).to.have.length(7);
         w.send('learnPointDelete', { id: point.id });
         expect(w.data.points).to.have.length(6);
     });
 
-    it('a wrong place is corrected without a new recording, before and after taking the point over', () => {
+    it('a wrong place is corrected without a new recording', () => {
         const w = new World();
         w.learnAll();
         const point = w.data.points[2];
@@ -316,8 +320,9 @@ describe('learning', () => {
         expect(w.send('learnPointMove', { id: point.id, x: 'a', y: 1 }).error).to.equal('learnError_invalid');
         expect(w.data.points[2]).to.include({ x: 4.32, y: 5 });
         w.send('learnStart', { room: 'flur', x: 1, y: 1 });
-        w.stay('flur2', 62);
-        w.send('learnAccept', { x: 2, y: 3 });
+        w.stay('flur2', 32);
+        const { last } = w.send('learnGet');
+        w.send('learnPointMove', { id: last.id, x: 2, y: 3 });
         expect(w.data.points.at(-1)).to.include({ room: 'flur', x: 2, y: 3 });
         expect(w.data.points).to.have.length(8);
     });
@@ -495,7 +500,6 @@ describe('learning', () => {
             w.learning.command(command, { device: 'tab', ...message });
         expect(tab('learnStart', { room: 'flur', x: 5, y: 5 })).to.not.have.property('error');
         w.stay('flur', RECORD_MS / 1000 + 2, -6, 'tab');
-        expect(tab('learnAccept')).to.not.have.property('error');
         const learning = w.learning as any;
         const ids: string[] = learning.modelFor('tab').points.map((p: { id: string }) => p.id);
         // 6 points of the phone converted, the one at the base is replaced by the real one

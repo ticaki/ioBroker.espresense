@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Echt verwijderen? ({n} punten)",
     "flRepeat": "Herhalen",
     "flRepeatTitle": "{room}: punt opnieuw opnemen",
-    "flResult_few": "Te weinig ontvangers hoorden het apparaat of het zond te zelden. Ontgrendel het scherm, controleer bluetooth en herhaal. Blijft het zo, dan is de plek slecht te ontvangen; je kunt hem toch accepteren.",
+    "flResult_few": "Te weinig ontvangers hebben het apparaat gehoord of het zond te zelden. Ontgrendel het scherm, controleer Bluetooth en neem opnieuw op. Blijft het zo, dan is de plek slecht te ontvangen; het punt is toch opgeslagen.",
     "flResult_good": "De opname is bruikbaar.",
     "flResult_moved": "De ontvangst veranderde sterk tijdens de opname. Blijf op de plek en herhaal.",
     "flRoomComplete": "{room}: alle {count} punten opgenomen, in totaal {done} van {total}",
@@ -502,5 +502,7 @@
     "flBase": "Zelfde plek als een punt van {device}. Neem hier op zonder de markering te verschuiven: dan rekent de adapter de andere punten van {device} om voor dit apparaat en omgekeerd.",
     "flBaseRecorded": "Basis: zelfde plek als een punt van {device}. Niet verschuiven, anders is het geen basis meer.",
     "flBaseHint": "Ruiten zijn punten van andere apparaten. Tikken zet de markering precies daar.",
-    "lgBase": "Punt van {device}: tik voor een basis"
+    "lgBase": "Punt van {device}: tik voor een basis",
+    "flStored": "opgeslagen",
+    "flDeleteLast": "Verwijderen"
 }

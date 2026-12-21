@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Rimuovere? ({n} punti)",
     "flRepeat": "Ripeti",
     "flRepeatTitle": "{room}: registra di nuovo il punto",
-    "flResult_few": "Troppo pochi ricevitori hanno sentito il dispositivo o ha trasmesso raramente. Sblocca lo schermo, controlla il Bluetooth e ripeti. Se resta così, il punto è mal ricevuto; puoi accettarlo comunque.",
+    "flResult_few": "Troppo pochi ricevitori hanno sentito il dispositivo o ha trasmesso troppo raramente. Sblocca lo schermo, controlla il Bluetooth e registra di nuovo. Se resta così, il punto è poco ricevuto; è comunque salvato.",
     "flResult_good": "La registrazione è utilizzabile.",
     "flResult_moved": "La ricezione è cambiata molto durante la registrazione. Resta sul posto e ripeti.",
     "flRoomComplete": "{room}: tutti i {count} punti registrati, in totale {done} di {total}",
@@ -502,5 +502,7 @@
     "flBase": "Stesso punto di un punto di {device}. Registra qui senza spostare il segnaposto: l'adattatore converte allora gli altri punti di {device} per questo dispositivo e viceversa.",
     "flBaseRecorded": "Base: stesso punto di un punto di {device}. Non spostarlo, altrimenti non è più una base.",
     "flBaseHint": "I rombi sono punti di altri dispositivi. Un tocco mette il segnaposto esattamente lì.",
-    "lgBase": "Punto di {device}: tocca per una base"
+    "lgBase": "Punto di {device}: tocca per una base",
+    "flStored": "salvato",
+    "flDeleteLast": "Elimina"
 }

@@ -191,6 +191,8 @@ class Learning {
   /** factor of the uncertainty, see calibrate() */
   uncertaintyScale = 1;
   calibration = "idle";
+  /** result of the last recording, for the admin: the point is already stored */
+  last;
   /** the plan was corrected before the learned points were loaded, e.g. while the adapter was not running */
   waitingFollow;
   rooms = /* @__PURE__ */ new Map();
@@ -220,6 +222,9 @@ class Learning {
     if (this.waitingFollow) {
       this.followPlan(this.waitingFollow);
       this.waitingFollow = void 0;
+    }
+    if (this.data.pending) {
+      this.accept({});
     }
     this.houseChanged();
   }
@@ -919,6 +924,10 @@ class Learning {
       ...msg.rev === this.revision ? {} : { points: data.points.map((p) => this.onFloor(p)) },
       session: data.session,
       pending: data.pending && this.onFloor(data.pending),
+      last: this.last && data.points.some((p) => {
+        var _a;
+        return p.id === ((_a = this.last) == null ? void 0 : _a.id);
+      }) ? this.last : void 0,
       interrupted: recording || !data.recording ? void 0 : this.onFloor(data.recording),
       recording: recording && {
         room: recording.room,
@@ -1169,6 +1178,7 @@ class Learning {
     if (this.recording) {
       return "busy";
     }
+    this.last = void 0;
     const device = text(msg.device);
     if (!device) {
       return "noDevice";
@@ -1222,7 +1232,8 @@ class Learning {
       device,
       ...replaces ? { replaces } : {}
     };
-    this.store(false);
+    this.accept({});
+    this.last = { id: replaces != null ? replaces : `p${start.toString(36)}`, room, quality, signals, replaced: !!replaces };
     this.host.log.debug(
       `Learning ${room} [${x},${y}]: ${quality}, ${Object.entries(signals).map(([r, s]) => `${r} ${s.heard ? `${s.rssi} dBm \xB1${s.sd} (${s.n})` : "not heard"}`).join(", ")}`
     );

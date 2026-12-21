@@ -168,7 +168,7 @@
     "flRemoveConfirm": "确定移除？（{n} 个点）",
     "flRepeat": "重复",
     "flRepeatTitle": "{room}：重新记录该点",
-    "flResult_few": "收到设备信号的接收器太少，或设备发送过少。请解锁屏幕、检查蓝牙后重复。如果仍然如此，说明该处信号较差，也可以接受。",
+    "flResult_few": "听到该设备的接收器太少，或设备发送太少。请解锁屏幕、检查蓝牙后重新记录。如果仍然如此，说明该位置接收较差；该点仍已保存。",
     "flResult_good": "记录可用。",
     "flResult_moved": "记录期间信号变化很大。请留在标记处并重复。",
     "flRoomComplete": "{room}：{count} 个点已全部记录，总计 {done}/{total}",
@@ -502,5 +502,7 @@
     "flBase": "与 {device} 的一个点位置相同。不移动标记直接在此记录：适配器会把 {device} 的其他点换算给此设备，反之亦然。",
     "flBaseRecorded": "基准：与 {device} 的一个点位置相同。请勿移动，否则将不再是基准。",
     "flBaseHint": "菱形是其他设备的点。点击会把标记精确放到该处。",
-    "lgBase": "{device} 的点：点击设为基准"
+    "lgBase": "{device} 的点：点击设为基准",
+    "flStored": "已保存",
+    "flDeleteLast": "删除"
 }

@@ -103,6 +103,14 @@ export interface LearnStatus {
     points: LearnPoint[];
     session?: { device: string; step: LearnStep; room?: string };
     pending?: LearnPoint & { replaces?: string };
+    /** result of the last recording; the point is already stored */
+    last?: {
+        id: string;
+        room: string;
+        quality: LearnPoint['quality'];
+        signals: LearnPoint['signals'];
+        replaced: boolean;
+    };
     interrupted?: Place;
     recording?: Place & { remaining: number; total: number; reports: Record<string, number> };
     receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number; enumId?: string }[];

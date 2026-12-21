@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Wirklich entfernen? ({n} Punkte)",
     "flRepeat": "Wiederholen",
     "flRepeatTitle": "{room}: Punkt neu aufnehmen",
-    "flResult_few": "Zu wenige Empfänger haben das Gerät gehört oder es hat zu selten gesendet. Bildschirm entsperren, Bluetooth prüfen und wiederholen. Bleibt es so, ist die Stelle schlecht zu empfangen; du kannst sie trotzdem übernehmen.",
+    "flResult_few": "Zu wenige Empfänger haben das Gerät gehört oder es hat zu selten gesendet. Bildschirm entsperren, Bluetooth prüfen und neu aufnehmen. Bleibt es so, ist die Stelle schlecht zu empfangen; gespeichert ist der Punkt trotzdem.",
     "flResult_good": "Die Aufnahme ist brauchbar.",
     "flResult_moved": "Der Empfang hat sich während der Aufnahme stark geändert. Bleib an der markierten Stelle und wiederhole die Aufnahme.",
     "flRoomComplete": "{room}: alle {count} Punkte aufgenommen, insgesamt {done} von {total}",
@@ -502,5 +502,7 @@
     "flBase": "Gleiche Stelle wie ein Punkt von {device}. Nimm hier auf, ohne die Markierung zu verschieben: Dann rechnet der Adapter die übrigen Punkte von {device} für dieses Gerät hoch und umgekehrt.",
     "flBaseRecorded": "Basis: gleiche Stelle wie ein Punkt von {device}. Nicht verschieben, sonst ist es keine Basis mehr.",
     "flBaseHint": "Rauten sind Punkte anderer Geräte. Antippen setzt die Markierung genau dorthin.",
-    "lgBase": "Punkt von {device}: antippen für eine Basis"
+    "lgBase": "Punkt von {device}: antippen für eine Basis",
+    "flStored": "gespeichert",
+    "flDeleteLast": "Löschen"
 }

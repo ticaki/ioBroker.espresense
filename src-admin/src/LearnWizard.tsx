@@ -654,10 +654,8 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const count = info ? pointsIn(status, info.id, counted) : 0;
     const { done, total } = progress(status, counted);
     const complete = !!info && count >= info.target;
-    // after the recording the marker can still be corrected
     const changeable = !recording && !interrupted && !repeat;
     const place = (changeable && marker) || fixed;
-    const moved = !!fixed && !!marker && (marker.x !== fixed.x || marker.y !== fixed.y);
     const fixedId = repeat?.id ?? pending?.id;
     React.useEffect(() => setMarker(undefined), [fixedId, props.floor]);
     // points of the other devices: recorded at exactly such a place, the point is a base (see src/lib/extrapolate.ts)
@@ -708,13 +706,12 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
             }
         });
     };
-    /** after a decision: stay in the room until it is complete */
-    const decide = async (cmd: 'learnAccept' | 'learnSkip'): Promise<void> => {
+    /** skipped = one planned point less: this may complete the room */
+    const decide = async (cmd: 'learnSkip'): Promise<void> => {
         if (!room) {
             return;
         }
-        const ok = await command(cmd, { room, ...(cmd === 'learnAccept' && moved ? marker : {}) });
-        // accepted = one point more, skipped = one planned point less: both may complete the room
+        const ok = await command(cmd, { room });
         if (ok && info && !replaces && count + 1 >= info.target) {
             const following = nextRoom(
                 { ...status, rooms: status.rooms.map(r => (r.id === room ? { ...r, target: 0 } : r)) },
@@ -724,6 +721,17 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
             props.onSession({ room: following ?? room });
         }
     };
+
+    // the point of the last recording is stored at once: stay in the room until it is complete, then the next one
+    const last = !fixed ? status.last : undefined;
+    const lastPoint = last && status.points.find(p => p.id === last.id);
+    React.useEffect(() => {
+        const learned =
+            status.last && !status.last.replaced ? status.rooms.find(r => r.id === status.last?.room) : undefined;
+        if (learned && pointsIn(status, learned.id, counted) >= learned.target) {
+            props.onSession({ room: nextRoom(status, learned.id, counted) ?? learned.id });
+        }
+    }, [status.last?.id]);
 
     const text = t(recording ? 'flRecording' : repeat ? 'flRepeatText' : 'flTap');
 
@@ -810,17 +818,47 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                     </Box>
                 </Box>
             )}
-            {pending && (
+            {last && lastPoint && (
                 <Alert
-                    severity={pending.quality === 'good' ? 'success' : 'warning'}
+                    severity={last.quality === 'good' ? 'success' : 'warning'}
                     sx={{ my: 1 }}
                     data-testid="learn-result"
+                    action={
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                            <Button
+                                color="inherit"
+                                size="small"
+                                disabled={props.busy}
+                                onClick={() =>
+                                    start({
+                                        room: lastPoint.room,
+                                        x: lastPoint.x,
+                                        y: lastPoint.y,
+                                        replaces: lastPoint.id,
+                                    })
+                                }
+                                data-testid="learn-repeat"
+                            >
+                                {t('flRepeat')}
+                            </Button>
+                            <Button
+                                color="inherit"
+                                size="small"
+                                disabled={props.busy}
+                                onClick={() => void command('learnPointDelete', { id: lastPoint.id })}
+                                data-testid="learn-delete-last"
+                            >
+                                {t('flDeleteLast')}
+                            </Button>
+                        </Box>
+                    }
                 >
-                    <b>{t(`flQuality_${pending.quality}`)}</b>
+                    <b>{t(`flQuality_${last.quality}`)}</b>
+                    {` · ${t('flStored')}`}
                     <br />
-                    {t(`flResult_${pending.quality}`)}
+                    {t(`flResult_${last.quality}`)}
                     <Box sx={{ mt: 0.5, fontSize: 13 }}>
-                        {Object.entries(pending.signals)
+                        {Object.entries(last.signals)
                             .map(
                                 ([id, s]) =>
                                     `${props.receiverName(id)} ${s.heard ? `${Math.round(s.rssi)} dBm` : t('flSilent')}`,
@@ -894,39 +932,9 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                     {t('flPointHelp')}
                 </Typography>
             )}
-            {pending && <Typography sx={{ mt: 1 }}>{t('flCorrect')}</Typography>}
             {marker && !fixed && <Typography sx={{ mt: 1 }}>{t('flHold')}</Typography>}
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
-                {pending ? (
-                    <>
-                        <Button
-                            variant={pending.quality === 'good' ? 'contained' : 'outlined'}
-                            sx={BIG}
-                            disabled={!!foreign || props.busy}
-                            onClick={() => void decide('learnAccept')}
-                            data-testid="learn-accept"
-                        >
-                            {t('flAccept')}
-                        </Button>
-                        <Button
-                            variant={pending.quality === 'good' ? 'outlined' : 'contained'}
-                            sx={BIG}
-                            disabled={props.busy}
-                            onClick={() => start({ ...pending, ...marker, room: room ?? pending.room })}
-                            data-testid="learn-repeat"
-                        >
-                            {t('flRepeat')}
-                        </Button>
-                        <Button
-                            sx={BIG}
-                            disabled={props.busy}
-                            onClick={() => void decide('learnSkip')}
-                            data-testid="learn-skip"
-                        >
-                            {t(pending.replaces ? 'flKeepOld' : 'flSkip')}
-                        </Button>
-                    </>
-                ) : recording ? (
+                {recording ? (
                     <Button
                         variant="outlined"
                         color="error"

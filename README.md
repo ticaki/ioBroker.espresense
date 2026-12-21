@@ -663,6 +663,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
 - (ticaki) Learning: a point is recorded in 30 s instead of 60 s, the mean is exact to a few tenths of a dB already
+- (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes

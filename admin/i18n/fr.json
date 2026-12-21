@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Vraiment retirer ? ({n} points)",
     "flRepeat": "Répéter",
     "flRepeatTitle": "{room} : réenregistrer le point",
-    "flResult_few": "Trop peu de récepteurs ont entendu l’appareil ou il a émis trop rarement. Déverrouillez l’écran, vérifiez le Bluetooth et répétez. Si cela persiste, l’endroit est mal reçu ; vous pouvez quand même l’accepter.",
+    "flResult_few": "Trop peu de récepteurs ont entendu l'appareil ou il a émis trop rarement. Déverrouille l'écran, vérifie le Bluetooth et enregistre à nouveau. Si cela persiste, l'endroit est mal reçu ; le point est tout de même enregistré.",
     "flResult_good": "L’enregistrement est utilisable.",
     "flResult_moved": "La réception a fortement changé pendant l’enregistrement. Restez sur place et répétez.",
     "flRoomComplete": "{room} : les {count} points sont enregistrés, au total {done} sur {total}",
@@ -502,5 +502,7 @@
     "flBase": "Même endroit qu'un point de {device}. Enregistre ici sans déplacer le repère : l'adaptateur convertit alors les autres points de {device} pour cet appareil et inversement.",
     "flBaseRecorded": "Base : même endroit qu'un point de {device}. Ne le déplace pas, sinon ce n'est plus une base.",
     "flBaseHint": "Les losanges sont des points d'autres appareils. Un appui place le repère exactement à cet endroit.",
-    "lgBase": "Point de {device} : appuie pour une base"
+    "lgBase": "Point de {device} : appuie pour une base",
+    "flStored": "enregistré",
+    "flDeleteLast": "Supprimer"
 }

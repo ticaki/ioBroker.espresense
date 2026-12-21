@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Really remove? ({n} points)",
     "flRepeat": "Repeat",
     "flRepeatTitle": "{room}: record point again",
-    "flResult_few": "Too few receivers heard the device or it sent too rarely. Unlock the screen, check Bluetooth and repeat. If it stays like this, the place is hard to reach; you can accept it anyway.",
+    "flResult_few": "Too few receivers heard the device or it sent too rarely. Unlock the screen, check Bluetooth and record again. If it stays like this, the place is hard to receive; the point is stored anyway.",
     "flResult_good": "The recording can be used.",
     "flResult_moved": "The reception changed strongly during the recording. Stay at the marked place and repeat.",
     "flRoomComplete": "{room}: all {count} points recorded, {done} of {total} in total",
@@ -502,5 +502,7 @@
     "flBase": "Same place as a point of {device}. Record here without moving the marker: then the adapter converts the other points of {device} for this device and the other way round.",
     "flBaseRecorded": "Base: same place as a point of {device}. Do not move it, otherwise it is no base any more.",
     "flBaseHint": "Diamonds are points of other devices. A tap puts the marker exactly there.",
-    "lgBase": "Point of {device}: tap for a base"
+    "lgBase": "Point of {device}: tap for a base",
+    "flStored": "stored",
+    "flDeleteLast": "Delete"
 }

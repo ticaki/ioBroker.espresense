@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Remover mesmo? ({n} pontos)",
     "flRepeat": "Repetir",
     "flRepeatTitle": "{room}: gravar o ponto de novo",
-    "flResult_few": "Poucos recetores ouviram o dispositivo ou ele enviou raramente. Desbloqueie o ecrã, verifique o Bluetooth e repita. Se continuar assim, o local é difícil de receber; pode aceitar na mesma.",
+    "flResult_few": "Poucos recetores ouviram o dispositivo ou ele emitiu raramente. Desbloqueie o ecrã, verifique o Bluetooth e grave novamente. Se continuar assim, o local tem má receção; o ponto fica guardado na mesma.",
     "flResult_good": "A gravação pode ser usada.",
     "flResult_moved": "A receção mudou muito durante a gravação. Fique no local marcado e repita.",
     "flRoomComplete": "{room}: todos os {count} pontos gravados, total {done} de {total}",
@@ -502,5 +502,7 @@
     "flBase": "Mesmo local que um ponto de {device}. Grave aqui sem mover o marcador: assim o adaptador converte os outros pontos de {device} para este dispositivo e vice-versa.",
     "flBaseRecorded": "Base: mesmo local que um ponto de {device}. Não o mova, senão deixa de ser uma base.",
     "flBaseHint": "Os losangos são pontos de outros dispositivos. Um toque coloca o marcador exatamente aí.",
-    "lgBase": "Ponto de {device}: toque para uma base"
+    "lgBase": "Ponto de {device}: toque para uma base",
+    "flStored": "guardado",
+    "flDeleteLast": "Eliminar"
 }

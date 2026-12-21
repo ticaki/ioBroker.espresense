@@ -168,7 +168,7 @@
     "flRemoveConfirm": "Usunąć? (punktów: {n})",
     "flRepeat": "Powtórz",
     "flRepeatTitle": "{room}: nagraj punkt ponownie",
-    "flResult_few": "Zbyt mało odbiorników słyszało urządzenie lub nadawało ono zbyt rzadko. Odblokuj ekran, sprawdź Bluetooth i powtórz. Jeśli to nie pomoże, miejsce jest słabo odbierane; możesz je mimo to przyjąć.",
+    "flResult_few": "Zbyt mało odbiorników usłyszało urządzenie lub nadawało ono zbyt rzadko. Odblokuj ekran, sprawdź Bluetooth i nagraj ponownie. Jeśli tak zostanie, miejsce ma słaby odbiór; punkt i tak został zapisany.",
     "flResult_good": "Nagranie nadaje się do użycia.",
     "flResult_moved": "Odbiór mocno się zmienił podczas nagrywania. Zostań w miejscu i powtórz.",
     "flRoomComplete": "{room}: wszystkie punkty nagrane ({count}), łącznie {done} z {total}",
@@ -502,5 +502,7 @@
     "flBase": "To samo miejsce co punkt urządzenia {device}. Nagraj tutaj bez przesuwania znacznika: wtedy adapter przeliczy pozostałe punkty urządzenia {device} dla tego urządzenia i odwrotnie.",
     "flBaseRecorded": "Baza: to samo miejsce co punkt urządzenia {device}. Nie przesuwaj, inaczej przestanie być bazą.",
     "flBaseHint": "Romby to punkty innych urządzeń. Dotknięcie ustawia znacznik dokładnie tam.",
-    "lgBase": "Punkt urządzenia {device}: dotknij, aby utworzyć bazę"
+    "lgBase": "Punkt urządzenia {device}: dotknij, aby utworzyć bazę",
+    "flStored": "zapisano",
+    "flDeleteLast": "Usuń"
 }

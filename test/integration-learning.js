@@ -279,12 +279,13 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await ctx.send('learnStart', { room: 'flur', x: 5, y: 6 })).to.not.have.property('error');
                 // nobody asks for the result meanwhile
                 await sleep(33000);
-                const { pending } = await ctx.send('learnGet');
-                expect(pending).to.include({ room: 'flur', x: 5, y: 6, quality: 'good' });
+                // stored at once, without taking it over
+                const { last, points } = await ctx.send('learnGet');
+                expect(last).to.include({ room: 'flur', quality: 'good' });
+                expect(points.find(p => p.id === last.id)).to.include({ room: 'flur', x: 5, y: 6 });
                 // one value per second although the adapter handles messages only every 2 s (30 s recording)
-                expect(pending.signals.schlafen.n).to.be.within(25, 32);
-                expect(pending.signals.schlafen.rssi).to.be.closeTo(-66, 1);
-                await ctx.send('learnAccept');
+                expect(last.signals.schlafen.n).to.be.within(25, 32);
+                expect(last.signals.schlafen.rssi).to.be.closeTo(-66, 1);
                 await ctx.until(async () => (await ctx.file())?.points.length === 1, 'stored');
                 expect(await ctx.state('devices.phone_tim.room')).to.equal('schlafen');
             });

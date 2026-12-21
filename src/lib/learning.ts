@@ -380,6 +380,8 @@ export class Learning {
     /** factor of the uncertainty, see calibrate() */
     private uncertaintyScale = 1;
     private calibration: 'idle' | 'due' | 'running' | 'again' = 'idle';
+    /** result of the last recording, for the admin: the point is already stored */
+    private last: { id: string; room: string; quality: Quality; signals: Signals; replaced: boolean } | undefined;
     /** the plan was corrected before the learned points were loaded, e.g. while the adapter was not running */
     private waitingFollow: PlanFollow | undefined;
     private rooms = new Map<string, LearnedRoom>();
@@ -417,6 +419,10 @@ export class Learning {
         if (this.waitingFollow) {
             this.followPlan(this.waitingFollow);
             this.waitingFollow = undefined;
+        }
+        // recorded by a version that waited for the user to take it over
+        if (this.data.pending) {
+            this.accept({});
         }
         this.houseChanged();
     }
@@ -1208,6 +1214,7 @@ export class Learning {
             ...(msg.rev === this.revision ? {} : { points: data.points.map(p => this.onFloor(p)) }),
             session: data.session,
             pending: data.pending && this.onFloor(data.pending),
+            last: this.last && data.points.some(p => p.id === this.last?.id) ? this.last : undefined,
             interrupted: recording || !data.recording ? undefined : this.onFloor(data.recording),
             recording: recording && {
                 room: recording.room,
@@ -1472,6 +1479,7 @@ export class Learning {
         if (this.recording) {
             return 'busy';
         }
+        this.last = undefined;
         const device = text(msg.device);
         if (!device) {
             return 'noDevice';
@@ -1529,7 +1537,9 @@ export class Learning {
             device,
             ...(replaces ? { replaces } : {}),
         };
-        this.store(false);
+        // taken over at once: a point that is not wanted is recorded again or deleted
+        this.accept({});
+        this.last = { id: replaces ?? `p${start.toString(36)}`, room, quality, signals, replaced: !!replaces };
         this.host.log.debug(
             `Learning ${room} [${x},${y}]: ${quality}, ${Object.entries(signals)
                 .map(([r, s]) => `${r} ${s.heard ? `${s.rssi} dBm ±${s.sd} (${s.n})` : 'not heard'}`)
