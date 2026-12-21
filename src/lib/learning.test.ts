@@ -41,7 +41,12 @@ class World {
         this.restart();
     }
 
-    restart(): void {
+    /**
+     * A new instance of the adapter.
+     *
+     * @param load false: the learned points are not loaded yet
+     */
+    restart(load = true): void {
         this.timers = [];
         this.tracker = new SignalTracker(
             30_000,
@@ -85,7 +90,9 @@ class World {
             this.tracker,
             { relativeMargin: 0.2, minDwellMs: 5000 },
         );
-        this.learning.load(this.saved ? parseLearnData(JSON.parse(this.saved)) : undefined);
+        if (load) {
+            this.learning.load(this.saved ? parseLearnData(JSON.parse(this.saved)) : undefined);
+        }
         RECEIVERS.filter(r => !this.offline.has(r)).forEach(r => this.tracker.setOnline(r, true));
     }
 
@@ -430,6 +437,38 @@ describe('learning', () => {
             const { estimate } = w.learning.decide('phone', 'flur')!;
             expect(roomAt(w.house, [estimate!.x, estimate!.y])?.id).to.equal('a');
         }
+    });
+
+    it('a corrected plan: learned points follow the walls, a room with another id is found again by them', () => {
+        const w = new World();
+        w.learnAll();
+        const hall: House['rooms'][number] = {
+            id: 'a',
+            name: 'Diele',
+            points: [
+                [4, 4],
+                [6, 4],
+                [6, 8],
+                [4, 8],
+            ],
+            area: 8,
+        };
+        w.house = { walls: [], openings: [], obstacles: [], rooms: [hall] };
+        w.learning.houseChanged();
+        expect(w.data.rooms.find(r => r.id === 'flur')?.planRoom).to.equal('a');
+        const before = w.data.points.map(p => [p.x, p.y]);
+        // the plan moved by half a metre; the room has another id now
+        w.learning.followPlan({ moved: true, follow: ([x, y], floor) => ({ point: [x + 0.5, y], floor }) });
+        expect(w.data.points.map(p => [p.x, p.y])).to.deep.equal(before.map(([x, y]) => [x + 0.5, y]));
+        w.house = { ...w.house, rooms: [{ ...hall, id: 'b', points: hall.points.map(([x, y]) => [x + 0.5, y]) }] };
+        w.learning.houseChanged();
+        expect(w.data.rooms.find(r => r.id === 'flur')?.planRoom).to.equal('b');
+        // corrected while the adapter was not running: the plan is read before the learned points
+        const ys = w.data.points.map(p => p.y + 1);
+        w.restart(false);
+        w.learning.followPlan({ moved: true, follow: ([x, y], floor) => ({ point: [x, y + 1], floor }) });
+        w.learning.load(parseLearnData(JSON.parse(w.saved!)));
+        expect(w.data.points.map(p => p.y)).to.deep.equal(ys);
     });
 
     it('points recorded with the version before the wall model are valid without any change', () => {

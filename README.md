@@ -327,6 +327,11 @@ and nodes fit together, then *Fix*. The positions of the nodes stay as they are.
   without conversion: `{"x":3.42,"y":3.9,"z":-1.85,"reference":"home3d.0/default/main"}`. `reference` names instance, project and plan the
   coordinates belong to, `y` is the height: that of the floor (`elevation` in 3D Home) plus the z of `position`. The room is `devices.<id>.roomId`, the same id as `area_id` in 3D Home.
 - If the plan is extended in 3D Home, the rest of it stays where it is, its origin is the fixed point.
+- Changes in 3D Home are taken over at once, the plan is read when the adapter starts and whenever its file changes.
+- If a wall is corrected in 3D Home, the receivers and learned points next to it move along: they still hang where they hung, only the
+  drawing was wrong. Walls are recognised by their place, not by ids, so it does not matter if rooms get other ids, are split or get more
+  corners. A receiver at the wall moves as far as the wall, one in the middle of the room less. Nothing moves when you drag the plan in
+  the *Floorplan* tab, that aligns the plan with the receivers.
 - While comparing, every place of the rooms takes part, not only the learned points. Between and beside the points the
   signals are estimated; a room is as likely as its places together. Rooms you set up but did not learn are found as well. This is on as soon as the
   plan is fixed; switch off *Estimate places between learned points* (button *Walls and furniture* next to the plan) to compare
@@ -647,6 +652,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
+- (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
 
 ### 1.0.0 (2026-12-18)

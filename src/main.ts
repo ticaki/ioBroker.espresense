@@ -32,6 +32,7 @@ import { ENUM_ROOMS, RoomEnums, type Assignment } from './lib/room-enums.js';
 import { JsonFile } from './lib/json-file.js';
 import { clampIntoRoom, elevationOf } from './lib/house-plan.js';
 import { HouseSource, parseHouseData } from './lib/house-source.js';
+import type { PlanFollow } from './lib/plan-follow.js';
 
 /** Extra age a reading may have when its node was restarted by the adapter (restart takes ~6 s). */
 const RESTART_BONUS_MS = 15_000;
@@ -39,7 +40,6 @@ const RESTART_BONUS_MS = 15_000;
 const LEARN_FILE = 'learning/points';
 const HOUSE_FILE = 'floorplan/house';
 /** Read the plan of home3d again at the latest after this time, in case a change was not reported. */
-const HOUSE_REFRESH_MS = 10 * 60_000;
 const HOME3D_FILE = 'data.json';
 /** After this time after the start all devices present have a room again. */
 const OCCUPANCY_RESET_MS = 60_000;
@@ -679,6 +679,7 @@ export class Espresense extends utils.Adapter {
             },
             save: data => this.houseFile.save(data),
             moved: receiver => this.learning.receiverMoved(receiver),
+            follow: plan => this.followPlan(plan),
             changed: () => {
                 this.roomEnums.update();
                 this.learning.houseChanged();
@@ -686,6 +687,34 @@ export class Espresense extends utils.Adapter {
                 this.updateAllRooms().catch(e => this.log.warn(`Room update failed: ${e}`));
             },
         });
+    }
+
+    /**
+     * The plan was corrected: the receivers still hang where they hung, so they follow the walls next to them.
+     *
+     * @param plan comparison of the plan before and after
+     */
+    private followPlan(plan: PlanFollow): void {
+        for (const [receiver, position] of Object.entries(this.roomDB)) {
+            if (!Array.isArray(position) || !position.slice(0, 2).every(v => Number.isFinite(v))) {
+                continue;
+            }
+            const [x, y, z = 0] = position;
+            const { point } = plan.follow([x, y], this.house.floorOf(receiver));
+            if (Math.hypot(point[0] - x, point[1] - y) < 0.005) {
+                continue;
+            }
+            const round = (v: number): number => Math.round(v * 100) / 100;
+            const next: [number, number, number] = [round(point[0]), round(point[1]), z];
+            this.roomDB[receiver] = next;
+            this.log.info(
+                `Floor plan corrected: ${receiver} follows its walls from [${x},${y}] to [${next[0]},${next[1]}]`,
+            );
+            this.library
+                .writedp(`rooms.${receiver}.positionsArray`, JSON.stringify(next), undefined, true)
+                .catch(e => this.log.warn(`Position of ${receiver} cannot be written: ${e}`));
+        }
+        this.learning.followPlan(plan);
     }
 
     private watchHouse(next: { instance: string; file: string } | undefined): void {
@@ -725,7 +754,6 @@ export class Espresense extends utils.Adapter {
             this.log.error(`Loading the floor plan failed: ${e?.message || e}`);
             return;
         }
-        this.setInterval(() => this.refreshHouse(), HOUSE_REFRESH_MS);
         this.houseLoaded = true;
     }
 

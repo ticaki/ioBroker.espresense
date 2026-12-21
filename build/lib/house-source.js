@@ -23,6 +23,7 @@ __export(house_source_exports, {
 });
 module.exports = __toCommonJS(house_source_exports);
 var import_house_plan = require("./house-plan");
+var import_plan_follow = require("./plan-follow");
 const LEVELS = ["empty", "normal", "full"];
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPoint = (v) => Array.isArray(v) && v.length === 2 && v.every((n) => Number.isFinite(n));
@@ -196,7 +197,22 @@ class HouseSource {
     this.host.log.info(
       `Floor plan ${source.plan} read from ${source.instance}: ${(_b = house.floors) == null ? void 0 : _b.map((f) => f.name).join(", ")} with ${house.rooms.length} rooms, ${house.walls.length} walls`
     );
+    const before = this.placedHouse;
     this.keepOrigin(this.data.house, house);
+    const { placement } = this.data;
+    const plan = before && placement ? (0, import_plan_follow.planFollow)(before, (0, import_house_plan.placeHouse)(house, placement)) : void 0;
+    if (plan == null ? void 0 : plan.moved) {
+      this.host.follow(plan);
+      const { receivers } = this.data;
+      if (receivers) {
+        this.data.receivers = Object.fromEntries(
+          Object.entries(receivers).map(([id, floor]) => {
+            var _a2;
+            return [id, (_a2 = plan.follow([0, 0], floor).floor) != null ? _a2 : floor];
+          })
+        );
+      }
+    }
     this.data.house = house;
     this.host.save(this.data);
     this.place();

@@ -16,6 +16,7 @@ import {
     type House,
 } from './house-plan';
 import { HouseSource, parseHouseData, type HouseData } from './house-source';
+import type { PlanFollow } from './plan-follow';
 
 /** Made-up flat in the format of home3d: z grows downwards. The hallway is L-shaped, the kitchen open to the hallway. */
 export function testPlan(): any {
@@ -323,6 +324,7 @@ describe('house-source', () => {
     let log: string[];
     let changes: number;
     let moved: string[];
+    let followed: PlanFollow[];
     let watched: unknown;
     const create = (): HouseSource =>
         new HouseSource({
@@ -333,6 +335,7 @@ describe('house-source', () => {
             save: data => (saved = JSON.parse(JSON.stringify(data))),
             changed: () => changes++,
             moved: receiver => moved.push(receiver),
+            follow: plan => followed.push(plan),
         });
 
     beforeEach(() => {
@@ -341,6 +344,7 @@ describe('house-source', () => {
         log = [];
         changes = 0;
         moved = [];
+        followed = [];
         watched = undefined;
     });
 
@@ -425,6 +429,48 @@ describe('house-source', () => {
         await again.load(parseHouseData(old));
         expect(again.house).to.deep.equal(h.house);
         expect(again.toHome3d([3, 3])).to.deep.equal(h.toHome3d([3, 3]));
+    });
+
+    it('a corrected wall: what hangs at it follows, nothing follows a new room or a new place of the plan', async () => {
+        const h = create();
+        await h.load({ version: 1 });
+        await h.command('houseSelect', source);
+        await h.command('housePlace', { x: 0, y: 0, turns: 0 });
+        // wall between living room and kitchen at x = 6 here
+        const wall = h.house!.rooms[0].points.map(p => p[0]).reduce((a, b) => Math.max(a, b));
+        const plan = JSON.parse(files.default);
+        const [living, kitchen] = plan.plans.main.building.floors[0].rooms;
+        living.points[1][0] = 7.4;
+        living.points[2][0] = 7.4;
+        kitchen.points[0][0] = 7.4;
+        kitchen.points[3][0] = 7.4;
+        // other ids do not matter
+        living.id = 'new-living';
+        files.default = JSON.stringify(plan);
+        await h.refresh();
+        expect(followed).to.have.length(1);
+        const atWall = followed[0].follow([wall, 6], 'eg').point;
+        expect(atWall[0]).to.be.closeTo(wall + 0.4, 0.01);
+        expect(atWall[1]).to.be.closeTo(6, 0.01);
+        const opposite = followed[0].follow([0.02, 6], 'eg').point;
+        expect(opposite[0]).to.be.closeTo(0.02, 0.01);
+        // a room added: nothing moves
+        plan.plans.main.building.floors[0].rooms.push({
+            id: 'b',
+            name: 'Balkon',
+            points: [
+                [-1.5, 8],
+                [1, 8],
+                [1, 10.25],
+                [-1.5, 10.25],
+            ],
+        });
+        files.default = JSON.stringify(plan);
+        await h.refresh();
+        expect(followed).to.have.length(1);
+        // placed elsewhere by the user: the plan is aligned, nothing follows
+        await h.command('housePlace', { x: 3, y: 1, turns: 1 });
+        expect(followed).to.have.length(1);
     });
 
     it('floors: receivers keep theirs, home3d gets the right height', async () => {

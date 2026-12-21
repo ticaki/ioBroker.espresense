@@ -53,7 +53,6 @@ var import_house_source = require("./lib/house-source.js");
 const RESTART_BONUS_MS = 15e3;
 const LEARN_FILE = "learning/points";
 const HOUSE_FILE = "floorplan/house";
-const HOUSE_REFRESH_MS = 10 * 6e4;
 const HOME3D_FILE = "data.json";
 const OCCUPANCY_RESET_MS = 6e4;
 class Espresense extends utils.Adapter {
@@ -637,6 +636,7 @@ class Espresense extends utils.Adapter {
       },
       save: (data) => this.houseFile.save(data),
       moved: (receiver) => this.learning.receiverMoved(receiver),
+      follow: (plan) => this.followPlan(plan),
       changed: () => {
         this.roomEnums.update();
         this.learning.houseChanged();
@@ -644,6 +644,31 @@ class Espresense extends utils.Adapter {
         this.updateAllRooms().catch((e) => this.log.warn(`Room update failed: ${e}`));
       }
     });
+  }
+  /**
+   * The plan was corrected: the receivers still hang where they hung, so they follow the walls next to them.
+   *
+   * @param plan comparison of the plan before and after
+   */
+  followPlan(plan) {
+    for (const [receiver, position] of Object.entries(this.roomDB)) {
+      if (!Array.isArray(position) || !position.slice(0, 2).every((v) => Number.isFinite(v))) {
+        continue;
+      }
+      const [x, y, z = 0] = position;
+      const { point } = plan.follow([x, y], this.house.floorOf(receiver));
+      if (Math.hypot(point[0] - x, point[1] - y) < 5e-3) {
+        continue;
+      }
+      const round = (v) => Math.round(v * 100) / 100;
+      const next = [round(point[0]), round(point[1]), z];
+      this.roomDB[receiver] = next;
+      this.log.info(
+        `Floor plan corrected: ${receiver} follows its walls from [${x},${y}] to [${next[0]},${next[1]}]`
+      );
+      this.library.writedp(`rooms.${receiver}.positionsArray`, JSON.stringify(next), void 0, true).catch((e) => this.log.warn(`Position of ${receiver} cannot be written: ${e}`));
+    }
+    this.learning.followPlan(plan);
   }
   watchHouse(next) {
     const before = this.houseWatched;
@@ -681,7 +706,6 @@ class Espresense extends utils.Adapter {
       this.log.error(`Loading the floor plan failed: ${(e == null ? void 0 : e.message) || e}`);
       return;
     }
-    this.setInterval(() => this.refreshHouse(), HOUSE_REFRESH_MS);
     this.houseLoaded = true;
   }
   /** The plan or its place changed: convert the last positions again, without a plan the states are removed. */

@@ -17,6 +17,7 @@ import {
     type Signals,
 } from './fingerprint';
 import type { HouseOptions } from './house-source';
+import type { PlanFollow } from './plan-follow';
 import { WallModel, type FeatureCache, type ReceiverPlace } from './wall-model';
 import {
     clampIntoRoom,
@@ -365,6 +366,8 @@ export class Learning {
     /** there is a floor without learned points: receivers that appear there change the model */
     private openFloor = false;
     private recording: Recording | undefined;
+    /** the plan was corrected before the learned points were loaded, e.g. while the adapter was not running */
+    private waitingFollow: PlanFollow | undefined;
     private rooms = new Map<string, LearnedRoom>();
     private watched: { device: string; until: number } | undefined;
     private revision = 1;
@@ -396,6 +399,10 @@ export class Learning {
             this.host.log.info(
                 `${this.data.points.length} learned points in ${new Set(this.data.points.map(p => p.room)).size} rooms, ${this.active ? 'used for rooms and positions' : 'not used'}`,
             );
+        }
+        if (this.waitingFollow) {
+            this.followPlan(this.waitingFollow);
+            this.waitingFollow = undefined;
         }
         this.houseChanged();
     }
@@ -835,6 +842,34 @@ export class Learning {
     }
 
     /** The floor plan, its place or the rooms of ioBroker changed: connect the rooms that are the same. */
+    /**
+     * The plan was corrected: the learned points were recorded at real places, so they follow the walls next to them.
+     * Called before the plan is replaced; houseChanged() comes afterwards.
+     *
+     * @param plan comparison of the plan before and after
+     */
+    followPlan(plan: PlanFollow): void {
+        if (!this.ready) {
+            this.waitingFollow = plan;
+            return;
+        }
+        const follow = <T extends Place>(p: T): T => {
+            const { point, floor } = plan.follow([p.x, p.y], this.onFloor(p).floor);
+            return { ...p, x: point[0], y: point[1], ...(floor === undefined ? {} : { floor }) };
+        };
+        this.data.points = this.data.points.map(follow);
+        if (this.data.pending) {
+            this.data.pending = follow(this.data.pending);
+        }
+        if (this.data.recording) {
+            this.data.recording = follow(this.data.recording);
+        }
+        if (this.recording) {
+            this.recording = follow(this.recording);
+        }
+        this.store(false);
+    }
+
     houseChanged(): void {
         const house = this.host.house();
         this.revision++;

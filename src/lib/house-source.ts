@@ -16,6 +16,7 @@ import {
     type HousePlacement,
     type Point,
 } from './house-plan';
+import { planFollow, type PlanFollow } from './plan-follow';
 import type { ObstacleLevel } from './wall-model';
 
 export type HouseSelection = { instance: string; project: string; plan: string; floor: string };
@@ -56,6 +57,11 @@ export type HouseHost = {
     changed(): void;
     /** this receiver hangs on another floor now; called before changed() */
     moved(receiver: string): void;
+    /**
+     * The plan was corrected: what hangs in it follows its walls. Called before the plan is replaced, house and floorOf
+     * still give the plan before.
+     */
+    follow(plan: PlanFollow): void;
 };
 
 const LEVELS: ObstacleLevel[] = ['empty', 'normal', 'full'];
@@ -264,7 +270,19 @@ export class HouseSource {
         this.host.log.info(
             `Floor plan ${source.plan} read from ${source.instance}: ${house.floors?.map(f => f.name).join(', ')} with ${house.rooms.length} rooms, ${house.walls.length} walls`,
         );
+        const before = this.placedHouse;
         this.keepOrigin(this.data.house, house);
+        const { placement } = this.data;
+        const plan = before && placement ? planFollow(before, placeHouse(house, placement)) : undefined;
+        if (plan?.moved) {
+            this.host.follow(plan);
+            const { receivers } = this.data;
+            if (receivers) {
+                this.data.receivers = Object.fromEntries(
+                    Object.entries(receivers).map(([id, floor]) => [id, plan.follow([0, 0], floor).floor ?? floor]),
+                );
+            }
+        }
         this.data.house = house;
         this.host.save(this.data);
         this.place();
