@@ -1038,12 +1038,11 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         );
     });
     // ---- distances from the place being chosen to the nearest walls, one across and one upright ----
+    // also at a fixed marker, e.g. before recording a point again: the place can be measured once more
     const tape: { x: number; y: number } | undefined =
         (interaction?.kind === 'point' || interaction?.kind === 'node') && interaction.moved
             ? interaction
-            : props.onMoveMarker
-              ? props.marker
-              : undefined;
+            : props.marker;
     const tapeEls: React.JSX.Element[] = [];
     if (
         tape &&
