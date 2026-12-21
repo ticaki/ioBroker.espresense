@@ -137,11 +137,44 @@ const MARKER_COLOR = PLAN_COLORS.marker;
 const slop = (e: React.PointerEvent): number => (e.pointerType === 'touch' ? 8 : 3);
 const clampScale = (scale: number): number => Math.min(Math.max(scale, 5), 2000);
 
+/** Height of the plan chosen by the user, the same for every view with a plan */
+const HEIGHT_KEY = 'espresense.floorplanHeight';
+const MIN_HEIGHT = 200;
+const MAX_HEIGHT = 4000;
+
+function storedHeight(): number | undefined {
+    try {
+        const value = Number(window.localStorage.getItem(HEIGHT_KEY));
+        return value >= MIN_HEIGHT && value <= MAX_HEIGHT ? value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function storeHeight(height: number): void {
+    try {
+        window.localStorage.setItem(HEIGHT_KEY, String(Math.round(height)));
+    } catch {
+        // private mode or storage disabled: the height is kept until the page is reloaded
+    }
+}
+
+/** Pinching on a trackpad in Safari, which sends no wheel events for it */
+interface GestureEvent extends UIEvent {
+    scale: number;
+    clientX: number;
+    clientY: number;
+}
+
 export const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d4037', '#c2185b', '#455a64', '#7cb342'];
 
 export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.Element {
-    const { nodes, devices, measuredBetween, dark, height, sketch, onChangeSketch, t } = props;
+    const { nodes, devices, measuredBetween, dark, sketch, onChangeSketch, t } = props;
     const svgRef = useRef<SVGSVGElement>(null);
+    const [height, setHeight] = useState(() => storedHeight() ?? props.height);
+    const resizing = useRef<{ pointerId: number; y: number; height: number } | null>(null);
+    /** "Ctrl + mouse wheel zooms", shown for a moment when the wheel scrolls the page over the plan */
+    const [zoomHint, setZoomHint] = useState(false);
     const [width, setWidth] = useState(800);
     const [view, setView] = useState<View | null>(null);
     const [interaction, setInteraction] = useState<Interaction | null>(null);
@@ -212,28 +245,87 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         return r ? [e.clientX - r.left, e.clientY - r.top] : [0, 0];
     };
 
-    // wheel zoom around the cursor (non-passive listener to prevent page scrolling)
+    // Ctrl + wheel (and pinching on a trackpad) zooms around the cursor; the wheel alone scrolls the page
     useEffect(() => {
         const el = svgRef.current;
         if (!el) {
             return;
         }
-        const onWheel = (e: WheelEvent): void => {
-            e.preventDefault();
+        let hintTimer: ReturnType<typeof setTimeout> | undefined;
+        let gesture: number | undefined;
+        const zoomAt = (clientX: number, clientY: number, factor: number): void => {
             const r = el.getBoundingClientRect();
-            const sx = e.clientX - r.left;
-            const sy = e.clientY - r.top;
+            const sx = clientX - r.left;
+            const sy = clientY - r.top;
             setView(old => {
                 const cur = old ?? { scale: 50, ox: 40, oy: height - 40 };
-                const factor = Math.exp(-e.deltaY * 0.0015);
                 const scale = clampScale(cur.scale * factor);
                 const k = scale / cur.scale;
                 return { scale, ox: sx - (sx - cur.ox) * k, oy: sy - (sy - cur.oy) * k };
             });
         };
+        const onWheel = (e: WheelEvent): void => {
+            if (!e.ctrlKey && !e.metaKey) {
+                if (e.deltaY) {
+                    setZoomHint(true);
+                    clearTimeout(hintTimer);
+                    hintTimer = setTimeout(() => setZoomHint(false), 1500);
+                }
+                return;
+            }
+            e.preventDefault();
+            if (gesture === undefined) {
+                zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
+            }
+        };
+        const onGestureStart = (e: Event): void => {
+            e.preventDefault();
+            gesture = 1;
+        };
+        const onGestureChange = (e: Event): void => {
+            const g = e as GestureEvent;
+            e.preventDefault();
+            if (gesture !== undefined && g.scale > 0) {
+                zoomAt(g.clientX, g.clientY, g.scale / gesture);
+                gesture = g.scale;
+            }
+        };
+        const onGestureEnd = (e: Event): void => {
+            e.preventDefault();
+            gesture = undefined;
+        };
         el.addEventListener('wheel', onWheel, { passive: false });
-        return () => el.removeEventListener('wheel', onWheel);
+        el.addEventListener('gesturestart', onGestureStart);
+        el.addEventListener('gesturechange', onGestureChange);
+        el.addEventListener('gestureend', onGestureEnd);
+        return () => {
+            clearTimeout(hintTimer);
+            el.removeEventListener('wheel', onWheel);
+            el.removeEventListener('gesturestart', onGestureStart);
+            el.removeEventListener('gesturechange', onGestureChange);
+            el.removeEventListener('gestureend', onGestureEnd);
+        };
     }, [height]);
+
+    // drag the bar below the plan to change its height
+    const onResizeDown = (e: React.PointerEvent<HTMLDivElement>): void => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        resizing.current = { pointerId: e.pointerId, y: e.clientY, height };
+    };
+    const onResizeMove = (e: React.PointerEvent<HTMLDivElement>): void => {
+        const r = resizing.current;
+        if (r?.pointerId === e.pointerId) {
+            const max = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, window.innerHeight - 20));
+            setHeight(Math.round(Math.min(Math.max(r.height + e.clientY - r.y, MIN_HEIGHT), max)));
+        }
+    };
+    const onResizeUp = (e: React.PointerEvent<HTMLDivElement>): void => {
+        if (resizing.current?.pointerId === e.pointerId) {
+            resizing.current = null;
+            storeHeight(height);
+        }
+    };
 
     const zoomBy = (factor: number): void => {
         const scale = clampScale(v.scale * factor);
@@ -1293,6 +1385,47 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             >
                 {`${t('fpGrid')}: ${step} m`}
                 {props.placingNode ? ` · ${t('fpPlaceHint')}` : ''}
+            </div>
+            {zoomHint && (
+                <div
+                    data-testid="floorplan-zoom-hint"
+                    style={{
+                        position: 'absolute',
+                        left: '50%',
+                        top: Math.round(height / 2),
+                        transform: 'translate(-50%, -50%)',
+                        padding: '8px 14px',
+                        borderRadius: 4,
+                        background: 'rgba(0,0,0,0.7)',
+                        color: '#fff',
+                        fontSize: 14,
+                        pointerEvents: 'none',
+                        whiteSpace: 'nowrap',
+                    }}
+                >
+                    {t('fpZoomHint')}
+                </div>
+            )}
+            <div
+                data-testid="floorplan-resize"
+                title={t('fpResize')}
+                aria-label={t('fpResize')}
+                role="separator"
+                aria-orientation="horizontal"
+                onPointerDown={onResizeDown}
+                onPointerMove={onResizeMove}
+                onPointerUp={onResizeUp}
+                onPointerCancel={onResizeUp}
+                style={{
+                    height: 12,
+                    cursor: 'ns-resize',
+                    touchAction: 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                }}
+            >
+                <div style={{ width: 48, height: 4, borderRadius: 2, background: axisColor, opacity: 0.6 }} />
             </div>
             <PlanLegend
                 canvas={props}

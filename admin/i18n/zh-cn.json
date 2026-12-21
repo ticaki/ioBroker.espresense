@@ -115,6 +115,8 @@
     "flCheckResult": "{right}/{total} 个点被分配到正确的房间。",
     "flCheckText": "每个点会被依次排除并与其余点比较，从而显示哪些房间容易混淆以及位置有多准确。",
     "flChooseDevice": "您使用哪个设备？",
+    "flDevice": "设备",
+    "flDeviceChange": "选择其他设备",
     "flChooseRoom": "选择房间",
     "flConfused": "{a} 和 {b} 难以区分。请在两处各多记录一个点，最好靠近共用的墙或门。",
     "flContinue": "继续学习（{done}/{total}）",
@@ -212,7 +214,7 @@
     "fpClose": "关闭",
     "fpDevices": "设备",
     "fpFit": "显示全部",
-    "fpFitHint": "缩放并居中，使所有节点和设备都可见（鼠标滚轮缩放，拖动背景平移）",
+    "fpFitHint": "缩放并居中，使所有节点和设备都可见（Ctrl + 鼠标滚轮缩放，拖动背景平移）",
     "fpFromPosition": "从位置",
     "fpFromPositionHint": "计算出的设备位置与节点之间的距离。测量距离的巨大差异表明节点校准不当或放置不当。",
     "fpGrid": "网格",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "上传草图",
     "fpSketchWidth": "宽度 (m)",
     "fpWorstPair": "最差偏差",
+    "fpZoomHint": "缩放请使用 Ctrl + 鼠标滚轮、双指或右上角的按钮",
     "fpZoomIn": "放大",
     "fpZoomOut": "缩小",
     "frAddFromList": "从 ioBroker 添加房间…",
@@ -494,5 +497,6 @@
     "tabFloorplan": "平面图/校准",
     "tabPanels": "NSPanel",
     "tabSettings": "设置",
-    "unseenTime": "设备显示为缺席所需的时间（秒）。"
+    "unseenTime": "设备显示为缺席所需的时间（秒）。",
+    "fpResize": "拖动以更改平面图的高度"
 }

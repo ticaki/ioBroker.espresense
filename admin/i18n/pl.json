@@ -115,6 +115,8 @@
     "flCheckResult": "{right} z {total} punktów przypisano do właściwego pomieszczenia.",
     "flCheckText": "Każdy punkt jest raz pomijany i porównywany z pozostałymi. Widać wtedy, które pomieszczenia są mylone i jak dokładna jest pozycja.",
     "flChooseDevice": "Którego urządzenia używasz?",
+    "flDevice": "Urządzenie",
+    "flDeviceChange": "Wybierz inne urządzenie",
     "flChooseRoom": "Wybierz pomieszczenie",
     "flConfused": "{a} i {b} trudno rozróżnić. Nagraj w każdym jeszcze jeden punkt, najlepiej przy wspólnej ścianie lub drzwiach.",
     "flContinue": "Kontynuuj naukę ({done} z {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Zamknij",
     "fpDevices": "Urządzenia",
     "fpFit": "Pokaż wszystko",
-    "fpFitHint": "Powiększ i wyśrodkuj, aby wszystkie węzły i urządzenia były widoczne (kółko myszy powiększa, przeciągnij tło, aby przesunąć)",
+    "fpFitHint": "Powiększ i wyśrodkuj, aby wszystkie węzły i urządzenia były widoczne (Ctrl + kółko myszy powiększa, przeciągnij tło, aby przesunąć)",
     "fpFromPosition": "Z pozycji",
     "fpFromPositionHint": "Odległość pomiędzy obliczoną pozycją urządzenia a węzłem. Duża różnica względem zmierzonej odległości wskazuje na źle skalibrowany lub źle umiejscowiony węzeł.",
     "fpGrid": "Siatka",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Prześlij szkic",
     "fpSketchWidth": "Szerokość (m)",
     "fpWorstPair": "Najgorsze odchylenie",
+    "fpZoomHint": "Aby powiększyć, użyj Ctrl + kółka myszy, dwóch palców lub przycisków w prawym górnym rogu",
     "fpZoomIn": "Powiększ",
     "fpZoomOut": "Pomniejsz",
     "frAddFromList": "Dodaj pomieszczenie z ioBroker …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Plan piętra / kalibracja",
     "tabPanels": "NSPanele",
     "tabSettings": "Ustawienia",
-    "unseenTime": "Czas, po którym urządzenie jest wyświetlane jako nieobecne. (sekundy)"
+    "unseenTime": "Czas, po którym urządzenie jest wyświetlane jako nieobecne. (sekundy)",
+    "fpResize": "Przeciągnij, aby zmienić wysokość planu"
 }

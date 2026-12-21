@@ -115,6 +115,8 @@
     "flCheckResult": "{right} van {total} punten kwamen in de juiste ruimte terecht.",
     "flCheckText": "Elk punt wordt één keer weggelaten en met de andere vergeleken. Zo zie je welke ruimtes worden verward en hoe nauwkeurig de positie is.",
     "flChooseDevice": "Welk apparaat gebruik je?",
+    "flDevice": "Apparaat",
+    "flDeviceChange": "Ander apparaat kiezen",
     "flChooseRoom": "Kies een ruimte",
     "flConfused": "{a} en {b} zijn moeilijk te onderscheiden. Neem in elk nog een punt op, het liefst bij de gemeenschappelijke muur of deur.",
     "flContinue": "Verder inleren ({done} van {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Sluiten",
     "fpDevices": "Apparaten",
     "fpFit": "Alles tonen",
-    "fpFitHint": "Zoom en centreer zodat alle knooppunten en apparaten zichtbaar zijn (muiswiel zoomt, sleep de achtergrond om te verschuiven)",
+    "fpFitHint": "Zoom en centreer zodat alle knooppunten en apparaten zichtbaar zijn (Ctrl + muiswiel zoomt, sleep de achtergrond om te verschuiven)",
     "fpFromPosition": "Vanuit positie",
     "fpFromPositionHint": "Afstand tussen de berekende apparaatpositie en het knooppunt. Een groot verschil met de gemeten afstand wijst op een slecht gekalibreerd of slecht geplaatst knooppunt.",
     "fpGrid": "Rooster",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Schets uploaden",
     "fpSketchWidth": "Breedte (m)",
     "fpWorstPair": "Slechtste afwijking",
+    "fpZoomHint": "Zoomen met Ctrl + muiswiel, twee vingers of de knoppen rechtsboven",
     "fpZoomIn": "Inzoomen",
     "fpZoomOut": "Uitzoomen",
     "frAddFromList": "Ruimte uit ioBroker toevoegen …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Plattegrond / Kalibratie",
     "tabPanels": "NSPanels",
     "tabSettings": "Instellingen",
-    "unseenTime": "Tijd nadat een apparaat als afwezig wordt weergegeven. (seconden)"
+    "unseenTime": "Tijd nadat een apparaat als afwezig wordt weergegeven. (seconden)",
+    "fpResize": "Sleep om de hoogte van de plattegrond te wijzigen"
 }

@@ -115,6 +115,8 @@
     "flCheckResult": "{right} of {total} points were assigned to the right room.",
     "flCheckText": "Every point is left out once and compared with the others. This shows which rooms are mixed up and how exact the position is.",
     "flChooseDevice": "Which device do you use?",
+    "flDevice": "Device",
+    "flDeviceChange": "Choose another device",
     "flChooseRoom": "Choose a room",
     "flConfused": "{a} and {b} are hard to tell apart. Record one more point in each of them, at best near their common wall or door.",
     "flContinue": "Continue learning ({done} of {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Close",
     "fpDevices": "Devices",
     "fpFit": "Show all",
-    "fpFitHint": "Zoom and centre so that all nodes and devices are visible (mouse wheel zooms, drag the background to pan)",
+    "fpFitHint": "Zoom and centre so that all nodes and devices are visible (Ctrl + mouse wheel zooms, drag the background to pan)",
     "fpFromPosition": "From position",
     "fpFromPositionHint": "Distance between the calculated device position and the node. A big difference to the measured distance points to a badly calibrated or badly placed node.",
     "fpGrid": "Grid",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Upload sketch",
     "fpSketchWidth": "Width (m)",
     "fpWorstPair": "Worst deviation",
+    "fpZoomHint": "To zoom use Ctrl + mouse wheel, two fingers or the buttons at the top right",
     "fpZoomIn": "Zoom in",
     "fpZoomOut": "Zoom out",
     "frAddFromList": "Add a room of ioBroker …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Floorplan / Calibration",
     "tabPanels": "NSPanels",
     "tabSettings": "Settings",
-    "unseenTime": "Time after a device is displayed as absent. (seconds)"
+    "unseenTime": "Time after a device is displayed as absent. (seconds)",
+    "fpResize": "Drag to change the height of the plan"
 }

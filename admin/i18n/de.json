@@ -115,6 +115,8 @@
     "flCheckResult": "{right} von {total} Punkten wurden dem richtigen Raum zugeordnet.",
     "flCheckText": "Jeder Punkt wird einmal weggelassen und mit den übrigen verglichen. So zeigt sich, welche Räume verwechselt werden und wie genau die Position ist.",
     "flChooseDevice": "Welches Gerät benutzt du?",
+    "flDevice": "Gerät",
+    "flDeviceChange": "Anderes Gerät wählen",
     "flChooseRoom": "Wähle einen Raum",
     "flConfused": "{a} und {b} sind schwer zu unterscheiden. Nimm dort je einen Punkt mehr auf, am besten nahe der gemeinsamen Wand oder Tür.",
     "flContinue": "Weiter einlernen ({done} von {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Schließen",
     "fpDevices": "Geräte",
     "fpFit": "Alles zeigen",
-    "fpFitHint": "Zoomen und zentrieren, sodass alle Boards und Geräte sichtbar sind (Mausrad zoomt, Hintergrund ziehen verschiebt)",
+    "fpFitHint": "Zoomen und zentrieren, sodass alle Boards und Geräte sichtbar sind (Strg + Mausrad zoomt, Hintergrund ziehen verschiebt)",
     "fpFromPosition": "Aus Position",
     "fpFromPositionHint": "Abstand zwischen berechneter Geräteposition und Node. Ein großer Unterschied zum gemessenen Abstand deutet auf einen schlecht kalibrierten oder falsch platzierten Node hin.",
     "fpGrid": "Raster",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Skizze hochladen",
     "fpSketchWidth": "Breite (m)",
     "fpWorstPair": "Größte Abweichung",
+    "fpZoomHint": "Zum Zoomen Strg + Mausrad, zwei Finger oder die Knöpfe oben rechts",
     "fpZoomIn": "Vergrößern",
     "fpZoomOut": "Verkleinern",
     "frAddFromList": "Raum aus ioBroker hinzufügen …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Grundriss / Kalibrierung",
     "tabPanels": "NSPanels",
     "tabSettings": "Einstellungen",
-    "unseenTime": "Zeit, nachdem ein Gerät als abwesend angezeigt wird. (Sekunden)"
+    "unseenTime": "Zeit, nachdem ein Gerät als abwesend angezeigt wird. (Sekunden)",
+    "fpResize": "Ziehen, um die Höhe des Plans zu ändern"
 }

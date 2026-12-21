@@ -115,6 +115,8 @@
     "flCheckResult": "{right} de {total} puntos se asignaron a la habitación correcta.",
     "flCheckText": "Cada punto se omite una vez y se compara con los demás. Así se ve qué habitaciones se confunden y lo exacta que es la posición.",
     "flChooseDevice": "¿Qué dispositivo usas?",
+    "flDevice": "Dispositivo",
+    "flDeviceChange": "Elegir otro dispositivo",
     "flChooseRoom": "Elige una habitación",
     "flConfused": "{a} y {b} son difíciles de distinguir. Graba un punto más en cada una, mejor cerca de la pared o puerta común.",
     "flContinue": "Seguir enseñando ({done} de {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Cerrar",
     "fpDevices": "Dispositivos",
     "fpFit": "Mostrar todo",
-    "fpFitHint": "Ampliar y centrar para que todos los nodos y dispositivos sean visibles (la rueda del ratón hace zoom, arrastre el fondo para desplazar)",
+    "fpFitHint": "Ampliar y centrar para que todos los nodos y dispositivos sean visibles (Ctrl + rueda del ratón hace zoom, arrastre el fondo para desplazar)",
     "fpFromPosition": "Desde la posición",
     "fpFromPositionHint": "Distancia entre la posición calculada del dispositivo y el nodo. Una gran diferencia con la distancia medida indica un nodo mal calibrado o mal colocado.",
     "fpGrid": "Cuadrícula",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Subir croquis",
     "fpSketchWidth": "Ancho (m)",
     "fpWorstPair": "Peor desviación",
+    "fpZoomHint": "Para hacer zoom use Ctrl + rueda del ratón, dos dedos o los botones de arriba a la derecha",
     "fpZoomIn": "Ampliar",
     "fpZoomOut": "Reducir",
     "frAddFromList": "Añadir una habitación de ioBroker …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Plano de planta / Calibración",
     "tabPanels": "NSPanels",
     "tabSettings": "Ajustes",
-    "unseenTime": "Tiempo tras el cual un dispositivo se muestra como ausente. (segundos)"
+    "unseenTime": "Tiempo tras el cual un dispositivo se muestra como ausente. (segundos)",
+    "fpResize": "Arrastre para cambiar la altura del plano"
 }

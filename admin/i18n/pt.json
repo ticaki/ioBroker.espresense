@@ -115,6 +115,8 @@
     "flCheckResult": "{right} de {total} pontos foram atribuídos à divisão certa.",
     "flCheckText": "Cada ponto é retirado uma vez e comparado com os outros. Assim se vê que divisões se confundem e quão exata é a posição.",
     "flChooseDevice": "Que dispositivo usa?",
+    "flDevice": "Dispositivo",
+    "flDeviceChange": "Escolher outro dispositivo",
     "flChooseRoom": "Escolha uma divisão",
     "flConfused": "{a} e {b} são difíceis de distinguir. Grave mais um ponto em cada, de preferência junto à parede ou porta comum.",
     "flContinue": "Continuar a ensinar ({done} de {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Fechar",
     "fpDevices": "Dispositivos",
     "fpFit": "Mostrar tudo",
-    "fpFitHint": "Zoom e centralização para mostrar todos os nós e dispositivos (zoom com a roda do mouse, arraste o plano de fundo para deslocar)",
+    "fpFitHint": "Zoom e centralização para mostrar todos os nós e dispositivos (Ctrl + roda do mouse faz zoom, arraste o plano de fundo para deslocar)",
     "fpFromPosition": "Da posição",
     "fpFromPositionHint": "Distância entre a posição calculada do dispositivo e o nó. Uma grande diferença na distância medida aponta para um nó mal calibrado ou mal colocado.",
     "fpGrid": "Grade",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Carregar esboço",
     "fpSketchWidth": "Largura (m)",
     "fpWorstPair": "Pior desvio",
+    "fpZoomHint": "Para fazer zoom, use Ctrl + roda do mouse, dois dedos ou os botões no canto superior direito",
     "fpZoomIn": "Ampliar",
     "fpZoomOut": "Reduzir",
     "frAddFromList": "Adicionar divisão do ioBroker …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Planta Baixa / Calibração",
     "tabPanels": "NSPanels",
     "tabSettings": "Configurações",
-    "unseenTime": "Tempo após um dispositivo ser exibido como ausente. (segundos)"
+    "unseenTime": "Tempo após um dispositivo ser exibido como ausente. (segundos)",
+    "fpResize": "Arraste para alterar a altura da planta"
 }

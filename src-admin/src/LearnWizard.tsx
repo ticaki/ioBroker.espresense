@@ -110,6 +110,8 @@ export default function LearnWizard(props: LearnWizardProps): React.JSX.Element 
         top.current?.scrollIntoView({ block: 'start' });
     };
     const locked = !!status.recording || !!status.pending;
+    const device = status.recording?.device ?? status.pending?.device ?? status.interrupted?.device ?? props.device;
+    const deviceName = device ? (props.devices.find(d => d.id === device)?.name ?? device) : undefined;
 
     return (
         <Paper
@@ -119,7 +121,19 @@ export default function LearnWizard(props: LearnWizardProps): React.JSX.Element 
             data-testid="learn-wizard"
         >
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-                <Typography variant="h6">{t('flTitle')}</Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, minWidth: 0 }}>
+                    <Typography variant="h6">{t('flTitle')}</Typography>
+                    {deviceName && (
+                        <Chip
+                            color="primary"
+                            variant="outlined"
+                            label={`${t('flDevice')}: ${deviceName}`}
+                            title={locked || step === 'prepare' ? undefined : t('flDeviceChange')}
+                            onClick={locked || step === 'prepare' ? undefined : () => go('prepare')}
+                            data-testid="learn-device-shown"
+                        />
+                    )}
+                </Box>
                 <Button
                     size="small"
                     onClick={props.onClose}

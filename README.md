@@ -645,6 +645,8 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Receivers can be assigned to rooms of ioBroker (`rooms.<receiver>.roomEnum`, also in the admin); new states `devices.<id>.roomId` and `devices.<id>.roomName`, devices per room below `areas.*`; several receivers in one room count as one room
 - (ticaki) New state `devices.<id>.positionHome3d`: position in the coordinates of the adapter home3d and the plan they belong to
 - (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
+- (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
+- (ticaki) Learning: the device in use is shown at the top, and the plan shows only the points recorded with it
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
 
 ### 1.0.0 (2026-12-18)

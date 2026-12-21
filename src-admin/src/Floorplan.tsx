@@ -975,9 +975,19 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private deviceName = (id: string): string => this.state.deviceNames[id] ?? id;
 
-    /** Learned points on the shown floor; the colours stay the same on all floors. */
-    private shownPoints(learn: LearnStatus | undefined): CanvasPoint[] {
-        const on = new Set(learn?.points.filter(p => p.floor === undefined || p.floor === this.floor).map(p => p.id));
+    /**
+     * Learned points on the shown floor; the colours stay the same on all floors.
+     *
+     * @param learn state of learning
+     * @param device only the points recorded with this device
+     */
+    private shownPoints(learn: LearnStatus | undefined, device?: string): CanvasPoint[] {
+        const on = new Set(
+            learn?.points
+                .filter(p => p.floor === undefined || p.floor === this.floor)
+                .filter(p => !device || p.device === device)
+                .map(p => p.id),
+        );
         return learn ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName).filter(p => on.has(p.id)) : [];
     }
 
@@ -990,7 +1000,15 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 house={this.shownHouse()}
                 nodes={nodes}
                 devices={[]}
-                points={this.shownPoints(learn)}
+                // while learning only the points of the device in use, the others would only confuse
+                points={this.shownPoints(
+                    learn,
+                    learn?.recording?.device ??
+                        learn?.pending?.device ??
+                        learn?.interrupted?.device ??
+                        learn?.session?.device ??
+                        '',
+                )}
                 // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
                     learn?.recording || learn?.pending || learn?.interrupted || this.state.learnRepeat

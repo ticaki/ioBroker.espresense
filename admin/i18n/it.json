@@ -115,6 +115,8 @@
     "flCheckResult": "{right} punti su {total} assegnati alla stanza giusta.",
     "flCheckText": "Ogni punto viene tolto una volta e confrontato con gli altri. Così si vede quali stanze si confondono e quanto è precisa la posizione.",
     "flChooseDevice": "Quale dispositivo usi?",
+    "flDevice": "Dispositivo",
+    "flDeviceChange": "Scegli un altro dispositivo",
     "flChooseRoom": "Scegli una stanza",
     "flConfused": "{a} e {b} sono difficili da distinguere. Registra un punto in più in ciascuna, meglio vicino alla parete o porta comune.",
     "flContinue": "Continua ad apprendere ({done} di {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Chiudi",
     "fpDevices": "Dispositivi",
     "fpFit": "Mostra tutto",
-    "fpFitHint": "Zoom e centra per rendere visibili tutti i nodi e i dispositivi (la rotellina del mouse esegue lo zoom, trascina lo sfondo per spostare la vista)",
+    "fpFitHint": "Zoom e centra per rendere visibili tutti i nodi e i dispositivi (Ctrl + rotellina del mouse esegue lo zoom, trascina lo sfondo per spostare la vista)",
     "fpFromPosition": "Dalla posizione",
     "fpFromPositionHint": "Distanza tra la posizione calcolata del dispositivo e il nodo. Una grande differenza rispetto alla distanza misurata indica un nodo mal calibrato o mal posizionato.",
     "fpGrid": "Griglia",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Carica schizzo",
     "fpSketchWidth": "Larghezza (m)",
     "fpWorstPair": "La peggiore deviazione",
+    "fpZoomHint": "Per lo zoom usa Ctrl + rotellina del mouse, due dita o i pulsanti in alto a destra",
     "fpZoomIn": "Ingrandisci",
     "fpZoomOut": "Riduci",
     "frAddFromList": "Aggiungi una stanza di ioBroker …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Planimetria/calibrazione",
     "tabPanels": "NSPanel",
     "tabSettings": "Impostazioni",
-    "unseenTime": "Tempo dopo il quale un dispositivo viene visualizzato come assente. (secondi)"
+    "unseenTime": "Tempo dopo il quale un dispositivo viene visualizzato come assente. (secondi)",
+    "fpResize": "Trascina per cambiare l'altezza della pianta"
 }

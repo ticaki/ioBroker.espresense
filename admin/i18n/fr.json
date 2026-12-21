@@ -115,6 +115,8 @@
     "flCheckResult": "{right} points sur {total} ont été attribués à la bonne pièce.",
     "flCheckText": "Chaque point est retiré une fois et comparé aux autres. On voit ainsi quelles pièces sont confondues et la précision de la position.",
     "flChooseDevice": "Quel appareil utilisez-vous ?",
+    "flDevice": "Appareil",
+    "flDeviceChange": "Choisir un autre appareil",
     "flChooseRoom": "Choisissez une pièce",
     "flConfused": "{a} et {b} sont difficiles à distinguer. Enregistrez un point de plus dans chacune, de préférence près du mur ou de la porte commune.",
     "flContinue": "Continuer l’apprentissage ({done} sur {total})",
@@ -212,7 +214,7 @@
     "fpClose": "Fermer",
     "fpDevices": "Appareils",
     "fpFit": "Tout afficher",
-    "fpFitHint": "Zoomer et centrer pour que tous les nœuds et appareils soient visibles (la molette de la souris zoome, faites glisser l'arrière-plan pour déplacer la vue)",
+    "fpFitHint": "Zoomer et centrer pour que tous les nœuds et appareils soient visibles (Ctrl + molette de la souris zoome, faites glisser l'arrière-plan pour déplacer la vue)",
     "fpFromPosition": "De la position",
     "fpFromPositionHint": "Distance entre la position calculée de l'appareil et le nœud. Une grande différence par rapport à la distance mesurée indique un nœud mal calibré ou mal placé.",
     "fpGrid": "Grille",
@@ -249,6 +251,7 @@
     "fpSketchUpload": "Importer un croquis",
     "fpSketchWidth": "Largeur (m)",
     "fpWorstPair": "Pire écart",
+    "fpZoomHint": "Pour zoomer, utilisez Ctrl + molette de la souris, deux doigts ou les boutons en haut à droite",
     "fpZoomIn": "Agrandir",
     "fpZoomOut": "Réduire",
     "frAddFromList": "Ajouter une pièce d’ioBroker …",
@@ -494,5 +497,6 @@
     "tabFloorplan": "Plan d'étage / Calibrage",
     "tabPanels": "NSPanels",
     "tabSettings": "Paramètres",
-    "unseenTime": "Temps après lequel un appareil est affiché comme absent. (secondes)"
+    "unseenTime": "Temps après lequel un appareil est affiché comme absent. (secondes)",
+    "fpResize": "Faites glisser pour changer la hauteur du plan"
 }
