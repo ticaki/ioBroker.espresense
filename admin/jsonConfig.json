@@ -790,6 +790,25 @@
                     "xl": 12
                 }
             }
+        },
+        "_calibration": {
+            "type": "panel",
+            "label": "tabCalibration",
+            "items": {
+                "_calibrationComponent": {
+                    "type": "custom",
+                    "guiApi": 2,
+                    "i18n": false,
+                    "url": "custom/customComponents.js",
+                    "name": "EspresenseAdminComponents/Components/DeviceCalibration",
+                    "bundlerType": "module",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                }
+            }
         }
     }
 }

@@ -308,7 +308,7 @@ tests.integration(path.join(__dirname, '..'), {
                     await ctx.until(async () => !!(await ctx.state('devices.phone_tim.position')), 'position');
                     const [x, y] = JSON.parse(await ctx.state('devices.phone_tim.position'));
                     expect(Math.hypot(x - 8, y - 5)).to.be.lessThan(1);
-                    expect(await ctx.state('devices.phone_tim.positionQuality')).to.be.within(1, 4);
+                    expect(await ctx.state('devices.phone_tim.positionQuality')).to.be.within(0.3, 4);
                 });
 
                 it('the room is no node', async () => {

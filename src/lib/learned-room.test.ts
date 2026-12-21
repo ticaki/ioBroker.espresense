@@ -8,7 +8,9 @@ const result = (rooms: Record<string, number>): FingerprintResult => ({
         .sort((a, b) => a.deviation - b.deviation),
     receivers: 4,
     estimate: room =>
-        rooms[room] === undefined ? undefined : { x: 1, y: 2, uncertainty: 1, deviation: rooms[room], points: [] },
+        rooms[room] === undefined
+            ? undefined
+            : { x: 1, y: 2, uncertainty: 1, raw: 1, deviation: rooms[room], points: [] },
 });
 
 describe('learned-room', () => {

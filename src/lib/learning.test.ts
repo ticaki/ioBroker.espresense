@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { CALIBRATION_STEP_MS } from './device-calibration';
 import { Learning, parseLearnData, RECORD_MS, summarize, type LearnData, type LearnRoom } from './learning';
 import { placeHouse, readHouse, roomAt, type House } from './house-plan';
 import { testPlan } from './house-plan.test';
@@ -106,8 +107,9 @@ class World {
      * @param place
      * @param seconds
      * @param shift
+     * @param device the device that is there
      */
-    stay(place: string, seconds: number, shift = 0): void {
+    stay(place: string, seconds: number, shift = 0, device = 'phone'): void {
         for (let i = 0; i < seconds; i++) {
             this.time += 1000;
             RECEIVERS.forEach((r, k) => {
@@ -117,7 +119,7 @@ class World {
                 this.tracker.seen(r);
                 const value = PLACES[place][k];
                 if (value !== null) {
-                    this.learning.add('phone', r, { rssi: value + shift + (i % 3) - 1, n: 3, t: this.time }, false);
+                    this.learning.add(device, r, { rssi: value + shift + (i % 3) - 1, n: 3, t: this.time }, false);
                 }
             });
             this.room(); // evaluated all the time, like in the adapter
@@ -158,8 +160,8 @@ class World {
         this.record('bad2', 'Gaeste_Bad', 9, 6);
     }
 
-    room(): string | undefined {
-        return this.learning.decide('phone', this.byDistance)?.room;
+    room(device = 'phone'): string | undefined {
+        return this.learning.decide(device, this.byDistance)?.room;
     }
 }
 
@@ -469,6 +471,53 @@ describe('learning', () => {
         w.learning.followPlan({ moved: true, follow: ([x, y], floor) => ({ point: [x, y + 1], floor }) });
         w.learning.load(parseLearnData(JSON.parse(w.saved!)));
         expect(w.data.points.map(p => p.y)).to.deep.equal(ys);
+    });
+
+    it('the uncertainty is calibrated with the own points, after changes again', async () => {
+        const w = new World();
+        w.learnAll();
+        const learning = w.learning as any;
+        expect(learning.uncertaintyScale).to.equal(1);
+        await learning.calibrate();
+        const scale = learning.uncertaintyScale;
+        expect(scale).to.be.within(0.3, 5);
+        expect(scale).to.not.equal(1);
+        // a new point: calibrated again later, not at once
+        w.record('flur', 'flur', 4, 6);
+        expect(learning.calibration).to.equal('due');
+    });
+
+    it('devices calibrated at one spot: the difference is known, the comparison needs less offset', () => {
+        const w = new World();
+        w.learnAll();
+        w.send('learnEnable', { enabled: true });
+        const calibrate = (device: string, shift: number): void => {
+            for (let step = 0; step < 8; step++) {
+                expect(w.learning.command('learnCalibrate', { device, step })).to.not.have.property('error');
+                // every position a little different
+                w.stay('flur', CALIBRATION_STEP_MS / 1000 + 2, shift + (step % 4) - 1.5, device);
+            }
+        };
+        // the tablet is 14 dB quieter: more than the 10 dB the comparison allows without calibration
+        expect((w.learning as any).liveOf('tab').offsetMax).to.equal(10);
+        calibrate('phone', 0);
+        expect(w.learning.command('learnCalibrate', { device: 'tab', step: 8 })).to.have.property('error');
+        calibrate('tab', -14);
+        const status = w.send('learnGet').calibration;
+        expect(status.reference).to.equal('phone');
+        expect(status.devices.phone).to.deep.include({ offset: 0, failed: false });
+        expect(status.devices.tab.offset).to.be.closeTo(-14, 0.6);
+        expect(status.devices.tab.spread).to.be.within(0.5, 3);
+        expect(status.devices.tab.done).to.have.length(8);
+        w.stay('bad', 40, -14, 'tab');
+        expect(w.room('tab')).to.equal('Gaeste_Bad');
+        // all points come from a calibrated device: little offset left
+        expect((w.learning as any).liveOf('tab').offsetMax).to.be.within(3, 8);
+        // survives a restart, can be removed
+        w.restart();
+        expect(w.send('learnGet').calibration.devices.tab.offset).to.be.closeTo(-14, 0.6);
+        w.learning.command('learnCalibrateReset', { device: 'tab' });
+        expect(w.send('learnGet').calibration.devices.tab).to.equal(undefined);
     });
 
     it('points recorded with the version before the wall model are valid without any change', () => {

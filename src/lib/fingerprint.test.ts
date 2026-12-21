@@ -262,6 +262,11 @@ describe('fingerprint', () => {
         // without the point only the estimated places remain
         expect(at(lying, without).y).to.be.lessThan(8);
         expect(at(lying).uncertainty).to.be.lessThan(at(lying, without).uncertainty);
+        // at the point about half a metre, never below 0.3 m; the calibration scales it
+        expect(at(lying).uncertainty).to.be.within(0.3, 0.8);
+        model.uncertaintyScale = 0;
+        expect(at(lying).uncertainty).to.be.closeTo(0.3, 0.001);
+        model.uncertaintyScale = 1;
         // similar, but not this place
         expect(at(heard([-80, -78, -86, -77, null])).y).to.be.lessThan(8);
     });

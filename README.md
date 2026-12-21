@@ -304,14 +304,31 @@ How it works:
   fewer than 3 receivers are left, the room by distance is used again (after 20 or 60 s).
 - Whether a device is there at all (`not_home`) is still decided by the distances and `max_distance_ioBroker`.
 
-`positionQuality` then is the **expected error in metres** (1 = about one metre, the smallest value); without learned points it
-remains the residual of the fit. A room without receiver only has `rooms.<id>.roomEnum`, `rooms.<id>.devices` and `rooms.<id>.occupancy`,
+`positionQuality` then is the **expected error in metres**: in about two of three cases the device lies within this distance,
+never less than 0.3 m. It is calibrated with your own points: every point is left out once and found with the others, this is
+repeated after every change of the points. A device that fits a learned point fully gets about half a metre. Without learned
+points it remains the residual of the fit. A room without receiver only has `rooms.<id>.roomEnum`, `rooms.<id>.devices` and `rooms.<id>.occupancy`,
 `devices.<id>.roomDistance` is empty there. It can also be the entry room (enter its name). On log level *debug* every position
 is explained with signals, best rooms and the points used.
 
 The points are stored in the files of the instance (`learning/points.json`) and are part of the ioBroker backup. Record points
 again if a receiver was moved or furniture changed a lot. If a node gets a new name, learn its room again; renamed NSPanels are
 taken over automatically.
+
+### Calibrate devices
+
+Every device sends with its own loudness: an iPad may be heard 6 dB quieter than an iPhone at the same place. Without
+calibration the comparison guesses this difference anew every time (up to ±10 dB), which also hides real differences between
+places. Tab *Calibrate devices* measures every device once: put it at one spot and record 8 positions of 25 s each (display up,
+then down, the top edge pointing away from you, to the right, towards you and to the left). Leave the room during each position.
+
+- The spot does not need to be known, but all devices must lie at exactly the same spot (mark it, e.g. on a table in the middle
+  of the flat) and at least 3 receivers must hear it.
+- The first device calibrated is the reference. For every other one the result shows how much louder or quieter it is, and how
+  much it changes with the position (spread).
+- Learned points and current signals of calibrated devices are compared as if they came from the reference. If all points come
+  from calibrated devices, the comparison only allows a small difference for how the device lies (about twice the spread).
+- A single position can be recorded again by tapping its number; *Delete calibration* starts anew.
 
 ### Floor plan from 3D Home
 
@@ -652,6 +669,8 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
+- (ticaki) New tab *Calibrate devices*: every device is measured once at the same spot in 8 positions, learned points of one device then fit the others better
+- (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
 

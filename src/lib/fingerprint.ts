@@ -41,13 +41,21 @@ export type RoomMatch = { room: string; deviation: number };
 export type Estimate = {
     x: number;
     y: number;
-    /** expected deviation in metres */
+    /** expected deviation in metres: calibrated, at least MIN_UNCERTAINTY */
     uncertainty: number;
+    /** the same before calibration and without the lower limit, for calibrating */
+    raw: number;
     /** deviation of the best place in the room */
     deviation: number;
     /** points behind the position, largest share first */
     points: PointMatch[];
 };
+
+/** Estimate before calibration */
+type RawEstimate = Omit<Estimate, 'uncertainty'>;
+
+/** Closer than this the position is never known (m), whatever the signals say. */
+export const MIN_UNCERTAINTY = 0.3;
 
 export type FingerprintResult = {
     /** rooms, best first */
@@ -85,6 +93,10 @@ const SAME_SPOT_DB = 2.5;
 const SAME_SPOT_OFFSET_DB = 4;
 const SAME_SPOT_RECEIVERS = 4;
 const SAME_SPOT_SHARE = 0.85;
+/**
+ * A device that fits a learned point fully lies this close to it (m): points a metre apart hardly fit each other.
+ */
+const SAME_SPOT_RADIUS = 0.4;
 /** Between two points of a room further ones are interpolated at these places. */
 const STEPS = [0.25, 0.5, 0.75];
 /** Points farther apart are not interpolated, in metres. */
@@ -138,6 +150,10 @@ export class FingerprintModel {
     private readonly references: Reference[] = [];
     /** enough points and rooms */
     readonly usable: boolean;
+    /** factor of the uncertainty, found by leaving out each learned point once (see Learning) */
+    uncertaintyScale = 1;
+    /** common offset allowed in the current comparison (dB), smaller for calibrated devices */
+    private offsetMax = OFFSET_MAX_DB;
 
     /**
      * @param points learned points
@@ -287,10 +303,10 @@ export class FingerprintModel {
                 const above = Math.max(value - sign * offset - floor, 0);
                 sum += Math.min((above / SIGMA_DB) ** 2, MAX_DEVIATION ** 2);
             }
-            return sum + (offset / OFFSET_SIGMA_DB) ** 2;
+            return sum + (offset / ((OFFSET_SIGMA_DB * this.offsetMax) / OFFSET_MAX_DB)) ** 2;
         };
         let best = cost(0);
-        for (let offset = 1; offset <= OFFSET_MAX_DB; offset++) {
+        for (let offset = 1; offset <= this.offsetMax; offset++) {
             best = Math.min(best, cost(offset), cost(-offset));
         }
         return { deviation: Math.sqrt((best + PRIOR) / (used + PRIOR)), used };
@@ -301,9 +317,11 @@ export class FingerprintModel {
      *
      * @param signals current signals; receivers that are offline must be missing
      * @param exclude leave out this point (and what is interpolated from it)
+     * @param offsetMax common offset allowed between the device and the points (dB); smaller if both are calibrated
      * @returns undefined if there is not enough to compare
      */
-    match(signals: Signals, exclude?: string): FingerprintResult | undefined {
+    match(signals: Signals, exclude?: string, offsetMax = OFFSET_MAX_DB): FingerprintResult | undefined {
+        this.offsetMax = Math.min(Math.max(Math.round(offsetMax), 1), OFFSET_MAX_DB);
         const live = this.receivers.map(r => {
             const s = signals[r];
             return s === undefined ? undefined : s.heard ? s.rssi : NaN;
@@ -336,7 +354,7 @@ export class FingerprintModel {
         }
         if (!this.places.length) {
             this.floorFirst(rooms, receivers, live);
-            return { rooms, receivers, estimate: room => this.estimate(all, room, receivers) };
+            return { rooms, receivers, estimate: room => this.finish(this.estimate(all, room, receivers)) };
         }
         this.addUp(all, rooms, receivers);
         const spots = this.points
@@ -362,7 +380,7 @@ export class FingerprintModel {
             estimate: room => {
                 const estimate = this.estimate(all, room, receivers);
                 const own = spots.filter(s => s.point.room === room);
-                return estimate && own.length ? this.follow(estimate, own) : estimate;
+                return this.finish(estimate && own.length ? this.follow(estimate, own) : estimate);
             },
         };
     }
@@ -457,14 +475,30 @@ export class FingerprintModel {
     }
 
     /**
+     * Calibrated uncertainty, never below the lower limit.
+     *
+     * @param estimate estimate with the raw uncertainty
+     * @returns the estimate as it is used
+     */
+    private finish(estimate: RawEstimate | undefined): Estimate | undefined {
+        return (
+            estimate && {
+                ...estimate,
+                uncertainty: Math.hypot(estimate.raw * this.uncertaintyScale, MIN_UNCERTAINTY),
+            }
+        );
+    }
+
+    /**
      * Move an estimate towards the points at which the device seems to lie.
      *
      * @param estimate position from all places
      * @param spots points with their match
      * @returns the new position
      */
-    private follow(estimate: Estimate, spots: { point: LearnedPoint; match: number }[]): Estimate {
-        const share = SAME_SPOT_SHARE * Math.max(...spots.map(s => s.match));
+    private follow(estimate: RawEstimate, spots: { point: LearnedPoint; match: number }[]): RawEstimate {
+        const best = Math.min(Math.max(...spots.map(s => s.match)), 1);
+        const share = SAME_SPOT_SHARE * best;
         const total = spots.reduce((sum, s) => sum + s.match ** 2, 0);
         const mean = (value: (p: LearnedPoint) => number): number =>
             spots.reduce((sum, s) => sum + s.match ** 2 * value(s.point), 0) / total;
@@ -479,7 +513,14 @@ export class FingerprintModel {
             ...estimate,
             x: estimate.x + share * (x - estimate.x),
             y: estimate.y + share * (y - estimate.y),
-            uncertainty: Math.sqrt((1 - share) * estimate.uncertainty ** 2 + share * (1 + spread)),
+            // at the point with the probability of its match, else anywhere the places allow
+            raw: Math.sqrt(
+                (1 - best) * estimate.raw ** 2 +
+                    best *
+                        (spread +
+                            ((1 - share) * Math.hypot(x - estimate.x, y - estimate.y)) ** 2 +
+                            SAME_SPOT_RADIUS ** 2),
+            ),
             points: [...shares.values()].sort((a, b) => b.weight - a.weight),
         };
     }
@@ -521,7 +562,7 @@ export class FingerprintModel {
         all: { reference: Reference; deviation: number }[],
         room: string,
         receivers: number,
-    ): Estimate | undefined {
+    ): RawEstimate | undefined {
         const candidates = all.filter(a => a.reference.room === room);
         if (!candidates.length) {
             return undefined;
@@ -556,7 +597,7 @@ export class FingerprintModel {
         return {
             x,
             y,
-            uncertainty: Math.sqrt(spread / sum + 1),
+            raw: Math.sqrt(spread / sum),
             deviation: best,
             points: [...shares.values()].sort((a, b) => b.weight - a.weight),
         };
