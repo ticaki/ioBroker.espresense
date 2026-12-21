@@ -1,6 +1,19 @@
 import type React from 'react';
 import { ConfigGeneric, type ConfigGenericProps, type ConfigGenericState } from '@iobroker/json-config';
-import { Alert, Box, Button, Chip, LinearProgress, Paper, Typography } from '@mui/material';
+import {
+    Alert,
+    Box,
+    Button,
+    Chip,
+    LinearProgress,
+    Paper,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableRow,
+    Typography,
+} from '@mui/material';
 import { ask } from './learn';
 
 /** Part of the answer of learnGet, see calibrationStatus in src/lib/learning.ts */
@@ -8,7 +21,18 @@ interface CalibrationStatus {
     steps: number;
     running?: { device: string; step: number; remaining: number; total: number };
     reference?: string;
-    devices: Record<string, { done: number[]; offset?: number; spread?: number; failed: boolean }>;
+    devices: Record<
+        string,
+        {
+            done: number[];
+            offset?: number;
+            spread?: number;
+            failed: boolean;
+            time?: number;
+            receivers?: number;
+            positions?: { diff: number; heard: number }[];
+        }
+    >;
 }
 
 interface DeviceCalibrationState extends ConfigGenericState {
@@ -182,6 +206,117 @@ export default class DeviceCalibration extends ConfigGeneric<ConfigGenericProps,
         );
     }
 
+    private date(time: number | undefined): string {
+        if (!time) {
+            return '';
+        }
+        const lang = this.props.oContext.systemConfig?.language ?? 'en';
+        return new Date(time).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' });
+    }
+
+    /** After a completed calibration: what came out, per position */
+    private renderSummary(id: string): React.JSX.Element | null {
+        const own = this.state.status?.devices[id];
+        if (!own?.positions) {
+            return null;
+        }
+        return (
+            <Box
+                sx={{ mt: 2 }}
+                data-testid="calibrate-summary"
+            >
+                <Typography sx={{ fontWeight: 600 }}>{this.getText('dcSummary')}</Typography>
+                <Typography
+                    variant="body2"
+                    sx={{ my: 0.5 }}
+                >
+                    {this.tr('dcSummaryText', {
+                        time: this.date(own.time),
+                        receivers: own.receivers ?? '?',
+                        spread: this.db(own.spread),
+                    })}
+                </Typography>
+                <Table size="small">
+                    <TableHead>
+                        <TableRow>
+                            <TableCell>{this.getText('dcPosition')}</TableCell>
+                            <TableCell>{this.getText('dcPositionText')}</TableCell>
+                            <TableCell align="right">{this.getText('dcPositionDiff')}</TableCell>
+                            <TableCell align="right">{this.getText('dcPositionHeard')}</TableCell>
+                        </TableRow>
+                    </TableHead>
+                    <TableBody>
+                        {own.positions.map((p, i) => (
+                            <TableRow key={i}>
+                                <TableCell>{i + 1}</TableCell>
+                                <TableCell>{this.position(i)}</TableCell>
+                                <TableCell align="right">{`${this.db(p.diff, true)} dB`}</TableCell>
+                                <TableCell align="right">{`${p.heard} / ${own.receivers ?? '?'}`}</TableCell>
+                            </TableRow>
+                        ))}
+                    </TableBody>
+                </Table>
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ mt: 0.5 }}
+                >
+                    {this.getText('dcSummaryHint')}
+                </Typography>
+            </Box>
+        );
+    }
+
+    /** All devices with a completed calibration */
+    private renderOverview(): React.JSX.Element | null {
+        const { status } = this.state;
+        const done = Object.entries(status?.devices ?? {}).filter(([, d]) => d.positions);
+        if (!done.length) {
+            return null;
+        }
+        return (
+            <Box
+                sx={{ mt: 3 }}
+                data-testid="calibrate-overview"
+            >
+                <Typography sx={{ fontWeight: 600 }}>{this.getText('dcOverview')}</Typography>
+                <Table size="small">
+                    <TableHead>
+                        <TableRow>
+                            <TableCell>{this.getText('dcDevice')}</TableCell>
+                            <TableCell align="right">{this.getText('dcOffsetShort')}</TableCell>
+                            <TableCell align="right">{this.getText('dcSpreadShort')}</TableCell>
+                            <TableCell align="right">{this.getText('dcReceivers')}</TableCell>
+                            <TableCell>{this.getText('dcTime')}</TableCell>
+                        </TableRow>
+                    </TableHead>
+                    <TableBody>
+                        {done.map(([id, d]) => (
+                            <TableRow
+                                key={id}
+                                hover
+                                onClick={() => !status?.running && this.setState({ device: id })}
+                                sx={{ cursor: 'pointer' }}
+                            >
+                                <TableCell>{this.deviceName(id)}</TableCell>
+                                <TableCell align="right">
+                                    {status?.reference === id
+                                        ? this.getText('dcIsReference')
+                                        : d.offset === undefined
+                                          ? '–'
+                                          : `${this.db(d.offset, true)} dB`}
+                                </TableCell>
+                                <TableCell align="right">{`${this.db(d.spread)} dB`}</TableCell>
+                                <TableCell align="right">{d.receivers ?? '–'}</TableCell>
+                                <TableCell>{this.date(d.time)}</TableCell>
+                            </TableRow>
+                        ))}
+                    </TableBody>
+                </Table>
+            </Box>
+        );
+    }
+
     renderItem(): React.JSX.Element {
         const { devices, device, status, busy, error } = this.state;
         const steps = status?.steps ?? 8;
@@ -276,6 +411,7 @@ export default class DeviceCalibration extends ConfigGeneric<ConfigGenericProps,
                             )
                         )}
                         {this.renderResult(device)}
+                        {this.renderSummary(device)}
                         {done.size > 0 && !running && (
                             <Button
                                 size="small"
@@ -289,28 +425,31 @@ export default class DeviceCalibration extends ConfigGeneric<ConfigGenericProps,
                         )}
                     </Paper>
                 )}
-                {others.length > 0 && (
+                {this.renderOverview()}
+                {others.some(id => !status?.devices[id].positions) && (
                     <>
-                        <Typography sx={{ fontWeight: 600, mt: 2 }}>{this.getText('dcCalibrated')}</Typography>
-                        {others.map(id => (
-                            <Box
-                                key={id}
-                                sx={{ my: 1 }}
-                            >
-                                <Typography variant="body2">{this.deviceName(id)}</Typography>
-                                {this.renderResult(id) ?? (
-                                    <Typography
-                                        variant="body2"
-                                        color="text.secondary"
-                                    >
-                                        {this.tr('dcPartly', {
-                                            n: status?.devices[id].done.length ?? 0,
-                                            total: steps,
-                                        })}
-                                    </Typography>
-                                )}
-                            </Box>
-                        ))}
+                        <Typography sx={{ fontWeight: 600, mt: 2 }}>{this.getText('dcStarted')}</Typography>
+                        {others
+                            .filter(id => !status?.devices[id].positions)
+                            .map(id => (
+                                <Box
+                                    key={id}
+                                    sx={{ my: 1 }}
+                                >
+                                    <Typography variant="body2">{this.deviceName(id)}</Typography>
+                                    {this.renderResult(id) ?? (
+                                        <Typography
+                                            variant="body2"
+                                            color="text.secondary"
+                                        >
+                                            {this.tr('dcPartly', {
+                                                n: status?.devices[id].done.length ?? 0,
+                                                total: steps,
+                                            })}
+                                        </Typography>
+                                    )}
+                                </Box>
+                            ))}
                     </>
                 )}
             </Box>

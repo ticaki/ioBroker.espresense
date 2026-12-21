@@ -26,6 +26,7 @@ __export(learning_exports, {
 module.exports = __toCommonJS(learning_exports);
 var import_fingerprint = require("./fingerprint");
 var import_device_calibration = require("./device-calibration");
+var import_extrapolate = require("./extrapolate");
 var import_wall_model = require("./wall-model");
 var import_house_plan = require("./house-plan");
 var import_learned_room = require("./learned-room");
@@ -56,6 +57,18 @@ const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 const coordinate = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e3 ? Math.round(v * 100) / 100 : void 0;
 const text = (v) => typeof v === "string" ? v.trim().slice(0, 100) : "";
 const round1 = (v) => Math.round(v * 10) / 10;
+function positionsOf(steps, signature) {
+  return steps.map((step) => {
+    const diffs = Object.entries(signature).flatMap(([r, mean]) => {
+      const s = step == null ? void 0 : step[r];
+      return (s == null ? void 0 : s.heard) ? [s.rssi - mean] : [];
+    });
+    return {
+      diff: diffs.length ? round1(diffs.reduce((a, b) => a + b, 0) / diffs.length) : 0,
+      heard: diffs.length
+    };
+  });
+}
 function shifted(signals, db) {
   if (!db) {
     return signals;
@@ -198,6 +211,8 @@ class Learning {
   /** there is a floor without learned points: receivers that appear there change the model */
   openFloor = false;
   recording;
+  /** models with the points of other devices converted for one device, see extrapolate.ts */
+  models = /* @__PURE__ */ new Map();
   /** factor of the uncertainty, see calibrate() */
   uncertaintyScale = 1;
   calibration = "idle";
@@ -314,7 +329,7 @@ class Learning {
     const live = this.liveOf(device);
     const state = room.update(
       byDistance,
-      this.model.match(live.signals, void 0, live.offsetMax),
+      this.modelFor(device).match(live.signals, void 0, live.offsetMax),
       this.host.now()
     );
     const planRoom = state.estimate && this.planRoomOf(state.room);
@@ -343,7 +358,7 @@ class Learning {
     var _a, _b, _c;
     const signals = this.tracker.signals(device);
     const live = this.liveOf(device);
-    const result = this.model.match(live.signals, void 0, live.offsetMax);
+    const result = this.modelFor(device).match(live.signals, void 0, live.offsetMax);
     const heard = Object.entries(signals).map(([r, s]) => `${r} ${s.heard ? Math.round(s.rssi) : "not heard"}`);
     const rooms = result == null ? void 0 : result.rooms.slice(0, 3).map((r) => `${r.room} ${r.deviation.toFixed(2)}`);
     const points = (_a = state.estimate) == null ? void 0 : _a.points.slice(0, 4).map(
@@ -484,6 +499,26 @@ class Learning {
     });
   }
   /**
+   * Model for comparing the signals of a device: where it recorded a point at the place of a point of another device,
+   * the other points of that device are converted for it.
+   *
+   * @param device cleaned device id
+   * @returns the model
+   */
+  modelFor(device) {
+    let model = this.models.get(device);
+    if (!model) {
+      const { points, converted } = (0, import_extrapolate.pointsFor)(this.groupedPoints, device);
+      model = converted ? this.createModel(points) : this.model;
+      model.uncertaintyScale = this.uncertaintyScale;
+      if (converted) {
+        this.host.log.debug(`Learned points for ${device}: ${converted} converted from other devices`);
+      }
+      this.models.set(device, model);
+    }
+    return model;
+  }
+  /**
    * How much louder each calibrated device is than the first one calibrated. All points and current signals are
    * compared as if they came from that one.
    *
@@ -565,6 +600,7 @@ class Learning {
   rebuild() {
     this.model = this.createModel(this.groupedPoints);
     this.model.uncertaintyScale = this.uncertaintyScale;
+    this.models.clear();
     this.rooms.clear();
     if (this.ready) {
       this.calibrateLater();
@@ -621,6 +657,9 @@ class Learning {
       );
       this.uncertaintyScale = scale;
       this.model.uncertaintyScale = scale;
+      for (const model of this.models.values()) {
+        model.uncertaintyScale = scale;
+      }
       this.revision++;
     }
   }
@@ -1002,7 +1041,7 @@ class Learning {
     const byDistance = this.host.roomByDistance(device);
     const state = this.evaluate(device, byDistance);
     const live = this.liveOf(device);
-    const result = this.model.match(live.signals, void 0, live.offsetMax);
+    const result = this.modelFor(device).match(live.signals, void 0, live.offsetMax);
     return {
       byDistance,
       room: state.learned ? state.room : byDistance,
@@ -1265,7 +1304,11 @@ class Learning {
             done: c.steps.flatMap((s, i) => s ? [i] : []),
             offset: offsets.get(device),
             spread: c.spread,
-            failed: c.steps.every((s) => s) && !c.signature
+            failed: c.steps.every((s) => s) && !c.signature,
+            time: c.time,
+            receivers: c.signature ? Object.keys(c.signature).length : void 0,
+            // per position: how much louder than the mean of all positions, and how many receivers heard it
+            positions: c.signature && positionsOf(c.steps, c.signature)
           }
         ])
       )

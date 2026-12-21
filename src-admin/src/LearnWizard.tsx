@@ -41,7 +41,7 @@ import {
 /** What the wizard shows on the plan */
 export type LearnCanvas = Pick<
     FloorplanCanvasProps,
-    'marker' | 'onMoveMarker' | 'onMovePoint' | 'live' | 'locked' | 'suggestions'
+    'marker' | 'onMoveMarker' | 'onMovePoint' | 'live' | 'locked' | 'suggestions' | 'basePlaces'
 >;
 
 interface LearnWizardProps {
@@ -660,6 +660,28 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const moved = !!fixed && !!marker && (marker.x !== fixed.x || marker.y !== fixed.y);
     const fixedId = repeat?.id ?? pending?.id;
     React.useEffect(() => setMarker(undefined), [fixedId, props.floor]);
+    // points of the other devices: recorded at exactly such a place, the point is a base (see src/lib/extrapolate.ts)
+    const samePlace = (a: { x: number; y: number }, b: { x: number; y: number }): boolean =>
+        Math.abs(a.x - b.x) < 0.011 && Math.abs(a.y - b.y) < 0.011;
+    const colors = deviceColors(status.points);
+    const nameOfDevice = (id: string): string => props.devices.find(d => d.id === id)?.name ?? id;
+    const basePlaces = changeable
+        ? status.points
+              .filter(
+                  p =>
+                      p.device !== counted &&
+                      (p.floor ?? props.floor) === props.floor &&
+                      !status.points.some(o => o.device === counted && samePlace(o, p)),
+              )
+              .map(p => ({
+                  id: p.id,
+                  x: p.x,
+                  y: p.y,
+                  color: colors.get(p.device) ?? '#757575',
+                  label: `${props.roomName(p.room)} · ${nameOfDevice(p.device)}`,
+              }))
+        : [];
+    const basePlace = place && status.points.find(p => p.device !== counted && samePlace(p, place));
     // the plan shows the floor of the room that comes next, or where something is being recorded
     const next = chosen ?? nextRoom(status, undefined, counted);
     const goal = fixed ? fixed.floor : status.rooms.find(r => r.id === next)?.floor;
@@ -814,7 +836,28 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                 onMoveMarker: changeable ? (x, y) => setMarker({ x, y }) : undefined,
                 onMovePoint: fixed || props.busy ? undefined : movePoint,
                 suggestions: fixed || complete || plan?.floor !== props.floor ? undefined : plan?.places,
+                basePlaces,
             })}
+            {basePlace ? (
+                <Alert
+                    severity="info"
+                    sx={{ mt: 1 }}
+                    data-testid="learn-base"
+                >
+                    {t(fixed ? 'flBaseRecorded' : 'flBase', { device: nameOfDevice(basePlace.device) })}
+                </Alert>
+            ) : (
+                basePlaces.length > 0 &&
+                !marker && (
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{ mt: 1 }}
+                    >
+                        {t('flBaseHint')}
+                    </Typography>
+                )
+            )}
             {foreign && (
                 <Alert
                     severity="warning"

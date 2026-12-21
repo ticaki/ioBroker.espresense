@@ -18,7 +18,7 @@ const SIZE = 16;
 export default function PlanLegend(props: {
     canvas: Pick<
         FloorplanCanvasProps,
-        'points' | 'nodes' | 'devices' | 'live' | 'marker' | 'onMoveMarker' | 'suggestions' | 'house'
+        'points' | 'nodes' | 'devices' | 'live' | 'marker' | 'onMoveMarker' | 'suggestions' | 'house' | 'basePlaces'
     >;
     t: Translate;
 }): React.JSX.Element {
@@ -153,6 +153,25 @@ export default function PlanLegend(props: {
                 />,
             ),
             t('lgSuggestion'),
+        ]);
+    }
+    // one entry per device, in its colour
+    for (const [color, label] of new Map(
+        (canvas.basePlaces ?? []).map(b => [b.color, b.label.split(' · ').pop() ?? '']),
+    )) {
+        entries.push([
+            `base_${color}`,
+            symbol(
+                <path
+                    d="M0 -6L6 0L0 6L-6 0Z"
+                    fill={color}
+                    fillOpacity={0.12}
+                    stroke={color}
+                    strokeWidth={1.4}
+                    strokeDasharray="3 2"
+                />,
+            ),
+            t('lgBase', { device: label }),
         ]);
     }
     if (canvas.house?.openings.some(o => o.kind === 'door')) {

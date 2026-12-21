@@ -122,7 +122,7 @@ class World {
                     this.learning.add(device, r, { rssi: value + shift + (i % 3) - 1, n: 3, t: this.time }, false);
                 }
             });
-            this.room(); // evaluated all the time, like in the adapter
+            this.room(device); // evaluated all the time, like in the adapter
             for (const timer of this.timers.splice(0)) {
                 if (timer.at <= this.time) {
                     timer.run();
@@ -485,6 +485,30 @@ describe('learning', () => {
         // a new point: calibrated again later, not at once
         w.record('flur', 'flur', 4, 6);
         expect(learning.calibration).to.equal('due');
+    });
+
+    it('a base: the points of the other device are converted, a real measurement wins', () => {
+        const w = new World();
+        w.learnAll();
+        w.send('learnEnable', { enabled: true });
+        // the tablet at exactly the place of the phone's point in the hall, quieter and different per receiver
+        const tab = (command: string, message: object = {}): any =>
+            w.learning.command(command, { device: 'tab', ...message });
+        expect(tab('learnStart', { room: 'flur', x: 5, y: 5 })).to.not.have.property('error');
+        w.stay('flur', RECORD_MS / 1000 + 2, -6, 'tab');
+        expect(tab('learnAccept')).to.not.have.property('error');
+        const learning = w.learning as any;
+        const ids: string[] = learning.modelFor('tab').points.map((p: { id: string }) => p.id);
+        // 6 points of the phone converted, the one at the base is replaced by the real one
+        expect(ids.filter(id => id.endsWith('~tab'))).to.have.length(6);
+        expect(ids.filter(id => !id.includes('~'))).to.have.length(1);
+        // the phone sees the tablet's point converted as well, but has its own at the same place
+        expect(learning.modelFor('phone').points.some((p: { id: string }) => p.id.includes('~'))).to.equal(false);
+        w.stay('kueche', 40, -6, 'tab');
+        expect(w.room('tab')).to.equal('kueche');
+        // changing the room takes a while
+        w.stay('bad', 90, -6, 'tab');
+        expect(w.room('tab')).to.equal('Gaeste_Bad');
     });
 
     it('devices calibrated at one spot: the difference is known, the comparison needs less offset', () => {

@@ -58,6 +58,8 @@ export interface FloorplanCanvasProps {
     onMoveHouse?: (dx: number, dy: number, start: boolean) => void;
     /** good places for the next points */
     suggestions?: [number, number][];
+    /** points of other devices: a tap puts the marker exactly there, a recording there is a base (see extrapolate.ts) */
+    basePlaces?: { id: string; x: number; y: number; color: string; label: string }[];
     /** nodes, devices and sketch cannot be touched, a tap sets the marker */
     locked?: boolean;
     /** place of the next recording */
@@ -971,6 +973,36 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         );
     });
 
+    const basePlaceEls = (props.basePlaces ?? []).map(p => {
+        const [x, y] = toScreen(p.x, p.y);
+        const on = !!props.marker && Math.abs(props.marker.x - p.x) < 0.011 && Math.abs(props.marker.y - p.y) < 0.011;
+        const r = on ? 11 : 9;
+        return (
+            <g
+                key={`bp_${p.id}`}
+                data-base={p.id}
+                style={{ cursor: props.onMoveMarker ? 'pointer' : 'default' }}
+                pointerEvents={props.onMoveMarker ? undefined : 'none'}
+                onPointerDown={e => {
+                    if (e.button === 0 && props.onMoveMarker) {
+                        e.stopPropagation();
+                        props.onMoveMarker(p.x, p.y);
+                    }
+                }}
+            >
+                <title>{p.label}</title>
+                <path
+                    d={`M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`}
+                    fill={p.color}
+                    fillOpacity={on ? 0.35 : 0.12}
+                    stroke={p.color}
+                    strokeWidth={on ? 2.5 : 1.5}
+                    strokeDasharray={on ? undefined : '3 2'}
+                />
+            </g>
+        );
+    });
+
     // ---- learned points and the place of the next recording ----
     const pointEls = (props.points ?? []).map(p => {
         const held = interaction?.kind === 'point' && interaction.id === p.id ? interaction : undefined;
@@ -1322,6 +1354,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 </g>
                 {!onChangeSketch && !props.onMoveHouse && pointEls}
                 {suggestionEls}
+                {basePlaceEls}
                 {liveEl}
                 {markerEl}
                 {tapeEls}
