@@ -171,18 +171,18 @@ describe('learning', () => {
         w.tracker.setOnline('flur', false);
         w.send('learnRoomSave', { id: 'schlafen', name: 'Schlafzimmer' });
         w.send('learnStart', { room: 'schlafen', x: 1.234, y: 2 });
-        w.stay('schlafen', 30);
+        w.stay('schlafen', 15);
         const running = w.send('learnGet').recording;
-        expect(running).to.include({ room: 'schlafen', x: 1.23, y: 2, remaining: 30, total: 60 });
-        expect(running.reports).to.include({ schlafen: 30, kueche: 0 });
+        expect(running).to.include({ room: 'schlafen', x: 1.23, y: 2, remaining: 15, total: 30 });
+        expect(running.reports).to.include({ schlafen: 15, kueche: 0 });
         // the place is fixed from the start on
         expect(w.send('learnStart', { room: 'schlafen', x: 5, y: 5 }).error).to.equal('learnError_busy');
-        w.stay('schlafen', 32);
+        w.stay('schlafen', 17);
         const { pending, recording } = w.send('learnGet');
         expect(recording).to.equal(undefined);
         expect(pending.signals).to.deep.equal({
             kueche: { heard: false },
-            schlafen: { heard: true, rssi: -55, sd: 0.8, n: 180 },
+            schlafen: { heard: true, rssi: -55, sd: 0.8, n: 90 },
             wohnen: { heard: false },
         });
         expect(pending.quality).to.equal('few');

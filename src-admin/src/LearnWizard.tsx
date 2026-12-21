@@ -511,7 +511,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                     severity="info"
                     sx={{ mt: 1 }}
                 >
-                    {t('flEffort', { total, minutes: Math.ceil((total - done) * 1.5) })}
+                    {t('flEffort', { total, minutes: Math.ceil(total - done) })}
                 </Alert>
             )}
             <Typography

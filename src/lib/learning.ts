@@ -34,7 +34,8 @@ import { NOT_HOME } from './room-assignment';
 import { weightedVariance } from './rssi-filter';
 import type { SignalReport, SignalTracker } from './signal-tracker';
 
-export const RECORD_MS = 60_000;
+/** Duration of a recording: the mean of a lying device is exact to a few tenths of a dB after 30 s already */
+export const RECORD_MS = 30_000;
 const MAX_POINTS = 500;
 const MAX_ROOMS = 100;
 const MAX_TARGET = 20;
