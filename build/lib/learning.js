@@ -25,7 +25,6 @@ __export(learning_exports, {
 });
 module.exports = __toCommonJS(learning_exports);
 var import_fingerprint = require("./fingerprint");
-var import_device_calibration = require("./device-calibration");
 var import_extrapolate = require("./extrapolate");
 var import_wall_model = require("./wall-model");
 var import_house_plan = require("./house-plan");
@@ -57,26 +56,6 @@ const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
 const coordinate = (v) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 1e3 ? Math.round(v * 100) / 100 : void 0;
 const text = (v) => typeof v === "string" ? v.trim().slice(0, 100) : "";
 const round1 = (v) => Math.round(v * 10) / 10;
-function positionsOf(steps, signature) {
-  return steps.map((step) => {
-    const diffs = Object.entries(signature).flatMap(([r, mean]) => {
-      const s = step == null ? void 0 : step[r];
-      return (s == null ? void 0 : s.heard) ? [s.rssi - mean] : [];
-    });
-    return {
-      diff: diffs.length ? round1(diffs.reduce((a, b) => a + b, 0) / diffs.length) : 0,
-      heard: diffs.length
-    };
-  });
-}
-function shifted(signals, db) {
-  if (!db) {
-    return signals;
-  }
-  return Object.fromEntries(
-    Object.entries(signals).map(([r, s]) => [r, s.heard ? { ...s, rssi: round1(s.rssi + db) } : s])
-  );
-}
 const SIZES = ["small", "medium", "large"];
 const STEPS = ["prepare", "rooms", "record", "check", "enable"];
 const emptyData = () => ({ version: 1, enabled: false, rooms: [], points: [] });
@@ -151,10 +130,6 @@ function parseLearnData(raw) {
       };
     }
   }
-  const calibrations = (0, import_device_calibration.parseCalibrations)(raw.calibrations);
-  if (Object.keys(calibrations).length) {
-    data.calibrations = calibrations;
-  }
   return data;
 }
 function floorIn(v) {
@@ -220,8 +195,6 @@ class Learning {
   waitingFollow;
   rooms = /* @__PURE__ */ new Map();
   watched;
-  /** one position of the calibration of a device in progress */
-  calibrating;
   revision = 1;
   ready = false;
   /** rooms of the floor plan for the admin, valid for one revision */
@@ -282,8 +255,8 @@ class Learning {
    * @returns true if they are
    */
   wants(device) {
-    var _a, _b, _c;
-    return this.active || ((_a = this.recording) == null ? void 0 : _a.device) === device || ((_b = this.calibrating) == null ? void 0 : _b.device) === device || ((_c = this.watched) == null ? void 0 : _c.device) === device && this.host.now() < this.watched.until;
+    var _a, _b;
+    return this.active || ((_a = this.recording) == null ? void 0 : _a.device) === device || ((_b = this.watched) == null ? void 0 : _b.device) === device && this.host.now() < this.watched.until;
   }
   /**
    * Report of a receiver, before anything is merged or smoothed by the adapter.
@@ -301,10 +274,6 @@ class Learning {
     const recording = this.recording;
     if ((recording == null ? void 0 : recording.device) === device && report.t >= recording.start && report.t <= recording.end && recording.samples.length < MAX_SAMPLES) {
       recording.samples.push({ ...report, receiver });
-    }
-    const calibrating = this.calibrating;
-    if ((calibrating == null ? void 0 : calibrating.device) === device && report.t >= calibrating.start && report.t <= calibrating.end && calibrating.samples.length < MAX_SAMPLES) {
-      calibrating.samples.push({ ...report, receiver });
     }
   }
   /**
@@ -326,10 +295,9 @@ class Learning {
       room = new import_learned_room.LearnedRoom(this.options);
       this.rooms.set(device, room);
     }
-    const live = this.liveOf(device);
     const state = room.update(
       byDistance,
-      this.modelFor(device).match(live.signals, void 0, live.offsetMax),
+      this.modelFor(device).match(this.tracker.signals(device)),
       this.host.now()
     );
     const planRoom = state.estimate && this.planRoomOf(state.room);
@@ -357,8 +325,7 @@ class Learning {
   explain(device, state) {
     var _a, _b, _c;
     const signals = this.tracker.signals(device);
-    const live = this.liveOf(device);
-    const result = this.modelFor(device).match(live.signals, void 0, live.offsetMax);
+    const result = this.modelFor(device).match(this.tracker.signals(device));
     const heard = Object.entries(signals).map(([r, s]) => `${r} ${s.heard ? Math.round(s.rssi) : "not heard"}`);
     const rooms = result == null ? void 0 : result.rooms.slice(0, 3).map((r) => `${r.room} ${r.deviation.toFixed(2)}`);
     const points = (_a = state.estimate) == null ? void 0 : _a.points.slice(0, 4).map(
@@ -446,10 +413,6 @@ class Learning {
       error = this.deleteRoom(msg);
     } else if (command === "learnStart") {
       error = this.start(msg);
-    } else if (command === "learnCalibrate") {
-      error = this.calibrateStep(msg);
-    } else if (command === "learnCalibrateReset") {
-      error = this.resetCalibration(msg);
     } else if (command === "learnCancel") {
       this.cancel();
     } else if (command === "learnAccept") {
@@ -488,15 +451,7 @@ class Learning {
   }
   /** Points with the room that stands for all with the same ioBroker room; the stored ones are not changed. */
   get groupedPoints() {
-    const offsets = this.deviceOffsets();
-    return this.data.points.map((p) => {
-      var _a;
-      return {
-        ...this.onFloor(p),
-        room: this.canonical(p.room),
-        signals: shifted(p.signals, -((_a = offsets.get(p.device)) != null ? _a : 0))
-      };
-    });
+    return this.data.points.map((p) => ({ ...this.onFloor(p), room: this.canonical(p.room) }));
   }
   /**
    * Model for comparing the signals of a device: where it recorded a point at the place of a point of another device,
@@ -517,46 +472,6 @@ class Learning {
       this.models.set(device, model);
     }
     return model;
-  }
-  /**
-   * How much louder each calibrated device is than the first one calibrated. All points and current signals are
-   * compared as if they came from that one.
-   *
-   * @returns dB per device; calibrated devices only
-   */
-  deviceOffsets() {
-    var _a, _b;
-    const calibrated = Object.entries((_a = this.data.calibrations) != null ? _a : {}).filter(([, c]) => c.signature).sort(([, a], [, b]) => {
-      var _a2, _b2;
-      return ((_a2 = a.time) != null ? _a2 : 0) - ((_b2 = b.time) != null ? _b2 : 0);
-    });
-    const offsets = /* @__PURE__ */ new Map();
-    const reference = (_b = calibrated[0]) == null ? void 0 : _b[1].signature;
-    for (const [device, c] of calibrated) {
-      const offset = reference && c.signature ? (0, import_device_calibration.offsetBetween)(c.signature, reference) : void 0;
-      if (offset !== void 0) {
-        offsets.set(device, offset);
-      }
-    }
-    return offsets;
-  }
-  /**
-   * Current signals of a device as if they came from the reference device, and the offset still allowed.
-   *
-   * @param device cleaned device id
-   * @returns the signals and the offset allowed in the comparison (dB)
-   */
-  liveOf(device) {
-    var _a, _b;
-    const signals = this.tracker.signals(device);
-    const offsets = this.deviceOffsets();
-    const own = offsets.get(device);
-    const spread = (_b = (_a = this.data.calibrations) == null ? void 0 : _a[device]) == null ? void 0 : _b.spread;
-    const known = own !== void 0 && spread !== void 0 && this.data.points.every((p) => offsets.has(p.device));
-    return {
-      signals: shifted(signals, -(own != null ? own : 0)),
-      offsetMax: known ? Math.min(Math.max(Math.ceil(2 * spread + 2), 3), 10) : 10
-    };
   }
   /**
    * Floor of a receiver or learned room.
@@ -1032,7 +947,6 @@ class Learning {
         };
       }),
       live: device && msg.live === true ? this.live(device) : void 0,
-      calibration: this.calibrationStatus(now),
       planRooms: this.planRooms()
     };
   }
@@ -1040,8 +954,7 @@ class Learning {
     var _a;
     const byDistance = this.host.roomByDistance(device);
     const state = this.evaluate(device, byDistance);
-    const live = this.liveOf(device);
-    const result = this.modelFor(device).match(live.signals, void 0, live.offsetMax);
+    const result = this.modelFor(device).match(this.tracker.signals(device));
     return {
       byDistance,
       room: state.learned ? state.room : byDistance,
@@ -1253,7 +1166,7 @@ class Learning {
   }
   // ---------------------------------------------------------------- recording
   start(msg) {
-    if (this.recording || this.calibrating) {
+    if (this.recording) {
       return "busy";
     }
     const device = text(msg.device);
@@ -1283,102 +1196,7 @@ class Learning {
     this.host.later(() => this.finish(recording), RECORD_MS + 1500);
     return void 0;
   }
-  calibrationStatus(now) {
-    var _a, _b;
-    const offsets = this.deviceOffsets();
-    const { calibrating } = this;
-    const reference = (_a = [...offsets.entries()].find(([, o]) => o === 0)) == null ? void 0 : _a[0];
-    return {
-      steps: import_device_calibration.CALIBRATION_STEPS,
-      running: calibrating && {
-        device: calibrating.device,
-        step: calibrating.step,
-        remaining: Math.max(Math.ceil((calibrating.end - now) / 1e3), 0),
-        total: import_device_calibration.CALIBRATION_STEP_MS / 1e3
-      },
-      reference,
-      devices: Object.fromEntries(
-        Object.entries((_b = this.data.calibrations) != null ? _b : {}).map(([device, c]) => [
-          device,
-          {
-            done: c.steps.flatMap((s, i) => s ? [i] : []),
-            offset: offsets.get(device),
-            spread: c.spread,
-            failed: c.steps.every((s) => s) && !c.signature,
-            time: c.time,
-            receivers: c.signature ? Object.keys(c.signature).length : void 0,
-            // per position: how much louder than the mean of all positions, and how many receivers heard it
-            positions: c.signature && positionsOf(c.steps, c.signature)
-          }
-        ])
-      )
-    };
-  }
-  /**
-   * Record one position of the calibration of a device.
-   *
-   * @param msg device and step (0 to 7)
-   * @returns an error
-   */
-  calibrateStep(msg) {
-    if (this.recording || this.calibrating) {
-      return "busy";
-    }
-    const device = text(msg.device);
-    const step = Number(msg.step);
-    if (!device) {
-      return "noDevice";
-    }
-    if (!Number.isInteger(step) || step < 0 || step >= import_device_calibration.CALIBRATION_STEPS) {
-      return "invalid";
-    }
-    const start = this.host.now();
-    const calibrating = { device, step, start, end: start + import_device_calibration.CALIBRATION_STEP_MS, samples: [] };
-    this.calibrating = calibrating;
-    this.revision++;
-    this.host.log.debug(`Calibrating ${device}: position ${step + 1} of ${import_device_calibration.CALIBRATION_STEPS} started`);
-    this.host.later(() => this.finishCalibrationStep(calibrating), import_device_calibration.CALIBRATION_STEP_MS + 1500);
-    return void 0;
-  }
-  finishCalibrationStep(calibrating) {
-    var _a, _b, _c, _d;
-    if (this.calibrating !== calibrating) {
-      return;
-    }
-    this.calibrating = void 0;
-    const { device, step, start, end, samples } = calibrating;
-    const working = this.tracker.receiverIds.filter((r) => this.tracker.onlineSince(r, start));
-    const { signals } = summarize(samples, start, end, working);
-    const calibrations = (_b = (_a = this.data).calibrations) != null ? _b : _a.calibrations = {};
-    const before = (_d = (_c = calibrations[device]) == null ? void 0 : _c.steps) != null ? _d : Array.from({ length: import_device_calibration.CALIBRATION_STEPS }, () => null);
-    const steps = before.map((s, i) => i === step ? signals : s);
-    calibrations[device] = { steps, time: end, ...(0, import_device_calibration.summary)(steps) };
-    const done = calibrations[device];
-    if (steps.every((s) => s)) {
-      const offset = this.deviceOffsets().get(device);
-      this.host.log.info(
-        done.signature ? `Device ${device} calibrated: ${offset === void 0 ? "no common receivers with the reference device" : `${offset > 0 ? "+" : ""}${offset} dB compared with the reference device`}, spread ${done.spread} dB over the positions` : `Device ${device} could not be calibrated: heard by fewer than 3 receivers in most positions`
-      );
-    }
-    this.store();
-    this.host.changed();
-  }
-  resetCalibration(msg) {
-    var _a, _b;
-    const device = text(msg.device);
-    if (!device || !((_a = this.data.calibrations) == null ? void 0 : _a[device])) {
-      return "invalid";
-    }
-    if (((_b = this.calibrating) == null ? void 0 : _b.device) === device) {
-      this.calibrating = void 0;
-    }
-    delete this.data.calibrations[device];
-    this.store();
-    this.host.changed();
-    return void 0;
-  }
   cancel() {
-    this.calibrating = void 0;
     this.recording = void 0;
     this.data.recording = void 0;
     this.store(false);
@@ -1443,7 +1261,7 @@ class Learning {
     const places = this.host.house() && !this.host.houseOptions().onlyPoints;
     if (places && this.data.rooms.some((r) => this.planRoomOf(r.id)) && check.points.length) {
       const other = await this.checkVariant(!walls);
-      const summary2 = (c) => {
+      const summary = (c) => {
         const checked = c.points.filter((p) => p.found !== void 0);
         return {
           right: checked.filter((p) => p.found === p.room).length,
@@ -1452,8 +1270,8 @@ class Learning {
         };
       };
       check.plan = {
-        walls: summary2(walls ? check : other),
-        noWalls: summary2(walls ? other : check)
+        walls: summary(walls ? check : other),
+        noWalls: summary(walls ? other : check)
       };
     }
     return { check };

@@ -109,8 +109,6 @@ class FingerprintModel {
   usable;
   /** factor of the uncertainty, found by leaving out each learned point once (see Learning) */
   uncertaintyScale = 1;
-  /** common offset allowed in the current comparison (dB), smaller for calibrated devices */
-  offsetMax = OFFSET_MAX_DB;
   fromPlace(place) {
     const expected = this.receivers.map((r) => place.expected[r]);
     const near = this.points.filter((p) => p.room === place.room).map((p) => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)]).sort((a, b) => b[1] - a[1]).slice(0, 2);
@@ -201,10 +199,10 @@ class FingerprintModel {
         const above = Math.max(value - sign * offset - floor, 0);
         sum += Math.min((above / SIGMA_DB) ** 2, MAX_DEVIATION ** 2);
       }
-      return sum + (offset / (OFFSET_SIGMA_DB * this.offsetMax / OFFSET_MAX_DB)) ** 2;
+      return sum + (offset / OFFSET_SIGMA_DB) ** 2;
     };
     let best = cost(0);
-    for (let offset = 1; offset <= this.offsetMax; offset++) {
+    for (let offset = 1; offset <= OFFSET_MAX_DB; offset++) {
       best = Math.min(best, cost(offset), cost(-offset));
     }
     return { deviation: Math.sqrt((best + PRIOR) / (used + PRIOR)), used };
@@ -214,11 +212,9 @@ class FingerprintModel {
    *
    * @param signals current signals; receivers that are offline must be missing
    * @param exclude leave out this point (and what is interpolated from it)
-   * @param offsetMax common offset allowed between the device and the points (dB); smaller if both are calibrated
    * @returns undefined if there is not enough to compare
    */
-  match(signals, exclude, offsetMax = OFFSET_MAX_DB) {
-    this.offsetMax = Math.min(Math.max(Math.round(offsetMax), 1), OFFSET_MAX_DB);
+  match(signals, exclude) {
     const live = this.receivers.map((r) => {
       const s = signals[r];
       return s === void 0 ? void 0 : s.heard ? s.rssi : NaN;

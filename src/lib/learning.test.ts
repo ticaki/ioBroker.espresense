@@ -1,5 +1,4 @@
 import { expect } from 'chai';
-import { CALIBRATION_STEP_MS } from './device-calibration';
 import { Learning, parseLearnData, RECORD_MS, summarize, type LearnData, type LearnRoom } from './learning';
 import { placeHouse, readHouse, roomAt, type House } from './house-plan';
 import { testPlan } from './house-plan.test';
@@ -509,39 +508,6 @@ describe('learning', () => {
         // changing the room takes a while
         w.stay('bad', 90, -6, 'tab');
         expect(w.room('tab')).to.equal('Gaeste_Bad');
-    });
-
-    it('devices calibrated at one spot: the difference is known, the comparison needs less offset', () => {
-        const w = new World();
-        w.learnAll();
-        w.send('learnEnable', { enabled: true });
-        const calibrate = (device: string, shift: number): void => {
-            for (let step = 0; step < 8; step++) {
-                expect(w.learning.command('learnCalibrate', { device, step })).to.not.have.property('error');
-                // every position a little different
-                w.stay('flur', CALIBRATION_STEP_MS / 1000 + 2, shift + (step % 4) - 1.5, device);
-            }
-        };
-        // the tablet is 14 dB quieter: more than the 10 dB the comparison allows without calibration
-        expect((w.learning as any).liveOf('tab').offsetMax).to.equal(10);
-        calibrate('phone', 0);
-        expect(w.learning.command('learnCalibrate', { device: 'tab', step: 8 })).to.have.property('error');
-        calibrate('tab', -14);
-        const status = w.send('learnGet').calibration;
-        expect(status.reference).to.equal('phone');
-        expect(status.devices.phone).to.deep.include({ offset: 0, failed: false });
-        expect(status.devices.tab.offset).to.be.closeTo(-14, 0.6);
-        expect(status.devices.tab.spread).to.be.within(0.5, 3);
-        expect(status.devices.tab.done).to.have.length(8);
-        w.stay('bad', 40, -14, 'tab');
-        expect(w.room('tab')).to.equal('Gaeste_Bad');
-        // all points come from a calibrated device: little offset left
-        expect((w.learning as any).liveOf('tab').offsetMax).to.be.within(3, 8);
-        // survives a restart, can be removed
-        w.restart();
-        expect(w.send('learnGet').calibration.devices.tab.offset).to.be.closeTo(-14, 0.6);
-        w.learning.command('learnCalibrateReset', { device: 'tab' });
-        expect(w.send('learnGet').calibration.devices.tab).to.equal(undefined);
     });
 
     it('points recorded with the version before the wall model are valid without any change', () => {

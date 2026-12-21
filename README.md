@@ -315,29 +315,12 @@ The points are stored in the files of the instance (`learning/points.json`) and 
 again if a receiver was moved or furniture changed a lot. If a node gets a new name, learn its room again; renamed NSPanels are
 taken over automatically.
 
-### Calibrate devices
-
-Every device sends with its own loudness: an iPad may be heard 6 dB quieter than an iPhone at the same place. Without
-calibration the comparison guesses this difference anew every time (up to ±10 dB), which also hides real differences between
-places. Tab *Calibrate devices* measures every device once: put it at one spot and record 8 positions of 25 s each (display up,
-then down, the top edge pointing away from you, to the right, towards you and to the left). Sit still or hardly move during each
-position.
-
-- The spot does not need to be known, but all devices must lie at exactly the same spot (write it down, e.g. on a table in the
-  middle of the flat) and at least 3 receivers must hear it.
-- The first device calibrated is the reference. For every other one the result shows how much louder or quieter it is, and how
-  much it changes with the position (spread).
-- Learned points and current signals of calibrated devices are compared as if they came from the reference. If all points come
-  from calibrated devices, the comparison only allows a small difference for how the device lies (about twice the spread).
-- A single position can be recorded again by tapping its number; *Delete calibration* starts anew.
-
 **Points of one device for another:** while learning, the points of the other devices are shown as diamonds. Tap one and record
 there without moving the marker: this point is a *base*. From it the difference per receiver between the two devices is known,
 and the other points of the first device are converted for the second one (and the other way round) until it recorded them
 itself; a real measurement always wins. In a room with a base the first base of that room is used, elsewhere the first base of
 all. From three bases on the adapter leaves out each base once and checks whether the median of all bases predicts them better;
-if so, the median is used. Calibrated devices are compared as if they came from the reference device first, the bases only add
-what differs per receiver.
+if so, the median is used.
 
 ### Floor plan from 3D Home
 
@@ -679,7 +662,6 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place, the other points of that device are converted for the new one until it recorded them itself
-- (ticaki) New tab *Calibrate devices*: every device is measured once at the same spot in 8 positions, learned points of one device then fit the others better
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
