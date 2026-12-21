@@ -1,10 +1,11 @@
 /**
  * Points of one device estimated for another one. Where both devices recorded a point at exactly the same place (a
- * base: the suggestion was taken over without moving it), the difference per receiver is known. The other points of
+ * base: the suggestion was taken over without moving it), the difference between the devices is known. The other points of
  * the first device are converted with it until the second device recorded them itself:
  *
+ * - one value for all receivers: the mean difference of the base, as the receivers differ by fading more than by device;
  * - in a room with a base the first base of this room, else the first base of all;
- * - with three bases or more the median of all bases instead, if it predicts the bases better (each base is left out once).
+ * - with three bases or more the median of all bases, if it predicts the bases better (each base is left out once).
  *
  * A real measurement always wins over an estimated one. Pure logic without adapter dependencies.
  */
@@ -23,7 +24,10 @@ export type Base = {
     diff: { [receiver: string]: number };
 };
 
-export type Conversion = { bases: Base[]; method: 'room' | 'median' };
+/** which base: of the own room or the median of all */
+export type Method = 'room' | 'median';
+
+export type Conversion = { bases: Base[]; method: Method };
 
 const same = (a: { x: number; y: number }, b: { x: number; y: number }): boolean =>
     Math.abs(a.x - b.x) < SAME_PLACE && Math.abs(a.y - b.y) < SAME_PLACE;
@@ -67,48 +71,39 @@ const median = (values: number[]): number => {
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+const meanOf = (diff: { [receiver: string]: number }): number => {
+    const values = Object.values(diff);
+    return values.reduce((a, b) => a + b, 0) / values.length;
+};
+
 /**
  * Difference to use for a point in a room.
  *
  * @param bases bases, oldest first
  * @param room room of the point
  * @param method how to combine the bases
- * @returns difference per receiver; undefined without bases
+ * @returns dB for all receivers; undefined without bases
  */
-export function differenceFor(
-    bases: Base[],
-    room: string,
-    method: Conversion['method'],
-): { [receiver: string]: number } | undefined {
+export function differenceFor(bases: Base[], room: string, method: Method): number | undefined {
     if (!bases.length) {
         return undefined;
     }
     if (method === 'room') {
-        return (bases.find(b => b.room === room) ?? bases[0]).diff;
+        return meanOf((bases.find(b => b.room === room) ?? bases[0]).diff);
     }
-    const receivers = new Set(bases.flatMap(b => Object.keys(b.diff)));
-    return Object.fromEntries(
-        [...receivers].map(r => [r, median(bases.flatMap(b => (b.diff[r] === undefined ? [] : [b.diff[r]])))]),
-    );
+    return median(bases.map(b => meanOf(b.diff)));
 }
 
 /**
  * How well a difference predicts a base.
  *
- * @param predicted difference used
+ * @param predicted difference used for all receivers
  * @param actual difference of the base
  * @returns squared errors and their number
  */
-function miss(predicted: { [receiver: string]: number }, actual: { [receiver: string]: number }): [number, number] {
-    let sum = 0;
-    let n = 0;
-    for (const [r, d] of Object.entries(actual)) {
-        if (predicted[r] !== undefined) {
-            sum += (predicted[r] - d) ** 2;
-            n++;
-        }
-    }
-    return [sum, n];
+function miss(predicted: number, actual: { [receiver: string]: number }): [number, number] {
+    const values = Object.values(actual);
+    return [values.reduce((sum, d) => sum + (predicted - d) ** 2, 0), values.length];
 }
 
 /**
@@ -127,12 +122,13 @@ export function conversionOf(points: DevicePoint[], source: string, target: stri
     if (bases.length < 3) {
         return { bases, method: 'room' };
     }
-    const total = { room: [0, 0], median: [0, 0] };
+    const methods: Method[] = ['room', 'median'];
+    const total = Object.fromEntries(methods.map(m => [m, [0, 0]])) as Record<Method, number[]>;
     bases.forEach((base, i) => {
         const others = bases.filter((_, k) => k !== i);
-        for (const method of ['room', 'median'] as const) {
+        for (const method of methods) {
             const predicted = differenceFor(others, base.room, method);
-            if (predicted) {
+            if (predicted !== undefined) {
                 const [sum, n] = miss(predicted, base.diff);
                 total[method][0] += sum;
                 total[method][1] += n;
@@ -169,16 +165,14 @@ export function pointsFor(points: DevicePoint[], target: string): { points: Devi
         }
         const conversion = conversions.get(p.device);
         const diff = conversion && differenceFor(conversion.bases, p.room, conversion.method);
-        if (!diff) {
+        if (diff === undefined) {
             result.push(p);
             continue;
         }
-        const values = Object.values(diff);
-        const common = values.reduce((a, b) => a + b, 0) / values.length;
         const signals: Signals = Object.fromEntries(
             Object.entries(p.signals).map(([r, s]) => [
                 r,
-                s.heard ? { ...s, rssi: Math.round((s.rssi + (diff[r] ?? common)) * 10) / 10 } : s,
+                s.heard ? { ...s, rssi: Math.round((s.rssi + diff) * 10) / 10 } : s,
             ]),
         );
         result.push({ ...p, id: `${p.id}~${target}`, device: target, signals });

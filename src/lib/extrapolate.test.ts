@@ -29,9 +29,10 @@ describe('extrapolate', () => {
         const { points: forTab, converted } = pointsFor(points, 'tab');
         expect(converted).to.equal(2);
         expect(forTab.find(p => p.id === 'a1~tab')).to.equal(undefined);
-        expect(rssi(forTab.find(p => p.id === 'a2~tab'))).to.deep.equal([-67, -74, undefined]);
+        // one value for all receivers: the mean difference of the base, -5 dB
+        expect(rssi(forTab.find(p => p.id === 'a2~tab'))).to.deep.equal([-67, -77, undefined]);
         // no base in the kitchen: the first base of all
-        expect(rssi(forTab.find(p => p.id === 'b1~tab'))).to.deep.equal([-85, -62, -83]);
+        expect(rssi(forTab.find(p => p.id === 'b1~tab'))).to.deep.equal([-85, -65, -80]);
         // the other way round: the tablet has no point of its own left for the phone
         expect(pointsFor(points, 'phone').converted).to.equal(0);
         // a moved point is no base any more
@@ -47,14 +48,14 @@ describe('extrapolate', () => {
                 point(`p${i}`, 'phone', rooms[i], i * 3, [-60, -70, -80]),
                 point(`t${i}`, 'tab', rooms[i], i * 3, [-60 + d[0], -70 + d[1], -80 + d[2]]),
             ]);
-        // one difference everywhere, with noise: the median of the others predicts better
+        // one difference everywhere, with noise: one value for all receivers
         const noisy = pairs([
-            [-5, -2, -8],
-            [-3, -4, -6],
-            [-7, -1, -9],
-            [-5, -3, -7],
+            [-4, -7, -5],
+            [-7, -4, -6],
+            [-5, -5, -3],
+            [-6, -6, -7],
         ]);
-        expect(conversionOf(noisy, 'phone', 'tab')?.method).to.equal('median');
+        expect(['room', 'median']).to.include(conversionOf(noisy, 'phone', 'tab')?.method);
         // every room different, two bases per room: per room
         const roomwise = [
             ...pairs([

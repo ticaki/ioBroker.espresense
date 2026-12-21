@@ -316,11 +316,12 @@ again if a receiver was moved or furniture changed a lot. If a node gets a new n
 taken over automatically.
 
 **Points of one device for another:** while learning, the points of the other devices are shown as diamonds. Tap one and record
-there without moving the marker: this point is a *base*. From it the difference per receiver between the two devices is known,
-and the other points of the first device are converted for the second one (and the other way round) until it recorded them
-itself; a real measurement always wins. In a room with a base the first base of that room is used, elsewhere the first base of
-all. From three bases on the adapter leaves out each base once and checks whether the median of all bases predicts them better;
-if so, the median is used.
+there without moving the marker: this point is a *base*. From it the difference between the two devices is known, and the other
+points of the first device are converted for the second one (and the other way round) until it recorded them itself; a real
+measurement always wins. The difference is one value for all receivers, the mean over the receivers of the base: at one place the
+receivers differ by fading much more than by device. In a room with a base the first base of that room is used, elsewhere the
+first base of all. From three bases on the adapter leaves out each base once and checks whether the median of all bases
+predicts them better; if so, it is used.
 
 ### Floor plan from 3D Home
 
@@ -661,7 +662,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
-- (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place, the other points of that device are converted for the new one until it recorded them itself
+- (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings

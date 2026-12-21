@@ -54,29 +54,23 @@ const median = (values) => {
   const mid = sorted.length >> 1;
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
+const meanOf = (diff) => {
+  const values = Object.values(diff);
+  return values.reduce((a, b) => a + b, 0) / values.length;
+};
 function differenceFor(bases, room, method) {
   var _a;
   if (!bases.length) {
     return void 0;
   }
   if (method === "room") {
-    return ((_a = bases.find((b) => b.room === room)) != null ? _a : bases[0]).diff;
+    return meanOf(((_a = bases.find((b) => b.room === room)) != null ? _a : bases[0]).diff);
   }
-  const receivers = new Set(bases.flatMap((b) => Object.keys(b.diff)));
-  return Object.fromEntries(
-    [...receivers].map((r) => [r, median(bases.flatMap((b) => b.diff[r] === void 0 ? [] : [b.diff[r]]))])
-  );
+  return median(bases.map((b) => meanOf(b.diff)));
 }
 function miss(predicted, actual) {
-  let sum = 0;
-  let n = 0;
-  for (const [r, d] of Object.entries(actual)) {
-    if (predicted[r] !== void 0) {
-      sum += (predicted[r] - d) ** 2;
-      n++;
-    }
-  }
-  return [sum, n];
+  const values = Object.values(actual);
+  return [values.reduce((sum, d) => sum + (predicted - d) ** 2, 0), values.length];
 }
 function conversionOf(points, source, target) {
   const bases = basesOf(points, source, target);
@@ -86,12 +80,13 @@ function conversionOf(points, source, target) {
   if (bases.length < 3) {
     return { bases, method: "room" };
   }
-  const total = { room: [0, 0], median: [0, 0] };
+  const methods = ["room", "median"];
+  const total = Object.fromEntries(methods.map((m) => [m, [0, 0]]));
   bases.forEach((base, i) => {
     const others = bases.filter((_, k) => k !== i);
-    for (const method of ["room", "median"]) {
+    for (const method of methods) {
       const predicted = differenceFor(others, base.room, method);
-      if (predicted) {
+      if (predicted !== void 0) {
         const [sum, n] = miss(predicted, base.diff);
         total[method][0] += sum;
         total[method][1] += n;
@@ -118,20 +113,15 @@ function pointsFor(points, target) {
     }
     const conversion = conversions.get(p.device);
     const diff = conversion && differenceFor(conversion.bases, p.room, conversion.method);
-    if (!diff) {
+    if (diff === void 0) {
       result.push(p);
       continue;
     }
-    const values = Object.values(diff);
-    const common = values.reduce((a, b) => a + b, 0) / values.length;
     const signals = Object.fromEntries(
-      Object.entries(p.signals).map(([r, s]) => {
-        var _a;
-        return [
-          r,
-          s.heard ? { ...s, rssi: Math.round((s.rssi + ((_a = diff[r]) != null ? _a : common)) * 10) / 10 } : s
-        ];
-      })
+      Object.entries(p.signals).map(([r, s]) => [
+        r,
+        s.heard ? { ...s, rssi: Math.round((s.rssi + diff) * 10) / 10 } : s
+      ])
     );
     result.push({ ...p, id: `${p.id}~${target}`, device: target, signals });
     converted++;
