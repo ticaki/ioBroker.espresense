@@ -259,9 +259,13 @@ press *Learn rooms*. You are guided through five steps:
 1. **Prepare:** choose the device, see which receivers hear it.
 2. **Set up rooms:** take over the rooms of the receivers, add others, choose the size. This gives a recommended number of
    points: 2 for a small, 3 for a medium, 6 for a large room. Learn **all** rooms you use; a device in a room that was not
-   learned is easily assigned to a neighbouring one.
+   learned is easily assigned to a neighbouring one. **Complex rooms without line of sight may need clearly more points**:
+   L-shaped rooms, rooms divided by furniture, and places a receiver sees only from the side or through something. A panel
+   flat on the wall, for example, hears much worse at a steep angle, and switches or cabinets next to it shade further. There
+   the signals change a lot within a metre; add points especially at such places.
 3. **Record points:** choose the room, tap the place on the plan or drag the marker, start, stay there for 30 s and turn
-   around slowly once. Accept, repeat or skip. The recording runs in the adapter: the page may go to sleep or be reloaded,
+   around slowly once. The point is stored at once; repeat or delete it right away if needed, or skip a planned point. The
+   recording runs in the adapter: the page may go to sleep or be reloaded,
    and you can interrupt and continue days later.
 4. **Check:** every point is left out once and compared with the others. You see which rooms are mixed up, the typical
    position error in metres, and live where the device is seen.
