@@ -24,6 +24,7 @@ import {
     LEARN_STEPS,
     nextRoom,
     pointsIn,
+    learnDevice,
     progress,
     deviceColors,
     type EnumInfo,
@@ -103,14 +104,14 @@ export function toCanvasPoints(
 export default function LearnWizard(props: LearnWizardProps): React.JSX.Element {
     const { status, step, t } = props;
     const index = LEARN_STEPS.indexOf(step);
-    const { done, total } = progress(status);
+    const device = learnDevice(status) ?? props.device;
+    const { done, total } = progress(status, device);
     const top = React.useRef<HTMLDivElement>(null);
     const go = (target: LearnStep): void => {
         props.onSession({ step: target });
         top.current?.scrollIntoView({ block: 'start' });
     };
     const locked = !!status.recording || !!status.pending;
-    const device = status.recording?.device ?? status.pending?.device ?? status.interrupted?.device ?? props.device;
     const deviceName = device ? (props.devices.find(d => d.id === device)?.name ?? device) : undefined;
 
     return (
@@ -337,7 +338,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
             setName('');
         }
     };
-    const { total, done } = progress(status);
+    const { total, done } = progress(status, learnDevice(status) ?? props.device);
     return (
         <>
             <Typography sx={{ mb: 1 }}>{t('flPointMeaning')}</Typography>
@@ -642,14 +643,16 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const [marker, setMarker] = React.useState<{ x: number; y: number } | undefined>();
     const fixed = recording ?? pending ?? interrupted ?? repeat;
     const chosen = status.session?.room;
+    // the counts are those of the device in use, a room learned with another device still needs points with this one
+    const counted = learnDevice(status) ?? device;
     // the floor plan knows the room of a place better than the choice made before
     const byPlace = marker ? props.roomAtPlace(marker.x, marker.y) : undefined;
-    const room = byPlace?.id ?? fixed?.room ?? chosen ?? nextRoom(status);
+    const room = byPlace?.id ?? fixed?.room ?? chosen ?? nextRoom(status, undefined, counted);
     const foreign = byPlace && !byPlace.id ? byPlace.name : undefined;
     const plan = status.planRooms?.find(p => p.room === room);
     const info = status.rooms.find(r => r.id === room);
-    const count = info ? pointsIn(status, info.id) : 0;
-    const { done, total } = progress(status);
+    const count = info ? pointsIn(status, info.id, counted) : 0;
+    const { done, total } = progress(status, counted);
     const complete = !!info && count >= info.target;
     // after the recording the marker can still be corrected
     const changeable = !recording && !interrupted && !repeat;
@@ -658,7 +661,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
     const fixedId = repeat?.id ?? pending?.id;
     React.useEffect(() => setMarker(undefined), [fixedId, props.floor]);
     // the plan shows the floor of the room that comes next, or where something is being recorded
-    const next = chosen ?? nextRoom(status);
+    const next = chosen ?? nextRoom(status, undefined, counted);
     const goal = fixed ? fixed.floor : status.rooms.find(r => r.id === next)?.floor;
     const { onFloor } = props;
     React.useEffect(() => onFloor(goal), [goal, next, fixedId]);
@@ -694,6 +697,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
             const following = nextRoom(
                 { ...status, rooms: status.rooms.map(r => (r.id === room ? { ...r, target: 0 } : r)) },
                 room,
+                counted,
             );
             props.onSession({ room: following ?? room });
         }
@@ -725,7 +729,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                     {status.rooms.map(r => (
                         <Chip
                             key={r.id}
-                            label={`${r.name} ${pointsIn(status, r.id)}/${r.target}`}
+                            label={`${r.name} ${pointsIn(status, r.id, counted)}/${r.target}`}
                             variant={r.id === room ? 'filled' : 'outlined'}
                             color={r.id === room ? 'primary' : 'default'}
                             sx={{ height: 40, borderRadius: 20, flexShrink: 0, fontSize: 15 }}
@@ -839,7 +843,7 @@ function RecordStep(props: LearnWizardProps): React.JSX.Element {
                     {t('flMoved')}
                 </Alert>
             )}
-            {!fixed && !marker && status.points.length > 0 && (
+            {!fixed && !marker && status.points.some(p => !counted || p.device === counted) && (
                 <Typography
                     variant="body2"
                     sx={{ mt: 1 }}
@@ -1020,9 +1024,12 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
         void check().then(setResult);
     }, [key]);
     const more = async (rooms: string[]): Promise<void> => {
+        const device = learnDevice(status) ?? props.device;
         for (const id of rooms) {
-            const n = pointsIn(status, id);
-            await command('learnRoomSave', { id, target: n + 1 });
+            // one more point with the device in use, at least as many as planned
+            const n = pointsIn(status, id, device);
+            const target = status.rooms.find(r => r.id === id)?.target ?? 0;
+            await command('learnRoomSave', { id, target: Math.max(target, n + 1) });
         }
         props.onSession({ step: 'record', room: rooms[0] });
     };

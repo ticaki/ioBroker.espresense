@@ -148,25 +148,47 @@ export interface CalibrationInfo {
 
 export const DEFAULT_TARGET: Record<RoomSize, number> = { small: 2, medium: 3, large: 6 };
 
-export const pointsIn = (status: LearnStatus, room: string): number =>
-    status.points.filter(p => p.room === room).length;
+/**
+ * Points of a room
+ *
+ * @param status state of learning
+ * @param room id of the room
+ * @param device only the points recorded with this device, all if not set
+ */
+export const pointsIn = (status: LearnStatus, room: string, device?: string): number =>
+    status.points.filter(p => p.room === room && (!device || p.device === device)).length;
 
-/** Progress over all rooms; additional points of one room do not hide missing ones in another. */
-export function progress(status: LearnStatus): { done: number; total: number } {
+/** The device that is being learned: the one of a running or waiting recording, else the chosen one. */
+export const learnDevice = (status: LearnStatus | undefined): string | undefined =>
+    status?.recording?.device ?? status?.pending?.device ?? status?.interrupted?.device ?? status?.session?.device;
+
+/**
+ * Progress over all rooms; additional points of one room do not hide missing ones in another.
+ *
+ * @param status state of learning
+ * @param device count only the points recorded with this device
+ */
+export function progress(status: LearnStatus, device?: string): { done: number; total: number } {
     let done = 0;
     let total = 0;
     for (const room of status.rooms) {
-        done += Math.min(pointsIn(status, room.id), room.target);
+        done += Math.min(pointsIn(status, room.id, device), room.target);
         total += room.target;
     }
     return { done, total };
 }
 
-/** Room for the next point: the given one as long as something is missing there, then the next one. */
-export function nextRoom(status: LearnStatus, current?: string): string | undefined {
+/**
+ * Room for the next point: the given one as long as something is missing there, then the next one.
+ *
+ * @param status state of learning
+ * @param current room of the last point
+ * @param device count only the points recorded with this device
+ */
+export function nextRoom(status: LearnStatus, current?: string, device?: string): string | undefined {
     const open = (id: string): boolean => {
         const room = status.rooms.find(r => r.id === id);
-        return !!room && pointsIn(status, id) < room.target;
+        return !!room && pointsIn(status, id, device) < room.target;
     };
     if (current && open(current)) {
         return current;

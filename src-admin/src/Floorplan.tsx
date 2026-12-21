@@ -38,6 +38,7 @@ import {
 import {
     ask,
     progress,
+    learnDevice,
     type CalibrationInfo,
     type EnumInfo,
     type HouseChoice,
@@ -795,7 +796,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         if (!learn) {
             return null;
         }
-        const { done, total } = progress(learn);
+        // the same counts as in learning: those of the device that is being learned
+        const { done, total } = progress(learn, learnDevice(learn));
         const count = learn.points.length;
         return (
             <Paper
@@ -1001,14 +1003,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 nodes={nodes}
                 devices={[]}
                 // while learning only the points of the device in use, the others would only confuse
-                points={this.shownPoints(
-                    learn,
-                    learn?.recording?.device ??
-                        learn?.pending?.device ??
-                        learn?.interrupted?.device ??
-                        learn?.session?.device ??
-                        '',
-                )}
+                points={this.shownPoints(learn, learnDevice(learn))}
                 // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
                     learn?.recording || learn?.pending || learn?.interrupted || this.state.learnRepeat
