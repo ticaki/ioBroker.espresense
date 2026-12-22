@@ -35,7 +35,7 @@
     "device.positionHome3d": "Position in the floor plan of home3d (JSON)",
     "device.positionQuality": "Position residual (m, 0 = perfect)",
     "device.presenceEvent": "Last presence event",
-    "device.room": "Room",
+    "device.room": "Receiver or learned room (id below rooms.)",
     "device.roomDistance": "Distance to room node",
     "device.roomId": "Room as ioBroker id (enum.rooms.*)",
     "device.roomName": "Name of the room",

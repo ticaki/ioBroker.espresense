@@ -35,7 +35,7 @@
     "device.positionHome3d": "home3d 平面图中的位置 (JSON)",
     "device.positionQuality": "位置残差（m，0 = 完美）",
     "device.presenceEvent": "最近的在场事件",
-    "device.room": "房间",
+    "device.room": "接收器或已学习的房间（rooms. 下的 ID）",
     "device.roomDistance": "到房间节点的距离",
     "device.roomId": "房间的 ioBroker ID (enum.rooms.*)",
     "device.roomName": "房间名称",

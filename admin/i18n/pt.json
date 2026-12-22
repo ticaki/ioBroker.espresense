@@ -35,7 +35,7 @@
     "device.positionHome3d": "Posição na planta do home3d (JSON)",
     "device.positionQuality": "Posição residual (m, 0 = perfeito)",
     "device.presenceEvent": "Último evento de presença",
-    "device.room": "Sala",
+    "device.room": "Recetor ou divisão aprendida (id em rooms.)",
     "device.roomDistance": "Distância até o nó da sala",
     "device.roomId": "Divisão como ID do ioBroker (enum.rooms.*)",
     "device.roomName": "Nome da divisão",

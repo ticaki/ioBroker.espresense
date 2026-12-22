@@ -35,7 +35,7 @@
     "device.positionHome3d": "Positie in de plattegrond van home3d (JSON)",
     "device.positionQuality": "Positieresidu (m, 0 = perfect)",
     "device.presenceEvent": "Laatste aanwezigheidsgebeurtenis",
-    "device.room": "Kamer",
+    "device.room": "Ontvanger of geleerde kamer (id onder rooms.)",
     "device.roomDistance": "Afstand tot kamerknooppunt",
     "device.roomId": "Ruimte als ioBroker-ID (enum.rooms.*)",
     "device.roomName": "Naam van de ruimte",

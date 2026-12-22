@@ -519,7 +519,7 @@ replaced.
 | State | Type | Unit | Writable | Description |
 |---|---|---|---|---|
 | `presense` | boolean | | – | `true` while at least one node reports the device (within `max_distance_ioBroker` if set); reset to `false` after unseenTime. Role `indicator.reachable`, kept for compatibility — use `room` / `home` for new setups. |
-| `room` | string | | – | Current room (node name) or `not_home` |
+| `room` | string | | – | Receiver (node or NSPanel) or learned room without receiver the device is in, its id below `rooms.*`; `not_home` if it is away. The room of ioBroker is in `roomId`/`roomName` |
 | `roomId` | string | | – | Current [ioBroker room](#rooms-of-iobroker) (`enum.rooms.…`), `not_home`, or empty if the room has none. Recommended |
 | `roomName` | string | | – | Name of the current room in the language of the system; empty if `not_home`. Recommended |
 | `roomDistance` | number | m | – | Distance to the node of the current room (updated on room change or change >= 0.2 m) |
@@ -666,6 +666,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
+- (ticaki) The name of `devices.<id>.room` says what it is: the receiver or learned room (id below `rooms.*`), not the room of ioBroker
 - (ticaki) Learning: a point is recorded in 30 s instead of 60 s, the mean is exact to a few tenths of a dB already
 - (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself

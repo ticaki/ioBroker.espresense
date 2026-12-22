@@ -35,7 +35,7 @@
     "device.positionHome3d": "Posizione nella planimetria di home3d (JSON)",
     "device.positionQuality": "Errore residuo di posizione (m, 0 = perfetto)",
     "device.presenceEvent": "Ultimo evento di presenza",
-    "device.room": "Stanza",
+    "device.room": "Ricevitore o stanza appresa (id sotto rooms.)",
     "device.roomDistance": "Distanza dal nodo della stanza",
     "device.roomId": "Stanza come ID di ioBroker (enum.rooms.*)",
     "device.roomName": "Nome della stanza",

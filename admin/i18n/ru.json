@@ -35,7 +35,7 @@
     "device.positionHome3d": "Позиция на плане home3d (JSON)",
     "device.positionQuality": "Остаточная позиция (m, 0 = идеально)",
     "device.presenceEvent": "Последнее событие присутствия",
-    "device.room": "Комната",
+    "device.room": "Приёмник или выученная комната (id в rooms.)",
     "device.roomDistance": "Расстояние до комнатного узла",
     "device.roomId": "Комната как ID ioBroker (enum.rooms.*)",
     "device.roomName": "Название комнаты",
