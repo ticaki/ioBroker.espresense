@@ -786,7 +786,8 @@ export class Espresense extends utils.Adapter {
      * @returns id of the floor
      */
     private lastFloor(device: string): string | undefined {
-        const room = this.library.readdb(`devices.${device}.room`)?.val;
+        // the learned room, devices.<id>.room is only the nearest node
+        const room = this.effectiveRooms[device] ?? this.library.readdb(`devices.${device}.room`)?.val;
         if (typeof room === 'string' && room && room !== NOT_HOME) {
             return this.learning.floorOf(room);
         }
@@ -1354,16 +1355,16 @@ export class Espresense extends utils.Adapter {
         const assignment = (this.roomAssignments[device] ??= new GroupedRoomAssignment(this.roomOptions));
         const result = assignment.update(readings, r => this.roomEnums.key(r));
 
-        // learned points decide in which room the device is, but not whether it is there at all
+        // learned points decide in which room the device is, but not whether it is there at all; devices.<id>.room
+        // stays the nearest node by distance as it always was, the learned room is in roomId, roomName and the lists
         let room = result.room;
+        let node = result.room;
         let roomDistance = result.distance;
         const learned = this.learning.decide(device, result.room);
         if (learned) {
             this.learnedStates[device] = learned;
             if (learned.learned) {
                 room = learned.room;
-                const reading = readings.find(r => r.room === room && Date.now() - r.ts <= this.roomOptions.staleMs);
-                roomDistance = reading?.distance ?? null;
             }
         } else {
             delete this.learnedStates[device];
@@ -1393,6 +1394,7 @@ export class Espresense extends utils.Adapter {
             }
             if (!res.home) {
                 room = NOT_HOME;
+                node = NOT_HOME;
                 roomDistance = null;
             }
         }
@@ -1401,7 +1403,7 @@ export class Espresense extends utils.Adapter {
         // Calling writedp with an unchanged value does not touch the DB but keeps the state fresh for
         // the garbage collector, so room/roomDistance are not reset while the device is still tracked.
         const before = this.effectiveRooms[device] ?? NOT_HOME;
-        const changed = room !== before;
+        const changed = room !== before || node !== this.library.readdb(`devices.${device}.room`)?.val;
         this.effectiveRooms[device] = room;
         const last = this.lastRoomDistance[device];
         const distance = roomDistance === null ? null : Math.round(roomDistance * 100) / 100;
@@ -1412,7 +1414,7 @@ export class Espresense extends utils.Adapter {
         this.lastRoomDistance[device] = writeDistance;
         // the new states first: a script triggered by any of them finds the others up to date
         await this.writeArea(device, room);
-        await this.library.writedp(`devices.${device}.room`, room, genericStateObjects.room);
+        await this.library.writedp(`devices.${device}.room`, node, genericStateObjects.room);
         await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, genericStateObjects.roomDistance);
 
         if (changed) {

@@ -35,7 +35,7 @@
     "device.positionHome3d": "Position im Grundriss von home3d (JSON)",
     "device.positionQuality": "Positions-Restfehler (m, 0 = perfekt)",
     "device.presenceEvent": "Letztes Anwesenheitsereignis",
-    "device.room": "Empfänger oder gelernter Raum (ID unter rooms.)",
+    "device.room": "Nächster Node (nach Entfernung)",
     "device.roomDistance": "Entfernung zum Raum-Board",
     "device.roomId": "Raum als ioBroker-ID (enum.rooms.*)",
     "device.roomName": "Name des Raums",

@@ -171,17 +171,20 @@ room from `enum.rooms.*`; the assignment then identifies the room, whatever the 
 - **Filled automatically** until you choose something: from the room in which the object `espresense.<n>.rooms.<receiver>` is a
   member, otherwise from the room linked in the [floor plan of 3D Home](#floor-plan-from-3d-home). The rooms of ioBroker are never changed.
 - **Result per device:** `devices.<id>.roomId` and `devices.<id>.roomName` (in the language of the system). **Recommended for new
-  scripts**; `devices.<id>.room` stays as it was and contains the id of the receiver or learned room.
+  scripts**; `devices.<id>.room` stays as it always was: the nearest node by distance (receiver id below `rooms.*`), also
+  if learned points put the device into another room.
 - **Several receivers in one room** count as one room: the nearest one speaks for the room, and a change between them is no change
   of the room. `areas.<room>.devices` and `areas.<room>.occupancy` list the devices per ioBroker room.
 - Learned rooms without receiver have the same selection. Points already learned stay valid.
 - Renaming a room changes `roomName` at once. If a room is deleted, the assignment is shown as invalid and logged once.
 
-| `room` | `roomId` | `roomName` |
+| room of the device (learned or by distance) | `roomId` | `roomName` |
 |---|---|---|
 | receiver with ioBroker room | `enum.rooms.…` | name of the ioBroker room |
 | receiver or learned room without one | empty | name of the receiver or learned room |
 | `not_home` | `not_home` | empty |
+
+`devices.<id>.room` is always the nearest node, `not_home` if the device is away.
 
 Without any assignment everything works as before.
 
@@ -311,8 +314,9 @@ How it works:
 `positionQuality` then is the **expected error in metres**: in about two of three cases the device lies within this distance,
 never less than 0.3 m. It is calibrated with your own points: every point is left out once and found with the others, this is
 repeated after every change of the points. A device that fits a learned point fully gets about half a metre. Without learned
-points it remains the residual of the fit. A room without receiver only has `rooms.<id>.roomEnum`, `rooms.<id>.devices` and `rooms.<id>.occupancy`,
-`devices.<id>.roomDistance` is empty there. It can also be the entry room (enter its name). On log level *debug* every position
+points it remains the residual of the fit. A room without receiver only has `rooms.<id>.roomEnum`, `rooms.<id>.devices` and `rooms.<id>.occupancy`.
+`devices.<id>.room` and `devices.<id>.roomDistance` stay the nearest node by distance, as without learned points; the learned
+room is in `roomId`, `roomName` and the lists of the rooms. It can also be the entry room (enter its name). On log level *debug* every position
 is explained with signals, best rooms and the points used.
 
 The points are stored in the files of the instance (`learning/points.json`) and are part of the ioBroker backup. Record points
@@ -519,7 +523,7 @@ replaced.
 | State | Type | Unit | Writable | Description |
 |---|---|---|---|---|
 | `presense` | boolean | | – | `true` while at least one node reports the device (within `max_distance_ioBroker` if set); reset to `false` after unseenTime. Role `indicator.reachable`, kept for compatibility — use `room` / `home` for new setups. |
-| `room` | string | | – | Receiver (node or NSPanel) or learned room without receiver the device is in, its id below `rooms.*`; `not_home` if it is away. The room of ioBroker is in `roomId`/`roomName` |
+| `room` | string | | – | Nearest node (ESPresense node or NSPanel) by distance, its id below `rooms.*`, or `not_home`; as in 1.0, also with learned points. The room of the device is in `roomId`/`roomName` |
 | `roomId` | string | | – | Current [ioBroker room](#rooms-of-iobroker) (`enum.rooms.…`), `not_home`, or empty if the room has none. Recommended |
 | `roomName` | string | | – | Name of the current room in the language of the system; empty if `not_home`. Recommended |
 | `roomDistance` | number | m | – | Distance to the node of the current room (updated on room change or change >= 0.2 m) |
@@ -666,7 +670,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
-- (ticaki) The name of `devices.<id>.room` says what it is: the receiver or learned room (id below `rooms.*`), not the room of ioBroker
+- (ticaki) `devices.<id>.room` and `roomDistance` are the nearest node by distance again, as in 1.0, also with learned points; the learned room is in `roomId`, `roomName` and the lists of the rooms
 - (ticaki) Learning: a point is recorded in 30 s instead of 60 s, the mean is exact to a few tenths of a dB already
 - (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself

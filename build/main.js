@@ -736,13 +736,13 @@ class Espresense extends utils.Adapter {
    * @returns id of the floor
    */
   lastFloor(device) {
-    var _a, _b;
-    const room = (_a = this.library.readdb(`devices.${device}.room`)) == null ? void 0 : _a.val;
+    var _a, _b, _c;
+    const room = (_b = this.effectiveRooms[device]) != null ? _b : (_a = this.library.readdb(`devices.${device}.room`)) == null ? void 0 : _a.val;
     if (typeof room === "string" && room && room !== import_room_assignment.NOT_HOME) {
       return this.learning.floorOf(room);
     }
     try {
-      const before = JSON.parse(String((_b = this.library.readdb(`devices.${device}.positionHome3d`)) == null ? void 0 : _b.val));
+      const before = JSON.parse(String((_c = this.library.readdb(`devices.${device}.positionHome3d`)) == null ? void 0 : _c.val));
       return Number.isFinite(before == null ? void 0 : before.y) ? this.house.floorAt(before.y) : void 0;
     } catch {
       return void 0;
@@ -1257,14 +1257,13 @@ class Espresense extends utils.Adapter {
     const assignment = (_c = (_b = this.roomAssignments)[device]) != null ? _c : _b[device] = new import_room_assignment.GroupedRoomAssignment(this.roomOptions);
     const result = assignment.update(readings, (r) => this.roomEnums.key(r));
     let room = result.room;
+    let node = result.room;
     let roomDistance = result.distance;
     const learned = this.learning.decide(device, result.room);
     if (learned) {
       this.learnedStates[device] = learned;
       if (learned.learned) {
         room = learned.room;
-        const reading = readings.find((r) => r.room === room && Date.now() - r.ts <= this.roomOptions.staleMs);
-        roomDistance = (_d = reading == null ? void 0 : reading.distance) != null ? _d : null;
       }
     } else {
       delete this.learnedStates[device];
@@ -1291,18 +1290,19 @@ class Espresense extends utils.Adapter {
       }
       if (!res.home) {
         room = import_room_assignment.NOT_HOME;
+        node = import_room_assignment.NOT_HOME;
         roomDistance = null;
       }
     }
-    const before = (_e = this.effectiveRooms[device]) != null ? _e : import_room_assignment.NOT_HOME;
-    const changed = room !== before;
+    const before = (_d = this.effectiveRooms[device]) != null ? _d : import_room_assignment.NOT_HOME;
+    const changed = room !== before || node !== ((_e = this.library.readdb(`devices.${device}.room`)) == null ? void 0 : _e.val);
     this.effectiveRooms[device] = room;
     const last = this.lastRoomDistance[device];
     const distance = roomDistance === null ? null : Math.round(roomDistance * 100) / 100;
     const writeDistance = changed || distance === null || last === void 0 || last === null || Math.abs(distance - last) >= 0.2 ? distance : last;
     this.lastRoomDistance[device] = writeDistance;
     await this.writeArea(device, room);
-    await this.library.writedp(`devices.${device}.room`, room, import_definition.genericStateObjects.room);
+    await this.library.writedp(`devices.${device}.room`, node, import_definition.genericStateObjects.room);
     await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, import_definition.genericStateObjects.roomDistance);
     if (changed) {
       const details = this.panels ? ` (${readings.map((r) => `${r.room} ${r.distance.toFixed(2)} m, ${Math.max(0, Math.round((Date.now() - r.ts) / 1e3))} s old`).join("; ")})` : "";

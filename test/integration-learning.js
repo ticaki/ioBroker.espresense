@@ -104,6 +104,15 @@ function learnSuite(suite, name, options, defineTests) {
             return res.rows.map(r => r.id.slice(NS.length + 1));
         };
         ctx.logs = () => ctx.harness.getLogs().map(l => `${l.level}: ${l.message ?? l}`);
+        /** room of the device after the learned points: devices.<id>.room is only the nearest node */
+        ctx.learned = async () => {
+            for (const id of [...NODES, 'Gaeste_Bad']) {
+                if (JSON.parse((await ctx.state(`rooms.${id}.devices`)) ?? '[]').includes('phone_tim')) {
+                    return id;
+                }
+            }
+            return undefined;
+        };
         ctx.until = async (check, what, ms = 30000) => {
             const end = Date.now() + ms;
             while (!(await check())) {
@@ -299,10 +308,13 @@ tests.integration(path.join(__dirname, '..'), {
                 it('room without receiver: room, occupancy, position and presence', async function () {
                     this.timeout(90000);
                     ctx.place = 'bad';
-                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'Gaeste_Bad', 'bath');
+                    await ctx.until(async () => (await ctx.learned()) === 'Gaeste_Bad', 'bath');
                     expect(JSON.parse(await ctx.state('rooms.Gaeste_Bad.devices'))).to.deep.equal(['phone_tim']);
                     expect(await ctx.state('rooms.Gaeste_Bad.occupancy')).to.equal(1);
-                    expect(await ctx.state('devices.phone_tim.roomDistance')).to.not.be.a('number');
+                    expect(await ctx.state('devices.phone_tim.roomName')).to.equal('Gäste Bad');
+                    // as in 1.0: the nearest node and its distance
+                    expect(NODES).to.include(await ctx.state('devices.phone_tim.room'));
+                    expect(await ctx.state('devices.phone_tim.roomDistance')).to.be.a('number');
                     // the entry room was given by its name
                     expect(await ctx.state('devices.phone_tim.home')).to.equal(true);
                     expect(await ctx.state('devices.phone_tim.presenceEvent')).to.equal('arrived');
@@ -326,7 +338,7 @@ tests.integration(path.join(__dirname, '..'), {
                 it('room with receiver, the log explains the decision', async function () {
                     this.timeout(60000);
                     ctx.place = 'flur';
-                    await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'flur', 'hallway');
+                    await ctx.until(async () => (await ctx.learned()) === 'flur', 'hallway');
                     expect(await ctx.state('rooms.Gaeste_Bad.occupancy')).to.equal(0);
                     expect(await ctx.state('rooms.flur.occupancy')).to.equal(1);
                     expect(await ctx.state('devices.phone_tim.roomDistance')).to.be.a('number');
@@ -342,7 +354,7 @@ tests.integration(path.join(__dirname, '..'), {
                     await ctx.node.publishAsync('espresense/rooms/kueche/status', 'offline', { retain: true });
                     for (let i = 0; i < 40; i++) {
                         await sleep(1000);
-                        expect(await ctx.state('devices.phone_tim.room')).to.equal('flur');
+                        expect(await ctx.learned()).to.equal('flur');
                     }
                 });
 
