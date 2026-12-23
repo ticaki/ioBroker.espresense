@@ -125,6 +125,8 @@ interface FloorplanState extends ConfigGenericState {
 }
 
 const POLL_MS = 1000;
+/** While the learning bar is closed the state of learning is only asked for with every so many polls */
+const CLOSED_POLL_EVERY = 5;
 const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi', 'max_distance'];
 const DEVICE_STATES = ['position', 'positionQuality', 'room'];
 
@@ -159,6 +161,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     private mounted = false;
     private pollTimer: ReturnType<typeof setInterval> | null = null;
     private polling = false;
+    private pollCount = 0;
     /** number of the last command, older answers are out of date */
     private learnCount = 0;
 
@@ -538,7 +541,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         if (document.visibilityState === 'hidden') {
             return;
         }
-        if (this.state.learnOpen || !this.state.learn) {
+        this.pollCount++;
+        // closed: now and then, the adapter checks the rooms again some seconds after every change (colours, marks)
+        if (this.state.learnOpen || !this.state.learn || this.pollCount % CLOSED_POLL_EVERY === 0) {
             void this.pollLearn();
         }
         if (this.state.calibrate || this.state.calibrations.some(c => c.status === 'running')) {
