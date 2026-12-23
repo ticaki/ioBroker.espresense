@@ -177,6 +177,7 @@
     "flRoomConfused": "Meestal verward met {room}",
     "flRoomProgress": "{room}: punt {n} van {count}, in totaal {done} van {total}",
     "flRoomQuality": "{share} juist bij {n} controles",
+    "flRoomQualityTitle": "Hoe goed de kamers worden herkend",
     "flRoomsOfReceivers": "Ruimtes met ontvanger",
     "flRoomsText": "Neem de ruimtes van je ontvangers over en voeg alle andere toe waarin je herkend wilt worden, ook die zonder ontvanger (badkamer, kleedkamer). Niet ingeleerde ruimtes worden snel met een buurruimte verward.",
     "flNextRecord": "Verder naar opnemen",

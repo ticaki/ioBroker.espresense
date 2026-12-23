@@ -177,6 +177,7 @@
     "flRoomConfused": "Se confunde sobre todo con {room}",
     "flRoomProgress": "{room}: punto {n} de {count}, en total {done} de {total}",
     "flRoomQuality": "{share} correctas en {n} comprobaciones",
+    "flRoomQualityTitle": "Qué tan bien se reconocen las habitaciones",
     "flRoomsOfReceivers": "Habitaciones con receptor",
     "flRoomsText": "Toma las habitaciones de tus receptores y añade todas las demás en las que quieras ser reconocido, también sin receptor (baño, vestidor). Las no enseñadas se confunden fácilmente con una vecina.",
     "flNextRecord": "Continuar a la grabación",

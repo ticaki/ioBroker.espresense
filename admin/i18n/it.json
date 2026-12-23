@@ -177,6 +177,7 @@
     "flRoomConfused": "Confusa più spesso con {room}",
     "flRoomProgress": "{room}: punto {n} di {count}, in totale {done} di {total}",
     "flRoomQuality": "{share} corretti in {n} verifiche",
+    "flRoomQualityTitle": "Quanto bene vengono riconosciute le stanze",
     "flRoomsOfReceivers": "Stanze con ricevitore",
     "flRoomsText": "Adotta le stanze dei ricevitori e aggiungi tutte le altre in cui vuoi essere riconosciuto, anche senza ricevitore (bagno, cabina armadio). Le stanze non apprese vengono confuse con quelle vicine.",
     "flNextRecord": "Continua con la registrazione",

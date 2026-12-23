@@ -177,6 +177,7 @@
     "flRoomConfused": "最常与{room}混淆",
     "flRoomProgress": "{room}：第 {n}/{count} 个点，总计 {done}/{total}",
     "flRoomQuality": "{n} 次检查中正确率 {share}",
+    "flRoomQualityTitle": "房间识别的可靠程度",
     "flRoomsOfReceivers": "有接收器的房间",
     "flRoomsText": "请添加接收器所在的房间，以及所有希望被识别的其他房间，包括没有接收器的（浴室、衣帽间）。未学习的房间容易与相邻房间混淆。",
     "flNextRecord": "继续录制",

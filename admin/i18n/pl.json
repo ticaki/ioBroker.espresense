@@ -177,6 +177,7 @@
     "flRoomConfused": "Najczęściej mylone z: {room}",
     "flRoomProgress": "{room}: punkt {n} z {count}, łącznie {done} z {total}",
     "flRoomQuality": "{share} poprawnych w {n} sprawdzeniach",
+    "flRoomQualityTitle": "Jak dobrze rozpoznawane są pomieszczenia",
     "flRoomsOfReceivers": "Pomieszczenia z odbiornikiem",
     "flRoomsText": "Przejmij pomieszczenia swoich odbiorników i dodaj wszystkie inne, w których chcesz być rozpoznawany, także bez odbiornika (łazienka, garderoba). Nienauczone pomieszczenia łatwo pomylić z sąsiednim.",
     "flNextRecord": "Dalej do nagrywania",

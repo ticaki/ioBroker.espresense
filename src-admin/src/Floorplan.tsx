@@ -72,7 +72,8 @@ import {
     insidePolygon,
 } from '../../src/lib/house-plan';
 import { PointHeight } from './HeightField';
-import LearnWizard, { toCanvasPoints, toRoomQuality, type LearnCanvas } from './LearnWizard';
+import LearnWizard, { qualityText, toCanvasPoints, toRoomQuality, type LearnCanvas } from './LearnWizard';
+import { qualityColor } from './PlanLegend';
 import NumberInput from './NumberInput';
 import RoomSelect from './RoomSelect';
 import SketchBar from './SketchBar';
@@ -1269,6 +1270,65 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         return items.filter(i => i.floor === undefined || i.floor === this.floor);
     }
 
+    /**
+     * What the colours of the rooms and the marks at the points say, as text: a tooltip cannot be opened by touch and
+     * is easily missed.
+     *
+     * @param learn state of learning
+     */
+    private renderRoomQuality(learn: LearnStatus): React.JSX.Element | null {
+        const t = this.tr;
+        const rooms = learn.rooms
+            .flatMap(r => (r.quality ? [{ id: r.id, name: this.roomName(r.id), quality: r.quality }] : []))
+            .sort((a, b) => a.quality.share - b.quality.share);
+        const conflicts = (learn.points ?? []).filter(p => p.conflict);
+        if (!rooms.length && !conflicts.length) {
+            return null;
+        }
+        return (
+            <Paper
+                variant="outlined"
+                sx={{ p: 1.5, mt: 1 }}
+                data-testid="room-quality"
+            >
+                <Typography variant="subtitle2">{t('flRoomQualityTitle')}</Typography>
+                {rooms.map(r => (
+                    <Typography
+                        key={r.id}
+                        variant="body2"
+                        sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
+                    >
+                        <span style={{ color: qualityColor(r.quality.share) }}>■</span>
+                        <span>
+                            <b>{r.name}</b>: {qualityText(r.quality, t, this.roomName, this.language)}
+                        </span>
+                    </Typography>
+                ))}
+                {conflicts.map(p => (
+                    <Typography
+                        key={p.id}
+                        variant="body2"
+                        sx={{ display: 'flex', alignItems: 'baseline', gap: 1, cursor: 'pointer' }}
+                        onClick={() => {
+                            this.showFloor(p.floor);
+                            this.setState({ learnPoint: p.id });
+                        }}
+                        data-testid={`room-quality-point-${p.id}`}
+                    >
+                        <span style={{ color: '#f9a825' }}>▲</span>
+                        <span>
+                            <b>
+                                {this.roomName(p.room)} ({formatNumber(p.x, this.language, 1, 1)} /{' '}
+                                {formatNumber(p.y, this.language, 1, 1)})
+                            </b>
+                            : {t('flPointConflict', { room: this.roomName(p.conflict as string) })}
+                        </span>
+                    </Typography>
+                ))}
+            </Paper>
+        );
+    }
+
     private renderNodeTable(nodes: ReturnType<Floorplan['nodes']>): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
         const { floors } = this;
@@ -1811,6 +1871,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             }}
                             t={this.tr}
                         />
+                        {learn && this.state.learnPointsVisible && this.renderRoomQuality(learn)}
                         <Grid
                             container
                             spacing={1}

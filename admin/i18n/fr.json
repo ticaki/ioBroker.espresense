@@ -177,6 +177,7 @@
     "flRoomConfused": "Le plus souvent confondue avec {room}",
     "flRoomProgress": "{room} : point {n} sur {count}, au total {done} sur {total}",
     "flRoomQuality": "{share} corrects sur {n} vérifications",
+    "flRoomQualityTitle": "Fiabilité de la reconnaissance des pièces",
     "flRoomsOfReceivers": "Pièces avec récepteur",
     "flRoomsText": "Reprenez les pièces de vos récepteurs et ajoutez toutes celles où vous voulez être reconnu, même sans récepteur (salle de bain, dressing). Une pièce non apprise est facilement confondue avec sa voisine.",
     "flNextRecord": "Continuer vers l'enregistrement",

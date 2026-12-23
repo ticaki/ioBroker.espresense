@@ -177,6 +177,7 @@
     "flRoomConfused": "Most often confused with {room}",
     "flRoomProgress": "{room}: point {n} of {count}, {done} of {total} in total",
     "flRoomQuality": "{share} correct in {n} checks",
+    "flRoomQualityTitle": "How well the rooms are recognised",
     "flRoomsOfReceivers": "Rooms with a receiver",
     "flRoomsText": "Take over the rooms of your receivers and add all others in which you want to be recognised, also those without a receiver (bathroom, dressing room). Rooms that are not learned are mistaken for a neighbouring one.",
     "flNextRecord": "Continue to recording",

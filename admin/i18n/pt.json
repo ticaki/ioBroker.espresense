@@ -177,6 +177,7 @@
     "flRoomConfused": "Confundida mais vezes com {room}",
     "flRoomProgress": "{room}: ponto {n} de {count}, total {done} de {total}",
     "flRoomQuality": "{share} corretas em {n} verificações",
+    "flRoomQualityTitle": "Quão bem os cômodos são reconhecidos",
     "flRoomsOfReceivers": "Divisões com recetor",
     "flRoomsText": "Adote as divisões dos seus recetores e acrescente todas as outras onde quer ser reconhecido, também as sem recetor (casa de banho, quarto de vestir). Divisões não ensinadas confundem-se com uma vizinha.",
     "flNextRecord": "Continuar para a gravação",

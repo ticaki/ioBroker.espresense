@@ -177,6 +177,7 @@
     "flRoomConfused": "Wird am häufigsten mit {room} verwechselt",
     "flRoomProgress": "{room}: Punkt {n} von {count}, insgesamt {done} von {total}",
     "flRoomQuality": "{share} richtig bei {n} Prüfungen",
+    "flRoomQualityTitle": "Wie gut die Räume erkannt werden",
     "flRoomsOfReceivers": "Räume mit Empfänger",
     "flRoomsText": "Übernimm die Räume deiner Empfänger und füge alle weiteren hinzu, in denen du erkannt werden willst, auch die ohne Empfänger (Bad, Ankleide). Nicht eingelernte Räume werden leicht mit einem Nachbarraum verwechselt.",
     "flNextRecord": "Weiter zum Aufnehmen",
