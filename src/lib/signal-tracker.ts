@@ -17,6 +17,35 @@ export type SignalReport = {
     t: number;
 };
 
+/**
+ * Level below which an ESPresense node does not report a device: it is silent about devices it calculates to be farther
+ * away than its max_distance, and that distance comes from the signal strength alone.
+ *
+ * @param rssi1m signal strength in 1 m the node uses for the device (dBm)
+ * @param absorption path loss exponent of the node
+ * @param maxDistance max_distance of the node in m, 0 = off
+ * @param rxOffset correction of the receiver in dB, added by the node before it calculates the distance
+ * @returns raw signal strength in dBm, undefined if the node reports everything or a value is unknown
+ */
+export function nodeFloor(
+    rssi1m: number | undefined,
+    absorption: number | undefined,
+    maxDistance: number | undefined,
+    rxOffset = 0,
+): number | undefined {
+    if (
+        rssi1m === undefined ||
+        absorption === undefined ||
+        maxDistance === undefined ||
+        ![rssi1m, absorption, maxDistance, rxOffset].every(Number.isFinite) ||
+        maxDistance <= 0 ||
+        absorption <= 0
+    ) {
+        return undefined;
+    }
+    return Math.round((rssi1m - 10 * absorption * Math.log10(maxDistance) - rxOffset) * 10) / 10;
+}
+
 /** A receiver without any message for this long does not work, even if nobody reported it as offline. */
 const RECEIVER_TIMEOUT_MS = 5 * 60_000;
 
@@ -32,13 +61,27 @@ export class SignalTracker {
      * @param windowMs smoothing of reports that are not smoothed yet
      * @param works additional condition for a receiver, e.g. the scanner of a panel is switched on
      * @param now clock
+     * @param limit level below which a receiver itself does not report a device, see nodeFloor
      */
     constructor(
         private readonly staleMs: number,
         private readonly windowMs: number,
         private readonly works: (receiver: string) => boolean = () => true,
         private readonly now: () => number = Date.now,
+        private readonly limit: (deviceId: string, receiver: string) => number | undefined = () => undefined,
     ) {}
+
+    /**
+     * Level below which the receiver itself does not report the device now.
+     *
+     * @param deviceId cleaned device id
+     * @param receiver room id
+     * @returns dBm, undefined = no limit known
+     */
+    floor(deviceId: string, receiver: string): number | undefined {
+        const floor = this.limit(deviceId, receiver);
+        return floor !== undefined && Number.isFinite(floor) ? floor : undefined;
+    }
 
     /**
      * A receiver announced itself as online or offline.
@@ -149,10 +192,14 @@ export class SignalTracker {
                 continue;
             }
             const entry = device.receivers.get(receiver);
+            const floor = this.floor(deviceId, receiver);
             if (entry && entry.last >= limit) {
                 result[receiver] = { heard: true, rssi: entry.filter.value, sd: 0, n: 1 };
             } else if (this.onlineSince(receiver, limit) && device.since <= limit) {
                 result[receiver] = { heard: false };
+            }
+            if (floor !== undefined && result[receiver]) {
+                result[receiver].floor = floor;
             }
         }
         return result;

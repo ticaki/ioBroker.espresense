@@ -302,6 +302,15 @@ How it works:
 
 - The raw signal strengths are stored, not distances. Changing `rx_offset_rssi`, `absorption` or `rssi@1m` later does not
   invalidate learned points. Every single report counts, also with a *MQTT handle interval* above 0.
+- `max_distance` of an ESPresense node decides what the node reports at all: it is silent about a device it calculates to
+  be farther away, and behind walls that distance is far too large (a calibrated phone a few metres away behind a wall can
+  count as more than 16 m). The limit also moves with `absorption`, `rx_offset_rssi` and the `rssi@1m` of the device.
+  - Off (`0`): the node reports everything it hears. The weak signals from the rooms next door help to tell rooms apart.
+    With very many foreign BLE devices around (a flat in a city centre) the node and the broker have more to do.
+  - Limited: less traffic, but the node says nothing in rooms where it would still hear the device weakly.
+  - The adapter switches it off once per node when learned rooms are switched on. After that the setting is yours.
+  - Learned points and walks remember the limit that applied when they were recorded. Silence below that limit does not
+    count against a place, so points recorded with different settings stay comparable.
 - "Did not hear the device" is information, "was offline" is not: a receiver that fails or is added later is left out.
 - Other devices and postures are louder or quieter. A common offset of up to ±10 dB over all receivers is compensated.
 - Between the points of a room the position is interpolated, then smoothed like before. It always lies in the recognised room.
@@ -439,7 +448,7 @@ The same states below `global.*` are sent to **all** nodes (`espresense/rooms/*/
 | `ref_rssi` | RSSI@1m used for devices that do not broadcast their own value |
 | `tx_ref_rssi` | RSSI@1m the node itself advertises (used when nodes measure each other) |
 | `forget_ms` | Time after which a node forgets a device it no longer hears |
-| `max_distance` | Max distance the node reports (ESPresense side) |
+| `max_distance` | Max distance the node reports (ESPresense side), `0` = off. With learned rooms see [Learning rooms and positions](#learning-rooms-and-positions) |
 
 ### Per-device rssi@1m
 
@@ -679,6 +688,8 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (ticaki) When learned rooms are switched on, the adapter sets `max_distance` of each ESPresense node to 0 once, so that the nodes report weak devices too; it can be limited again
+- (ticaki) Learned points and walks remember below which signal level a node did not report the device (`max_distance`): silence below it no longer counts against a place
 - (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
 - (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
@@ -697,6 +708,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floor plan: the height of the plan can be dragged and is kept by the browser; Ctrl + mouse wheel zooms, the wheel alone scrolls the page
 - (ticaki) Learning: the device in use is shown at the top; the plan and the counts of points show only the points recorded with it
 - (ticaki) `devices.<id>.room` and `roomDistance` are the nearest node by distance again, as in 1.0, also with learned points; the learned room is in `roomId`, `roomName` and the lists of the rooms
+- (ticaki) Floorplan: with learned points, the floorplan shows the signal level between receivers instead of the measured distance; a distance measured with an NSPanel as sender is ignored
 - (ticaki) Learning: a point is recorded in 30 s instead of 60 s, the mean is exact to a few tenths of a dB already
 - (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself

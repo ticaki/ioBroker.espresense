@@ -44,6 +44,7 @@ var import_panel_access = require("./lib/panel-access.js");
 var import_panel_bridge = require("./lib/panel-bridge.js");
 var import_panel_manager = require("./lib/panel-manager.js");
 var import_link_stats = require("./lib/link-stats.js");
+var import_node_range = require("./lib/node-range.js");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
 var import_walks = require("./lib/walks.js");
@@ -121,6 +122,12 @@ class Espresense extends utils.Adapter {
   panels;
   /** hourly signal level between the receivers */
   linkStats = new import_link_stats.LinkStats();
+  /** reported `max_distance` of the nodes in this run */
+  nodeRanges = /* @__PURE__ */ new Map();
+  /** signal strength in 1 m the nodes use for a device (dBm), from their reports */
+  deviceRssi1m = /* @__PURE__ */ Object.create(null);
+  /** nodes whose `max_distance` was switched off once for learned rooms, kept in `nodeRangeDone` */
+  nodeRangeDone = /* @__PURE__ */ new Set();
   /** values of a link between receivers stay this much longer than those of a device */
   linkHoldMs = 3e5;
   constructor(options = {}) {
@@ -147,7 +154,7 @@ class Espresense extends utils.Adapter {
    * Is called when databases are connected and adapter received configuration.
    */
   async onReady() {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     await this.setState("info.connection", false, true);
     await this.library.init();
     this.log.info(`Starting ${this.name} adapter v${this.version}`);
@@ -176,6 +183,10 @@ class Espresense extends utils.Adapter {
     const temp = this.library.readdb("deviceDB");
     if (temp && temp.val && typeof temp.val == "string") {
       this.deviceDB = Object.assign(/* @__PURE__ */ Object.create(null), JSON.parse(temp.val));
+    }
+    const done = (_a = this.library.readdb("nodeRangeDone")) == null ? void 0 : _a.val;
+    if (done && typeof done === "string") {
+      JSON.parse(done).forEach((node) => this.nodeRangeDone.add(node));
     }
     await this.subscribeStatesAsync("devices.*");
     await this.subscribeStatesAsync("rooms.*");
@@ -207,7 +218,7 @@ class Espresense extends utils.Adapter {
       return;
     }
     const MAX_TIMEOUT_MS = 2 ** 31 - 1;
-    const handleS = (_b = (_a = (0, import_tuning.tuningOf)(this.config)) == null ? void 0 : _a.handleS) != null ? _b : testIt;
+    const handleS = (_c = (_b = (0, import_tuning.tuningOf)(this.config)) == null ? void 0 : _b.handleS) != null ? _c : testIt;
     this.mqttHandleIntervalMs = Math.min(Math.max(0, handleS) * 1e3, MAX_TIMEOUT_MS);
     testIt = this.config.MQTTUsername;
     if (typeof testIt != "string") {
@@ -323,7 +334,7 @@ class Espresense extends utils.Adapter {
       this.config.MQTTUsername,
       this.config.MQTTPassword
     );
-    await ((_c = this.panels) == null ? void 0 : _c.start());
+    await ((_d = this.panels) == null ? void 0 : _d.start());
     await this.applyNodeTuning();
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
@@ -546,7 +557,9 @@ class Espresense extends utils.Adapter {
       (room) => {
         var _a2, _b2;
         return (_b2 = (_a2 = this.panels) == null ? void 0 : _a2.isScanning(room)) != null ? _b2 : true;
-      }
+      },
+      Date.now,
+      (device, receiver) => this.reportFloor(device, receiver)
     );
     const learning = new import_learning.Learning(
       {
@@ -858,6 +871,9 @@ class Espresense extends utils.Adapter {
         this.signalTracker.seen(room2);
       }
       appeared(room2);
+      if (sub === "max_distance") {
+        this.applyNodeRange(room2, Number(message));
+      }
       return;
     }
     if (kind !== "devices" || message === null || typeof message !== "object") {
@@ -882,8 +898,62 @@ class Espresense extends utils.Adapter {
     if (selected.length && !selected.some((d) => d.id === key)) {
       return;
     }
+    if (typeof message["rssi@1m"] === "number") {
+      this.deviceRssi1m[device] = message["rssi@1m"];
+    }
     if (raw < 20 && raw >= -127) {
       this.learning.add(device, room, { rssi: raw, n: 1, t: Date.now() }, true);
+    }
+  }
+  /**
+   * Level below which a node does not report a device, because it calculates it to be farther away than its
+   * `max_distance`. Learned points and walks remember it, so the setting may be changed at any time.
+   *
+   * @param device cleaned device id
+   * @param receiver cleaned room id
+   * @returns raw signal strength in dBm, undefined if the receiver reports everything it hears
+   */
+  reportFloor(device, receiver) {
+    var _a, _b;
+    if ((_a = this.panels) == null ? void 0 : _a.isPanelRoom(receiver)) {
+      return void 0;
+    }
+    const setting = (key) => {
+      var _a2;
+      const value = (_a2 = this.library.readdb(`rooms.${receiver}.${key}`)) == null ? void 0 : _a2.val;
+      return typeof value === "number" ? value : void 0;
+    };
+    return (0, import_signal_tracker.nodeFloor)(
+      this.deviceRssi1m[device],
+      setting("absorption"),
+      setting("max_distance"),
+      (_b = setting("rx_offset_rssi")) != null ? _b : 0
+    );
+  }
+  /**
+   * Learned rooms need weak readings too: switch off `max_distance` of a node, once.
+   *
+   * @param node cleaned room id
+   * @param value its `max_distance`
+   */
+  applyNodeRange(node, value) {
+    var _a, _b;
+    this.nodeRanges.set(node, value);
+    if (this.nodeRangeDone.has(node) || !((_a = this.mqttClient) == null ? void 0 : _a.client.connected)) {
+      return;
+    }
+    const enabled = this.learning.command("learnGet", {}).enabled === true;
+    const action = (0, import_node_range.nodeRangeAction)(node, value, enabled, !!((_b = this.panels) == null ? void 0 : _b.isPanelRoom(node)), false);
+    if (action === "none") {
+      return;
+    }
+    this.nodeRangeDone.add(node);
+    this.library.writedp("nodeRangeDone", JSON.stringify([...this.nodeRangeDone]), import_definition.genericStateObjects.nodeRangeDone).catch((e) => this.log.warn(`Persisting nodeRangeDone failed: ${e}`));
+    if (action === "set") {
+      this.log.info(
+        `Node ${node}: max_distance set from ${value} to 0 (off) once, so that the node reports weak devices for learned rooms. It can be limited again in the settings of the node`
+      );
+      this.mqttClient.publish(`espresense/rooms/${node}/max_distance/set`, "0", { retain: false }).catch((e) => this.log.warn(`Node ${node}: max_distance cannot be set: ${e}`));
     }
   }
   /** Without a connection nothing is known about the nodes. They are online again with their next message. */
@@ -917,6 +987,11 @@ class Espresense extends utils.Adapter {
     }
     if (/^(learn|walk|route)/.test(obj.command)) {
       answer = { ...this.learning.command(obj.command, msg), panels: (_b = (_a = this.panels) == null ? void 0 : _a.panelRooms) != null ? _b : [] };
+      if (obj.command === "learnEnable") {
+        for (const [node, value] of this.nodeRanges) {
+          this.applyNodeRange(node, value);
+        }
+      }
     } else {
       let error;
       if (obj.command === "calibrateStart") {

@@ -62,6 +62,27 @@ export const deviationColor: Record<Deviation, string> = {
     none: '#9e9e9e',
 };
 
+/**
+ * Signal level of one direction between two receivers: mean of the last full hour, else the current one.
+ *
+ * @param hour rssiHour in dBm
+ * @param raw rawRssi in dBm
+ * @returns whole dB, undefined without a current value (missing, -1 or not negative)
+ */
+export function linkLevel(hour: number | undefined, raw: number | undefined): number | undefined {
+    const valid = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v) && v < 0 && v !== -1;
+    // a silent link is reset to -1, the value of its last hour stays: it is outdated then
+    if (!valid(raw)) {
+        return undefined;
+    }
+    return Math.round(valid(hour) ? hour : raw);
+}
+
+/** Levels of both directions as "-73 / -75 dBm", a missing one as dash; undefined if both are missing. */
+export function formatLevels(there: number | undefined, back: number | undefined): string | undefined {
+    return there === undefined && back === undefined ? undefined : `${there ?? '–'} / ${back ?? '–'} dBm`;
+}
+
 /** Grid step in metres: 1 m, other steps only if the lines would be very close together or hardly any visible. */
 export function gridStep(pxPerMetre: number): number {
     if (pxPerMetre >= 8) {

@@ -18,10 +18,17 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var signal_tracker_exports = {};
 __export(signal_tracker_exports, {
-  SignalTracker: () => SignalTracker
+  SignalTracker: () => SignalTracker,
+  nodeFloor: () => nodeFloor
 });
 module.exports = __toCommonJS(signal_tracker_exports);
 var import_rssi_filter = require("./rssi-filter");
+function nodeFloor(rssi1m, absorption, maxDistance, rxOffset = 0) {
+  if (rssi1m === void 0 || absorption === void 0 || maxDistance === void 0 || ![rssi1m, absorption, maxDistance, rxOffset].every(Number.isFinite) || maxDistance <= 0 || absorption <= 0) {
+    return void 0;
+  }
+  return Math.round((rssi1m - 10 * absorption * Math.log10(maxDistance) - rxOffset) * 10) / 10;
+}
 const RECEIVER_TIMEOUT_MS = 5 * 6e4;
 class SignalTracker {
   /**
@@ -29,15 +36,28 @@ class SignalTracker {
    * @param windowMs smoothing of reports that are not smoothed yet
    * @param works additional condition for a receiver, e.g. the scanner of a panel is switched on
    * @param now clock
+   * @param limit level below which a receiver itself does not report a device, see nodeFloor
    */
-  constructor(staleMs, windowMs, works = () => true, now = Date.now) {
+  constructor(staleMs, windowMs, works = () => true, now = Date.now, limit = () => void 0) {
     this.staleMs = staleMs;
     this.windowMs = windowMs;
     this.works = works;
     this.now = now;
+    this.limit = limit;
   }
   receivers = /* @__PURE__ */ new Map();
   devices = /* @__PURE__ */ new Map();
+  /**
+   * Level below which the receiver itself does not report the device now.
+   *
+   * @param deviceId cleaned device id
+   * @param receiver room id
+   * @returns dBm, undefined = no limit known
+   */
+  floor(deviceId, receiver) {
+    const floor = this.limit(deviceId, receiver);
+    return floor !== void 0 && Number.isFinite(floor) ? floor : void 0;
+  }
   /**
    * A receiver announced itself as online or offline.
    *
@@ -141,10 +161,14 @@ class SignalTracker {
         continue;
       }
       const entry = device.receivers.get(receiver);
+      const floor = this.floor(deviceId, receiver);
       if (entry && entry.last >= limit) {
         result[receiver] = { heard: true, rssi: entry.filter.value, sd: 0, n: 1 };
       } else if (this.onlineSince(receiver, limit) && device.since <= limit) {
         result[receiver] = { heard: false };
+      }
+      if (floor !== void 0 && result[receiver]) {
+        result[receiver].floor = floor;
       }
     }
     return result;
@@ -169,6 +193,7 @@ class SignalTracker {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  SignalTracker
+  SignalTracker,
+  nodeFloor
 });
 //# sourceMappingURL=signal-tracker.js.map

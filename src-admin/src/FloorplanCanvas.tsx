@@ -5,6 +5,7 @@ import {
     bounds,
     classifyDeviation,
     deviationColor,
+    formatLevels,
     distance3,
     gridStep,
     labelEvery,
@@ -94,6 +95,8 @@ export interface FloorplanCanvasProps {
     devices: CanvasDevice[];
     /** measured node-to-node distance (both directions averaged) */
     measuredBetween: (a: string, b: string) => number | undefined;
+    /** set = the lines show the signal level (sender, receiver) instead of the measured distance */
+    levelBetween?: (from: string, to: string) => number | undefined;
     selectedNode?: string;
     selectedDevice?: string;
     placingNode?: string;
@@ -739,8 +742,13 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 const pa = nodePos(a) as Vec3;
                 const pb = nodePos(b) as Vec3;
                 const geo = distance3(pa, pb);
-                const measured = measuredBetween(a.id, b.id);
+                // with levels nothing is compared: neutral colour, no rating
+                const { levelBetween } = props;
+                const measured = levelBetween ? undefined : measuredBetween(a.id, b.id);
                 const cls = classifyDeviation(geo, measured);
+                const ab = levelBetween?.(a.id, b.id);
+                const ba = levelBetween?.(b.id, a.id);
+                const noValue = measured === undefined && ab === undefined && ba === undefined;
                 const [x1, y1] = toScreen(pa[0], pa[1]);
                 const [x2, y2] = toScreen(pb[0], pb[1]);
                 const highlight = props.selectedNode === a.id || props.selectedNode === b.id;
@@ -758,17 +766,18 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             stroke={deviationColor[cls]}
                             strokeWidth={highlight ? 2 : 1.25}
                             strokeLinecap="round"
-                            strokeDasharray={cls === 'none' ? '5 4' : undefined}
+                            strokeDasharray={noValue ? '5 4' : undefined}
                             opacity={props.selectedNode && !highlight ? 0.35 : 0.9}
                         />
                         {(() => {
                             // label along the line, kept readable (never upside down)
                             let angle = (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI;
-                            if (angle > 90) {
-                                angle -= 180;
-                            } else if (angle < -90) {
-                                angle += 180;
+                            const flipped = Math.abs(angle) > 90;
+                            if (flipped) {
+                                angle -= Math.sign(angle) * 180;
                             }
+                            // in reading direction: the first level is sent by the receiver where the text starts
+                            const levels = flipped ? formatLevels(ba, ab) : formatLevels(ab, ba);
                             const mx = (x1 + x2) / 2;
                             const my = (y1 + y2) / 2;
                             return (
@@ -787,6 +796,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                                     {measured !== undefined
                                         ? ` · ${t('fpMeasured')} ${measured.toFixed(2)} m (${dev! > 0 ? '+' : ''}${dev}%)`
                                         : ''}
+                                    {levels ? ` · ${levels}` : ''}
                                 </text>
                             );
                         })()}

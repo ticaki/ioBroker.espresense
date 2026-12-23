@@ -60,6 +60,11 @@ export type Walk = {
     working: string[];
     /** receivers that smooth themselves */
     smoothed: string[];
+    /**
+     * receivers that did not report the device below a level of their own (dBm), e.g. a node with max_distance: below
+     * it silence does not mean "not heard"
+     */
+    floors?: { [receiver: string]: number };
     /** per receiver, in the order of time */
     samples: { [receiver: string]: WalkSample[] };
     /** what the adapter said during the walk, only the changes */
@@ -211,6 +216,9 @@ export function parseWalk(raw: unknown): Walk | undefined {
         .filter(s => isStep(s, end - start))
         .slice(0, WALK_MAX_STEPS)
         .sort((a, b) => a[0] - b[0]);
+    const floors = Object.entries(isRecord(raw.floors) ? raw.floors : {}).filter(
+        (entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+    );
     return {
         version: 1,
         id,
@@ -221,6 +229,7 @@ export function parseWalk(raw: unknown): Walk | undefined {
         ...(note ? { note } : {}),
         working: names(raw.working),
         smoothed: names(raw.smoothed),
+        ...(floors.length ? { floors: Object.fromEntries(floors.slice(0, 200)) } : {}),
         samples: Object.fromEntries(samples),
         ...(decisions.length ? { decisions } : {}),
         ...(marks.length ? { marks } : {}),
@@ -302,6 +311,10 @@ export function renameWalkReceiver(walk: Walk, from: string, to: string): boolea
     if (walk.samples[from]) {
         walk.samples[to] = [...(walk.samples[to] ?? []), ...walk.samples[from]].sort((a, b) => a[0] - b[0]);
         delete walk.samples[from];
+    }
+    if (walk.floors?.[from] !== undefined) {
+        walk.floors[to] = Math.max(walk.floors[to] ?? -Infinity, walk.floors[from]);
+        delete walk.floors[from];
     }
     return true;
 }

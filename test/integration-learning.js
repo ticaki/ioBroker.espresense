@@ -130,6 +130,8 @@ function learnSuite(suite, name, options, defineTests) {
                     resolve(resp);
                 });
             });
+        /** nodes the adapter sent a `max_distance` to, with the value */
+        ctx.ranges = [];
         ctx.file = async () => {
             try {
                 const { file } = await ctx.harness.objects.readFile(NS, 'learning/points.json', null);
@@ -168,6 +170,8 @@ function learnSuite(suite, name, options, defineTests) {
             await new Promise(r => ctx.server.listen(0, '127.0.0.1', r));
             const port = ctx.server.address().port;
             ctx.node = await mqtt.connectAsync(`mqtt://127.0.0.1:${port}`, { clientId: 'nodes' });
+            ctx.node.on('message', (topic, payload) => ctx.ranges.push(`${topic.split('/')[2]}=${payload}`));
+            await ctx.node.subscribeAsync('espresense/rooms/+/max_distance/set');
             for (const node of NODES) {
                 await ctx.node.publishAsync(`espresense/rooms/${node}/status`, 'online', { retain: true });
             }
@@ -178,6 +182,7 @@ function learnSuite(suite, name, options, defineTests) {
             await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.json').catch(() => {});
             await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.bak.json').catch(() => {});
             await ctx.harness.objects.delObjectAsync('system.adapter.home3d.0').catch(() => {});
+            await ctx.harness.states.setStateAsync(`${NS}.nodeRangeDone`, { val: '[]', ack: true });
             for (const id of Object.keys(ENUMS)) {
                 await ctx.harness.objects.delObjectAsync(id).catch(() => {});
             }
@@ -335,6 +340,18 @@ tests.integration(path.join(__dirname, '..'), {
                     expect((await ctx.send('learnGet')).receivers.map(r => r.id).sort()).to.deep.equal([...NODES].sort());
                 });
 
+                it('max_distance of a node is switched off once, a later limit stays', async function () {
+                    this.timeout(30000);
+                    await ctx.node.publishAsync('espresense/rooms/flur/max_distance', '16', { retain: true });
+                    await ctx.until(() => ctx.ranges.includes('flur=0'), 'max_distance/set');
+                    expect(ctx.logs().some(l => l.includes('Node flur: max_distance set from 16 to 0'))).to.equal(true);
+                    await ctx.until(async () => (await ctx.state('nodeRangeDone')) === '["flur"]', 'remembered');
+                    await ctx.node.publishAsync('espresense/rooms/flur/max_distance', '8', { retain: true });
+                    await ctx.until(async () => (await ctx.state('rooms.flur.max_distance')) === 8, 'setting');
+                    await sleep(3000);
+                    expect(ctx.ranges.filter(r => r === 'flur=0')).to.have.length(1);
+                });
+
                 it('room with receiver, the log explains the decision', async function () {
                     this.timeout(60000);
                     ctx.place = 'flur';
@@ -363,6 +380,14 @@ tests.integration(path.join(__dirname, '..'), {
                     await ctx.send('learnEnable', { enabled: false });
                     await ctx.until(async () => (await ctx.state('devices.phone_tim.room')) === 'schlafen', 'distance');
                     expect((await ctx.send('learnGet')).points).to.have.length(3);
+                    // max_distance is left alone while switched off and set when switched on again
+                    await ctx.node.publishAsync('espresense/rooms/wohnen/max_distance', '16', { retain: true });
+                    await ctx.until(async () => (await ctx.state('rooms.wohnen.max_distance')) === 16, 'setting');
+                    await sleep(3000);
+                    expect(ctx.ranges).to.not.include('wohnen=0');
+                    await ctx.send('learnEnable', { enabled: true });
+                    await ctx.until(() => ctx.ranges.includes('wohnen=0'), 'max_distance/set');
+                    await ctx.send('learnEnable', { enabled: false });
                     await ctx.send('learnRoomDelete', { id: 'Gaeste_Bad' });
                     await ctx.until(async () => (await ctx.ids('rooms.Gaeste_Bad.')).length === 0, 'objects deleted');
                     await ctx.until(async () => (await ctx.file()).points.length === 2, 'stored');

@@ -66,6 +66,18 @@ const genericStateObjects = {
     },
     native: {}
   },
+  nodeRangeDone: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "Nodes whose max_distance was switched off once for learned rooms",
+      type: "string",
+      role: "json",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
   presense: {
     _id: "",
     type: "state",

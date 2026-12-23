@@ -105,6 +105,9 @@ function parseWalk(raw) {
   const marks = (Array.isArray(raw.marks) ? raw.marks : []).filter((m) => isMark(m, end - start)).slice(0, WALK_MAX_MARKS).map(([ms, x, y]) => [ms, coordinate(x), coordinate(y)]).sort((a, b) => a[0] - b[0]);
   const anchor = parseAnchor(raw.anchor);
   const steps = (Array.isArray(raw.steps) ? raw.steps : []).filter((s) => isStep(s, end - start)).slice(0, WALK_MAX_STEPS).sort((a, b) => a[0] - b[0]);
+  const floors = Object.entries(isRecord(raw.floors) ? raw.floors : {}).filter(
+    (entry) => typeof entry[1] === "number" && Number.isFinite(entry[1])
+  );
   return {
     version: 1,
     id,
@@ -115,6 +118,7 @@ function parseWalk(raw) {
     ...note ? { note } : {},
     working: names(raw.working),
     smoothed: names(raw.smoothed),
+    ...floors.length ? { floors: Object.fromEntries(floors.slice(0, 200)) } : {},
     samples: Object.fromEntries(samples),
     ...decisions.length ? { decisions } : {},
     ...marks.length ? { marks } : {},
@@ -152,7 +156,7 @@ function renameDecisions(decisions, from, to) {
   return changed;
 }
 function renameWalkReceiver(walk, from, to) {
-  var _a, _b;
+  var _a, _b, _c, _d;
   if (from === to) {
     return false;
   }
@@ -166,6 +170,10 @@ function renameWalkReceiver(walk, from, to) {
   if (walk.samples[from]) {
     walk.samples[to] = [...(_b = walk.samples[to]) != null ? _b : [], ...walk.samples[from]].sort((a, b) => a[0] - b[0]);
     delete walk.samples[from];
+  }
+  if (((_c = walk.floors) == null ? void 0 : _c[from]) !== void 0) {
+    walk.floors[to] = Math.max((_d = walk.floors[to]) != null ? _d : -Infinity, walk.floors[from]);
+    delete walk.floors[from];
   }
   return true;
 }

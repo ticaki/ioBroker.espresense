@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { SignalTracker } from './signal-tracker';
+import { SignalTracker, nodeFloor } from './signal-tracker';
 
 describe('signal-tracker', () => {
     let now: number;
@@ -39,6 +39,43 @@ describe('signal-tracker', () => {
             b: { heard: false },
             c: { heard: false },
         });
+    });
+
+    it('a receiver with a limit of its own tells it for heard and silent devices', () => {
+        const limits: Record<string, number | undefined> = { a: -80, b: -85.5, c: NaN };
+        tracker = new SignalTracker(
+            30_000,
+            15_000,
+            () => true,
+            () => now,
+            (_device, receiver) => limits[receiver],
+        );
+        for (const r of ['a', 'b', 'c']) {
+            tracker.setOnline(r, true);
+        }
+        run(40, () => {
+            add('a', -60);
+            add('c', -70);
+        });
+        expect(tracker.signals('phone')).to.deep.equal({
+            a: { heard: true, rssi: -60, sd: 0, n: 1, floor: -80 },
+            b: { heard: false, floor: -85.5 },
+            c: { heard: true, rssi: -70, sd: 0, n: 1 },
+        });
+        expect(tracker.floor('phone', 'c')).to.equal(undefined);
+    });
+
+    it('level below which a node is silent', () => {
+        // a calibrated phone, standard settings of a node: 16 m are reached at -85.5 dBm
+        expect(nodeFloor(-53, 2.7, 16)).to.equal(-85.5);
+        expect(nodeFloor(-53, 2.7, 16, 5)).to.equal(-90.5);
+        expect(nodeFloor(-71, 2.7, 16)).to.equal(-103.5);
+        // switched off or unknown
+        expect(nodeFloor(-53, 2.7, 0)).to.equal(undefined);
+        expect(nodeFloor(undefined, 2.7, 16)).to.equal(undefined);
+        expect(nodeFloor(-53, undefined, 16)).to.equal(undefined);
+        expect(nodeFloor(-53, 0, 16)).to.equal(undefined);
+        expect(nodeFloor(-53, 2.7, NaN)).to.equal(undefined);
     });
 
     it('offline is not the same as not heard, also some time after the return', () => {

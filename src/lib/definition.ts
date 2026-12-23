@@ -34,6 +34,7 @@ export const genericStateObjects: {
     global: ioBroker.FolderObject;
     presense: ioBroker.StateObject;
     deviceDB: ioBroker.StateObject;
+    nodeRangeDone: ioBroker.StateObject;
     position: ioBroker.StateObject;
     positionQuality: ioBroker.StateObject;
     positionHome3d: ioBroker.StateObject;
@@ -73,6 +74,18 @@ export const genericStateObjects: {
         type: 'state',
         common: {
             name: 'genericStateObjects.deviceDB',
+            type: 'string',
+            role: 'json',
+            read: true,
+            write: false,
+        },
+        native: {},
+    },
+    nodeRangeDone: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'Nodes whose max_distance was switched off once for learned rooms',
             type: 'string',
             role: 'json',
             read: true,

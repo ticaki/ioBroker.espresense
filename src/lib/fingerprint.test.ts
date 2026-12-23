@@ -280,6 +280,57 @@ describe('fingerprint', () => {
     });
 });
 
+describe('fingerprint: receivers that do not report weak devices', () => {
+    // receiver x reaches room a only weakly; c only shows that x reports down to -95 dBm
+    const points = (limit?: number): LearnedPoint[] => {
+        const a = point('a', 'a', 0, 0, { x: limit === undefined ? -90 : null, k: -60, l: -70, m: -75 });
+        if (limit !== undefined) {
+            a.signals.x.floor = limit;
+        }
+        return [
+            a,
+            point('b', 'b', 5, 0, { x: null, k: -64, l: -66, m: -79 }),
+            point('c', 'c', 9, 9, { x: -96, k: -90, l: -90, m: -50 }),
+        ];
+    };
+    const best = (model: FingerprintModel, signals: Signals): string | undefined => model.match(signals)?.rooms[0].room;
+
+    it('silence below the limit of a receiver is no contradiction to a point learned without the limit', () => {
+        const model = new FingerprintModel(points());
+        const live = sig({ x: null, k: -61.5, l: -68.5, m: -77 });
+        // x should hear the device in room a at -90 dBm: silence speaks for room b
+        expect(best(model, live)).to.equal('b');
+        // ... unless x does not report anything below -85.5 dBm
+        live.x.floor = -85.5;
+        expect(best(model, live)).to.equal('a');
+        // a limit below the weakest level x ever reported changes nothing
+        live.x.floor = -99;
+        expect(best(model, live)).to.equal('b');
+    });
+
+    it('a weak signal is no contradiction to a point learned with a limit', () => {
+        const live = sig({ x: -90, k: -61.5, l: -68.5, m: -77 });
+        // learned as "not heard" in both rooms, the limit is not known: nothing speaks for one of them but the rest
+        const unknown = new FingerprintModel(points(-200)).match(live)!;
+        const known = new FingerprintModel(points(-85.5)).match(live)!;
+        const deviation = (result: typeof known, room: string): number =>
+            result.rooms.find(r => r.room === room)!.deviation;
+        // room a was learned while x was silent below -85.5 dBm: -90 dBm now fits it
+        expect(deviation(known, 'a')).to.be.lessThan(deviation(unknown, 'a'));
+        expect(deviation(known, 'b')).to.equal(deviation(unknown, 'b'));
+    });
+
+    it('places between two points keep the higher limit', () => {
+        const list = points(-85.5);
+        list.push(point('a2', 'a', 2, 0, { x: -84, k: -62, l: -69, m: -76 }));
+        const model = new FingerprintModel(list);
+        // half way between a (silent below -85.5) and a2 (-84): -86 dBm would lie below the limit, so silence fits
+        const between = sig({ x: null, k: -61, l: -69.5, m: -75.5 });
+        expect(best(model, between)).to.equal('a');
+        expect(model.match(between)!.rooms[0].deviation).to.be.lessThan(0.6);
+    });
+});
+
 describe('fingerprint: height', () => {
     const values = { kueche: -55, flur: -70, schlafen: -86, wohnen: -70 };
     const share = (weight: number, z?: number): PointMatch => ({

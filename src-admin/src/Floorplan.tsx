@@ -35,7 +35,9 @@ import {
     cleanId,
     deviationColor,
     distance3,
+    formatLevels,
     formatPosition,
+    linkLevel,
     mean,
     parsePosition,
     roundCm,
@@ -119,7 +121,7 @@ interface FloorplanState extends ConfigGenericState {
 }
 
 const POLL_MS = 1000;
-const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi'];
+const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi', 'max_distance'];
 const DEVICE_STATES = ['position', 'positionQuality', 'room'];
 
 /** Small colour square, same colour as the node marker / distance circle in the floorplan. */
@@ -277,6 +279,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 ...NODE_STATES.map(s => `${ns}.rooms.*.${s}`),
                 ...DEVICE_STATES.map(s => `${ns}.devices.*.${s}`),
                 `${ns}.devices.node_*.distance`,
+                `${ns}.devices.node_*.rawRssi`,
+                `${ns}.devices.node_*.rssiHour`,
             ];
             const states = await this.socket.getStates(patterns);
             this.values = {};
@@ -444,7 +448,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         return [...ids].sort();
     }
 
-    private nodes(): (CanvasNode & { absorption?: number; rxOffset?: number; floor?: string })[] {
+    private nodes(): (CanvasNode & { absorption?: number; rxOffset?: number; maxDistance?: number; floor?: string })[] {
         return this.nodeIds().map((id, color) => ({
             color,
             floor: this.floorOfNode(id),
@@ -454,6 +458,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             online: this.values[`${this.ns}.rooms.${id}.status`] === 'online',
             absorption: this.num(`rooms.${id}.absorption`),
             rxOffset: this.num(`rooms.${id}.rx_offset_rssi`),
+            maxDistance: this.num(`rooms.${id}.max_distance`),
         }));
     }
 
@@ -496,9 +501,19 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         });
     }
 
-    /** Measured node-to-node distance: node b sees node a as device node:a (and vice versa); averaged. */
-    private measuredBetween = (a: string, b: string): number | undefined =>
-        mean([this.num(`devices.node_${a}.${b}.distance`), this.num(`devices.node_${b}.${a}.distance`)]);
+    /**
+     * Measured node-to-node distance: node b sees node a as device node:a (and vice versa); averaged.
+     * A panel as sender does not count: its packet only carries a placeholder as level at 1 m.
+     */
+    private measuredBetween = (a: string, b: string): number | undefined => {
+        const sent = (from: string, to: string): number | undefined =>
+            this.state.panelRooms.includes(from) ? undefined : this.num(`devices.node_${from}.${to}.distance`);
+        return mean([sent(a, b), sent(b, a)]);
+    };
+
+    /** Signal level with which receiver "to" hears receiver "from". */
+    private levelBetween = (from: string, to: string): number | undefined =>
+        linkLevel(this.num(`devices.node_${from}.${to}.rssiHour`), this.num(`devices.node_${from}.${to}.rawRssi`));
 
     // ---------------------------------------------------------------- learned points and calibration
 
@@ -1167,6 +1182,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     private renderNodeTable(nodes: ReturnType<Floorplan['nodes']>): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
         const { floors } = this;
+        // with learned points the distances between receivers do not matter, the levels are shown unrated
+        const levels = !!this.state.learn?.enabled;
         // a ceiling makes the measured distance too long, that says nothing about the node
         const others = (node: (typeof nodes)[number]): string[] =>
             nodes.filter(n => n.id !== node.id && n.pos && n.floor === node.floor).map(n => n.id);
@@ -1203,7 +1220,12 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     <span>{t('fpRxOffset')}</span>
                                 </Tooltip>
                             </TableCell>
-                            <TableCell>{t('fpWorstPair')}</TableCell>
+                            <TableCell>
+                                <Tooltip title={t('fpMaxDistanceHint')}>
+                                    <span>{t('fpMaxDistance')}</span>
+                                </Tooltip>
+                            </TableCell>
+                            <TableCell>{t(levels ? 'fpWeakestLink' : 'fpWorstPair')}</TableCell>
                         </TableRow>
                     </TableHead>
                     <TableBody>
@@ -1233,6 +1255,20 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                   : absRel < 0.35
                                     ? deviationColor.warn
                                     : deviationColor.bad;
+                            // with levels: the neighbour with the lowest mean level of both directions
+                            let weakest: { other: string; level: number; text: string } | undefined;
+                            if (levels && n.pos) {
+                                for (const o of others(n)) {
+                                    const there = this.levelBetween(n.id, o);
+                                    const back = this.levelBetween(o, n.id);
+                                    const level = [there, back].filter(v => v !== undefined);
+                                    const text = formatLevels(there, back);
+                                    const avg = level.reduce((s, v) => s + v, 0) / level.length;
+                                    if (text && (!weakest || avg < weakest.level)) {
+                                        weakest = { other: o, level: avg, text };
+                                    }
+                                }
+                            }
                             const setAxis = (axis: 0 | 1 | 2, v: number): void => {
                                 const p: Vec3 = n.pos ? [...n.pos] : [0, 0, 0];
                                 p[axis] = roundCm(v);
@@ -1340,17 +1376,31 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                             width={48}
                                         />
                                     </TableCell>
-                                    <TableCell sx={{ color, whiteSpace: 'nowrap' }}>
-                                        {worst
-                                            ? `${this.state.nodeNames[worst.other] ?? worst.other}: ${worst.rel > 0 ? '+' : ''}${Math.round(worst.rel * 100)}%`
-                                            : '–'}
+                                    <TableCell>
+                                        <NumberInput
+                                            value={n.maxDistance}
+                                            onCommit={v =>
+                                                void this.write(`rooms.${n.id}.max_distance`, Math.max(0, v))
+                                            }
+                                            width={48}
+                                            testId={`max-distance-${n.id}`}
+                                        />
+                                    </TableCell>
+                                    <TableCell sx={{ color: levels ? undefined : color, whiteSpace: 'nowrap' }}>
+                                        {levels
+                                            ? weakest
+                                                ? `${this.state.nodeNames[weakest.other] ?? weakest.other}: ${weakest.text}`
+                                                : '–'
+                                            : worst
+                                              ? `${this.state.nodeNames[worst.other] ?? worst.other}: ${worst.rel > 0 ? '+' : ''}${Math.round(worst.rel * 100)}%`
+                                              : '–'}
                                     </TableCell>
                                 </TableRow>
                             );
                         })}
                         {!nodes.length && (
                             <TableRow>
-                                <TableCell colSpan={9}>{t('fpNoNodes')}</TableCell>
+                                <TableCell colSpan={10}>{t('fpNoNodes')}</TableCell>
                             </TableRow>
                         )}
                     </TableBody>
@@ -1360,7 +1410,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     component="div"
                     sx={{ mt: 1 }}
                 >
-                    {t('fpCalibrationHint')}
+                    {t(levels ? 'fpCalibrationHintLevels' : 'fpCalibrationHint')}
                 </Typography>
             </Paper>
         );
@@ -1549,7 +1599,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     <>
                         {this.props.alive && !this.state.sketchDraft && this.renderLearnBar()}
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 1 }}>
-                            <Typography variant="body2">{t('fpIntro')}</Typography>
+                            <Typography variant="body2">{t(learn?.enabled ? 'fpIntroLevels' : 'fpIntro')}</Typography>
                             <FormControlLabel
                                 control={
                                     <Switch
@@ -1567,9 +1617,13 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 {t('fpReload')}
                             </Button>
                             <Box sx={{ display: 'flex', gap: 1, fontSize: 12 }}>
-                                <span style={{ color: deviationColor.good }}>■ &lt;15%</span>
-                                <span style={{ color: deviationColor.warn }}>■ &lt;35%</span>
-                                <span style={{ color: deviationColor.bad }}>■ ≥35%</span>
+                                {!learn?.enabled && (
+                                    <>
+                                        <span style={{ color: deviationColor.good }}>■ &lt;15%</span>
+                                        <span style={{ color: deviationColor.warn }}>■ &lt;35%</span>
+                                        <span style={{ color: deviationColor.bad }}>■ ≥35%</span>
+                                    </>
+                                )}
                                 <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
                             </Box>
                         </Box>
@@ -1619,6 +1673,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             points={this.state.learnPointsVisible ? this.shownPoints(learn) : []}
                             onSelectPoint={id => this.setState({ learnPoint: id })}
                             measuredBetween={this.measuredBetween}
+                            levelBetween={learn?.enabled ? this.levelBetween : undefined}
                             selectedNode={this.state.selectedNode}
                             selectedDevice={this.state.selectedDevice}
                             placingNode={this.state.placingNode}

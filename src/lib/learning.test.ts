@@ -36,6 +36,8 @@ class World {
     enums: Record<string, string> = {};
     positions: Record<string, [number, number]> = {};
     floors: Record<string, string> = {};
+    /** receivers that do not report the device below this level */
+    limits: Record<string, number> = {};
     private timers: { at: number; run: () => void }[] = [];
     tracker!: SignalTracker;
     learning!: Learning;
@@ -57,6 +59,7 @@ class World {
             15_000,
             () => true,
             () => this.time,
+            (_device, receiver) => this.limits[receiver],
         );
         const add = (text: string): void => {
             this.log.push(text);
@@ -485,6 +488,22 @@ describe('learning', () => {
         expect(w.data.points.map(p => p.y)).to.deep.equal(ys);
     });
 
+    it('a point remembers below which level a receiver did not report while it was recorded', () => {
+        const w = new World();
+        w.limits.schlafen = -85.5;
+        w.learnAll();
+        expect(w.data.points.length).to.be.greaterThan(0);
+        for (const p of w.data.points) {
+            expect(p.signals.schlafen.floor, p.id).to.equal(-85.5);
+            expect(p.signals.kueche, p.id).to.not.have.property('floor');
+        }
+        // the limit of the node is switched off later: the points keep what was true when they were recorded
+        w.limits = {};
+        w.restart();
+        expect(w.data.points.every(p => p.signals.schlafen.floor === -85.5)).to.equal(true);
+        expect(parseLearnData(JSON.parse(w.saved!))?.points[0].signals.schlafen.floor).to.equal(-85.5);
+    });
+
     it('the uncertainty is calibrated with the own points, after changes again', async () => {
         const w = new World();
         w.learnAll();
@@ -729,6 +748,17 @@ describe('walks', () => {
         w.stay(room, seconds);
         expect(w.send('walkStop')).to.not.have.property('error');
     };
+
+    it('a walk remembers the limits of the receivers', () => {
+        const w = world();
+        w.limits.flur = -85.5;
+        walk(w);
+        expect(stored(w)[0].floors).to.deep.equal({ flur: -85.5 });
+        expect(parseWalk(JSON.parse(Object.values(w.files)[0]))?.floors).to.deep.equal({ flur: -85.5 });
+        w.limits = {};
+        walk(w, 'flur');
+        expect(stored(w)[1]).to.not.have.property('floors');
+    });
 
     it('start and stop: the raw values are stored in an own file', () => {
         const w = world();

@@ -338,6 +338,9 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
             } else if (isRecord(s) && [s.rssi, s.sd, s.n].every(v => typeof v === 'number' && Number.isFinite(v))) {
                 signals[receiver] = { heard: true, rssi: s.rssi as number, sd: s.sd as number, n: s.n as number };
             }
+            if (signals[receiver] && isRecord(s) && typeof s.floor === 'number' && Number.isFinite(s.floor)) {
+                signals[receiver].floor = s.floor;
+            }
         }
         return {
             id: text(p.id),
@@ -1963,6 +1966,13 @@ export class Learning {
         const { room, x, y, floor, z, device, start, end, samples, replaces } = recording;
         const working = this.tracker.receiverIds.filter(r => this.tracker.onlineSince(r, start));
         const { signals, quality } = summarize(samples, start, end, working);
+        for (const [receiver, signal] of Object.entries(signals)) {
+            // what the receiver itself did not report while recording, e.g. a node with max_distance
+            const limit = this.tracker.floor(device, receiver);
+            if (limit !== undefined) {
+                signal.floor = limit;
+            }
+        }
         this.data.pending = {
             id: replaces ?? `p${start.toString(36)}`,
             room,
@@ -2155,6 +2165,9 @@ export class Learning {
     private finishWalk(walking: Walking, end: number): void {
         this.endWalk();
         const { room, device, note, start, samples, smoothed, count, decisions, marks, anchor, steps } = walking;
+        const floors = this.tracker.receiverIds
+            .map((r): [string, number | undefined] => [r, this.tracker.floor(device, r)])
+            .filter((entry): entry is [string, number] => entry[1] !== undefined);
         const walk: Walk = {
             version: 1,
             id: `w${start.toString(36)}`,
@@ -2165,6 +2178,7 @@ export class Learning {
             ...(note ? { note } : {}),
             working: this.tracker.receiverIds.filter(r => this.tracker.onlineSince(r, start)),
             smoothed: [...smoothed],
+            ...(floors.length ? { floors: Object.fromEntries(floors) } : {}),
             // panels send their values with their own time: not necessarily in order
             samples: Object.fromEntries([...samples].map(([r, list]) => [r, list.sort((a, b) => a[0] - b[0])])),
             ...(decisions.length ? { decisions } : {}),

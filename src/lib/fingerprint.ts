@@ -5,12 +5,20 @@
  * receivers is characteristic for a place. Pure logic without adapter dependencies so it can be unit tested.
  */
 
-/** What one receiver says about a device. A receiver that was offline has no entry at all. */
-export type ReceiverSignal =
+type HeardOrSilent =
     /** mean raw signal strength without any correction in dBm, its standard deviation and the number of packets */
     | { heard: true; rssi: number; sd: number; n: number }
     /** the receiver was working but did not hear the device */
     | { heard: false };
+
+/** What one receiver says about a device. A receiver that was offline has no entry at all. */
+export type ReceiverSignal = HeardOrSilent & {
+    /**
+     * The receiver itself did not report this device below this level (dBm) when the signal was taken, e.g. a node
+     * with max_distance. Missing = no such limit known
+     */
+    floor?: number;
+};
 
 /** receiver (room id) -> signal */
 export type Signals = { [receiver: string]: ReceiverSignal };
@@ -152,6 +160,8 @@ type Reference = {
     variance: number[];
     /** additional variance if the current signal is weaker */
     hidden?: number[];
+    /** per receiver (index): limit of the receiver itself when the place was recorded, see ReceiverSignal */
+    floor?: (number | undefined)[];
     /** learned points behind it with their share */
     parts: [LearnedPoint, number][];
 };
@@ -218,6 +228,9 @@ export class FingerprintModel {
                     // few packets: the mean itself is uncertain
                     return s?.heard ? s.sd ** 2 / Math.max(s.n, 1) : 0;
                 }),
+                ...(Object.values(p.signals).some(v => v.floor !== undefined)
+                    ? { floor: this.receivers.map(r => p.signals[r]?.floor) }
+                    : {}),
                 parts: [[p, 1]],
             }));
         this.references.push(...single, ...places.map(p => this.fromPlace(p)));
@@ -251,6 +264,24 @@ export class FingerprintModel {
         };
     }
 
+    /**
+     * Below this a receiver is silent: the weakest value ever learned, or a higher limit of the receiver itself at
+     * the time of one of the compared signals.
+     *
+     * @param r index of the receiver
+     * @param limits limits of the receiver itself, see ReceiverSignal
+     * @returns dBm
+     */
+    private floorAt(r: number, ...limits: (number | undefined)[]): number {
+        let floor = this.floors[r];
+        for (const limit of limits) {
+            if (limit !== undefined && limit > floor) {
+                floor = limit;
+            }
+        }
+        return floor;
+    }
+
     private between(a: Reference, b: Reference, share: number): Reference {
         const mix = (u: number, v: number): number => u + (v - u) * share;
         return {
@@ -265,11 +296,19 @@ export class FingerprintModel {
                 if (Number.isNaN(u) && Number.isNaN(v)) {
                     return NaN;
                 }
-                const floor = this.floors[r] - 1;
-                const value = mix(Number.isNaN(u) ? floor : u, Number.isNaN(v) ? floor : v);
-                return value <= this.floors[r] ? NaN : value;
+                const [fa, fb] = [this.floorAt(r, a.floor?.[r]), this.floorAt(r, b.floor?.[r])];
+                const value = mix(Number.isNaN(u) ? fa - 1 : u, Number.isNaN(v) ? fb - 1 : v);
+                return value <= Math.max(fa, fb) ? NaN : value;
             }),
             variance: a.variance.map((u, r) => mix(u, b.variance[r])),
+            ...(a.floor || b.floor
+                ? {
+                      floor: this.receivers.map((_, r) => {
+                          const limits = [a.floor?.[r], b.floor?.[r]].filter(v => v !== undefined);
+                          return limits.length ? Math.max(...limits) : undefined;
+                      }),
+                  }
+                : {}),
             parts: [
                 [a.parts[0][0], 1 - share],
                 [b.parts[0][0], share],
@@ -282,9 +321,14 @@ export class FingerprintModel {
      *
      * @param reference the place
      * @param live current signals per receiver index, as in Reference
+     * @param limits current limits of the receivers themselves per receiver index, see ReceiverSignal
      * @returns deviation and number of compared receivers
      */
-    private compare(reference: Reference, live: (number | undefined)[]): { deviation: number; used: number } {
+    private compare(
+        reference: Reference,
+        live: (number | undefined)[],
+        limits: (number | undefined)[],
+    ): { deviation: number; used: number } {
         /** weaker: weight if the signal is weaker than expected */
         const heard: { diff: number; weight: number; weaker: number; vague: number }[] = [];
         /** heard on one side only: signal strength, floor, +1 = the current signal is the one heard */
@@ -308,9 +352,9 @@ export class FingerprintModel {
                     vague: 2 * Math.log((Math.sqrt(variance) + Math.sqrt(variance + hidden)) / 2 / SIGMA_DB),
                 });
             } else if (!Number.isNaN(now)) {
-                oneSided.push([now, this.floors[r], 1]);
+                oneSided.push([now, this.floorAt(r, limits[r], reference.floor?.[r]), 1]);
             } else if (!Number.isNaN(then)) {
-                oneSided.push([then, this.floors[r], -1]);
+                oneSided.push([then, this.floorAt(r, limits[r], reference.floor?.[r]), -1]);
             }
         }
         const cost = (offset: number): number => {
@@ -345,6 +389,7 @@ export class FingerprintModel {
             const s = signals[r];
             return s === undefined ? undefined : s.heard ? s.rssi : NaN;
         });
+        const limits = this.receivers.map(r => signals[r]?.floor);
         const known = live.filter(v => v !== undefined);
         if (!this.usable || known.length < MIN_RECEIVERS || known.filter(v => !Number.isNaN(v)).length < MIN_HEARD) {
             return undefined;
@@ -355,7 +400,7 @@ export class FingerprintModel {
             if (exclude !== undefined && reference.parts.some(([p]) => p.id === exclude)) {
                 continue;
             }
-            const { deviation, used } = this.compare(reference, live);
+            const { deviation, used } = this.compare(reference, live, limits);
             if (used >= MIN_RECEIVERS) {
                 receivers = Math.max(receivers, used);
                 all.push({ reference, deviation });
@@ -372,13 +417,13 @@ export class FingerprintModel {
             }
         }
         if (!this.places.length) {
-            this.floorFirst(rooms, receivers, live);
+            this.floorFirst(rooms, receivers, live, limits);
             return { rooms, receivers, estimate: room => this.finish(this.estimate(all, room, receivers)) };
         }
         this.addUp(all, rooms, receivers);
         const spots = this.points
             .filter(p => p.id !== exclude)
-            .map(point => ({ point, match: this.sameSpot(point, live) }))
+            .map(point => ({ point, match: this.sameSpot(point, live, limits) }))
             .filter(s => s.match > 0.05);
         const best = spots.reduce<(typeof spots)[0] | undefined>(
             (a, b) => (a && a.match >= b.match ? a : b),
@@ -392,7 +437,7 @@ export class FingerprintModel {
             }
             rooms.sort((a, b) => a.deviation - b.deviation);
         }
-        this.floorFirst(rooms, receivers, live);
+        this.floorFirst(rooms, receivers, live, limits);
         return {
             rooms,
             receivers,
@@ -414,8 +459,14 @@ export class FingerprintModel {
      * @param rooms rooms, best first, are changed
      * @param receivers number of compared receivers
      * @param live current signals per receiver index
+     * @param limits current limits of the receivers themselves per receiver index, see ReceiverSignal
      */
-    private floorFirst(rooms: RoomMatch[], receivers: number, live: (number | undefined)[]): void {
+    private floorFirst(
+        rooms: RoomMatch[],
+        receivers: number,
+        live: (number | undefined)[],
+        limits: (number | undefined)[],
+    ): void {
         const { floorOf } = this;
         if (!floorOf || rooms.length < 2) {
             return;
@@ -435,7 +486,9 @@ export class FingerprintModel {
             const value = live[r];
             if (value !== undefined) {
                 const floor = floorOf.receiver(receiver);
-                const heard = Number.isNaN(value) ? FLOOR_MIN : Math.max(value, FLOOR_MIN);
+                // silent below its own limit: the signal is somewhere below that limit, not at the weakest level
+                const silent = Math.max((limits[r] ?? FLOOR_MIN) - SIGMA_DB, FLOOR_MIN);
+                const heard = Number.isNaN(value) ? silent : Math.max(value, FLOOR_MIN);
                 loudest.set(floor, Math.max(loudest.get(floor) ?? FLOOR_MIN, heard));
             }
         });
@@ -461,9 +514,10 @@ export class FingerprintModel {
      *
      * @param point learned point
      * @param live current signals per receiver index
+     * @param limits current limits of the receivers themselves per receiver index, see ReceiverSignal
      * @returns 0..1
      */
-    private sameSpot(point: LearnedPoint, live: (number | undefined)[]): number {
+    private sameSpot(point: LearnedPoint, live: (number | undefined)[], limits: (number | undefined)[]): number {
         const differences: number[] = [];
         for (let r = 0; r < live.length; r++) {
             const now = live[r];
@@ -476,7 +530,7 @@ export class FingerprintModel {
             } else if (then.heard !== !Number.isNaN(now)) {
                 // heard clearly on one side only: another place
                 const value = then.heard ? then.rssi : now;
-                if (value > this.floors[r] + 2 * SAME_SPOT_DB) {
+                if (value > this.floorAt(r, limits[r], then.floor) + 2 * SAME_SPOT_DB) {
                     return 0;
                 }
             }
