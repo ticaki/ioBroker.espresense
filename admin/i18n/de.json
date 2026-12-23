@@ -572,6 +572,7 @@
     "flHeightOn": "auf: {name}",
     "flHeightSave": "Höhe speichern",
     "flPointConflict": "Ohne diesen Punkt wird die Stelle als {room} erkannt",
+    "flPointSamePlace": "Am selben Platz gibt es einen weiteren Punkt, aufgenommen mit {device}. Anzeigen",
     "flPointHeight": "Höhe {m} m",
     "flWalkHeight": "Tragehöhe (m über dem Boden)",
     "flWalkHeightHelp": "Auf etwa 10 cm genau reicht. Für eine andere Höhe nimm einen weiteren Rundgang auf.",

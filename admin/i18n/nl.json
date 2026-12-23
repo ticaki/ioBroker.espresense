@@ -572,6 +572,7 @@
     "flHeightOn": "op: {name}",
     "flHeightSave": "Hoogte opslaan",
     "flPointConflict": "Zonder dit punt wordt de plek herkend als {room}",
+    "flPointSamePlace": "Op dezelfde plek staat nog een punt, opgenomen met {device}. Tonen",
     "flPointHeight": "hoogte {m} m",
     "flWalkHeight": "Draaghoogte (m boven vloer)",
     "flWalkHeightHelp": "Ongeveer 10 cm nauwkeurig is genoeg. Neem voor een andere hoogte nog een rondgang op.",

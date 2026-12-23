@@ -572,6 +572,7 @@
     "flHeightOn": "在：{name}上",
     "flHeightSave": "保存高度",
     "flPointConflict": "没有这个点时，该位置会被识别为{room}",
+    "flPointSamePlace": "同一位置还有另一个点，用 {device} 录制。显示",
     "flPointHeight": "高度 {m} 米",
     "flWalkHeight": "携带高度（离地米数）",
     "flWalkHeightHelp": "精确到约 10 厘米即可。要记录另一高度，请再录一次走动记录。",

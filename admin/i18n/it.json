@@ -572,6 +572,7 @@
     "flHeightOn": "su: {name}",
     "flHeightSave": "Salva altezza",
     "flPointConflict": "Senza questo punto il luogo viene riconosciuto come {room}",
+    "flPointSamePlace": "Nello stesso posto c’è un altro punto, registrato con {device}. Mostra",
     "flPointHeight": "altezza {m} m",
     "flWalkHeight": "Altezza di trasporto (m)",
     "flWalkHeightHelp": "Basta una precisione di circa 10 cm. Per un’altra altezza registra un altro percorso.",

@@ -1061,6 +1061,30 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     {t('flPointConflict', { room: this.roomName(point.conflict) })}
                                 </Typography>
                             )}
+                            {(learn?.points ?? [])
+                                .filter(
+                                    o =>
+                                        o.id !== point.id &&
+                                        o.floor === point.floor &&
+                                        Math.hypot(o.x - point.x, o.y - point.y) < 0.05,
+                                )
+                                .map(o => (
+                                    // recorded at the same place with another device: on the plan they cover each other
+                                    <Typography
+                                        key={o.id}
+                                        variant="body2"
+                                        sx={{ mt: 1, cursor: 'pointer', textDecoration: 'underline' }}
+                                        onClick={() => this.setState({ learnPoint: o.id, learnConfirm: undefined })}
+                                        data-testid={`learn-point-same-${o.id}`}
+                                    >
+                                        {t('flPointSamePlace', {
+                                            device: this.state.deviceNames[o.device] ?? o.device,
+                                        })}
+                                        {o.conflict
+                                            ? ` ▲ ${t('flPointConflict', { room: this.roomName(o.conflict) })}`
+                                            : ''}
+                                    </Typography>
+                                ))}
                             <PointHeight
                                 key={point.id}
                                 lang={lang}

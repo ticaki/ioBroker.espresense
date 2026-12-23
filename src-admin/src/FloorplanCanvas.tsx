@@ -1189,60 +1189,63 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     });
 
     // ---- learned points and the place of the next recording ----
-    const pointEls = (props.points ?? []).map(p => {
-        const held = interaction?.kind === 'point' && interaction.id === p.id ? interaction : undefined;
-        const [x, y] = held ? toScreen(held.x, held.y) : toScreen(p.x, p.y);
-        return (
-            <g
-                key={`lp_${p.id}`}
-                data-point={p.id}
-                style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
-                pointerEvents={props.onSelectPoint ? undefined : 'none'}
-                onPointerDown={e => onPointDown(e, p)}
-            >
-                <circle
-                    cx={x}
-                    cy={y}
-                    r={held ? 26 : 16}
-                    fill={held ? p.color : 'transparent'}
-                    fillOpacity={0.25}
-                />
-                <rect
-                    x={x - 5}
-                    y={y - 5}
-                    width={10}
-                    height={10}
-                    rx={1.5}
-                    transform={`rotate(45 ${x} ${y})`}
-                    fill={p.color}
-                    stroke={bg}
-                    strokeWidth={1.5}
-                />
-                {p.conflict && (
-                    // a warning triangle at the upper right of the point
-                    <g
-                        data-testid="learn-conflict"
-                        transform={`translate(${x + 7} ${y - 7})`}
-                    >
-                        <path
-                            d="M 0 -7 L 7 5 H -7 Z"
-                            fill="#ffca28"
-                            stroke="#212121"
-                            strokeWidth={1.2}
-                            strokeLinejoin="round"
-                        />
-                        <path
-                            d="M 0 -3 V 1 M 0 3 V 3.2"
-                            stroke="#212121"
-                            strokeWidth={1.6}
-                            strokeLinecap="round"
-                        />
-                    </g>
-                )}
-                <title>{p.conflict ? `${p.label}\n${p.conflict}` : p.label}</title>
-            </g>
-        );
-    });
+    // points with a mark last, so on top: points recorded at the same place with several devices cover each other
+    const pointEls = [...(props.points ?? [])]
+        .sort((a, b) => Number(!!a.conflict) - Number(!!b.conflict))
+        .map(p => {
+            const held = interaction?.kind === 'point' && interaction.id === p.id ? interaction : undefined;
+            const [x, y] = held ? toScreen(held.x, held.y) : toScreen(p.x, p.y);
+            return (
+                <g
+                    key={`lp_${p.id}`}
+                    data-point={p.id}
+                    style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
+                    pointerEvents={props.onSelectPoint ? undefined : 'none'}
+                    onPointerDown={e => onPointDown(e, p)}
+                >
+                    <circle
+                        cx={x}
+                        cy={y}
+                        r={held ? 26 : 16}
+                        fill={held ? p.color : 'transparent'}
+                        fillOpacity={0.25}
+                    />
+                    <rect
+                        x={x - 5}
+                        y={y - 5}
+                        width={10}
+                        height={10}
+                        rx={1.5}
+                        transform={`rotate(45 ${x} ${y})`}
+                        fill={p.color}
+                        stroke={bg}
+                        strokeWidth={1.5}
+                    />
+                    {p.conflict && (
+                        // a warning triangle at the upper right of the point
+                        <g
+                            data-testid="learn-conflict"
+                            transform={`translate(${x + 7} ${y - 7})`}
+                        >
+                            <path
+                                d="M 0 -7 L 7 5 H -7 Z"
+                                fill="#ffca28"
+                                stroke="#212121"
+                                strokeWidth={1.2}
+                                strokeLinejoin="round"
+                            />
+                            <path
+                                d="M 0 -3 V 1 M 0 3 V 3.2"
+                                stroke="#212121"
+                                strokeWidth={1.6}
+                                strokeLinecap="round"
+                            />
+                        </g>
+                    )}
+                    <title>{p.conflict ? `${p.label}\n${p.conflict}` : p.label}</title>
+                </g>
+            );
+        });
     // ---- places marked during a walk ----
     const markEls = (props.walkMarks ?? []).map(([wx, wy], i) => {
         const [x, y] = toScreen(wx, wy);
