@@ -22,7 +22,7 @@ import { defaultPresenceOptions, Presence } from './lib/presence.js';
 import { maskIrk } from './lib/ble-identify.js';
 import { fetchPanelAccess } from './lib/panel-access.js';
 import { PanelBridge, roomId } from './lib/panel-bridge.js';
-import { panelBeaconKey, type PanelValue } from './lib/panel-manager.js';
+import { panelBeaconKey, panelBeaconS, type PanelValue } from './lib/panel-manager.js';
 import { LinkStats, type LinkHour } from './lib/link-stats.js';
 import { Calibrations, type CalibrationError } from './lib/calibration.js';
 import { Learning, parseLearnData, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
@@ -116,6 +116,8 @@ export class Espresense extends utils.Adapter {
     private panels: PanelBridge | undefined;
     /** hourly signal level between the receivers */
     private readonly linkStats = new LinkStats();
+    /** values of a link between receivers stay this much longer than those of a device */
+    private linkHoldMs = 300_000;
 
     public constructor(options: Partial<utils.AdapterOptions> = {}) {
         super({
@@ -244,6 +246,7 @@ export class Espresense extends utils.Adapter {
             }
         }
         this.unseenTimeMs = unseenTimeSec * 1000;
+        this.linkHoldMs = Math.max(300_000, 4000 * panelBeaconS(this.config.panelsBeacon));
         const hysteresis = Number(this.config.roomHysteresis);
         const dwell = Number(this.config.roomMinDwell);
         const minutes = (v: unknown, def: number): number =>
@@ -1017,6 +1020,8 @@ export class Espresense extends utils.Adapter {
                 const rooms = room === 'presense' && this.panels ? Object.keys(this.roomReadings[device] ?? {}) : [];
                 return Math.max(
                     this.readingBonus(room, ts, this.unseenTimeMs),
+                    // receivers hear each other only now and then: the beacon of a panel comes every 30 s, if at all
+                    this.rawDeviceIds[device]?.startsWith('node:') ? this.linkHoldMs : 0,
                     ...rooms.map(r => this.panels?.holdBonus(r, ts, this.unseenTimeMs) ?? 0),
                 );
             });

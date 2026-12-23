@@ -121,6 +121,8 @@ class Espresense extends utils.Adapter {
   panels;
   /** hourly signal level between the receivers */
   linkStats = new import_link_stats.LinkStats();
+  /** values of a link between receivers stay this much longer than those of a device */
+  linkHoldMs = 3e5;
   constructor(options = {}) {
     super({
       ...options,
@@ -232,6 +234,7 @@ class Espresense extends utils.Adapter {
       }
     }
     this.unseenTimeMs = unseenTimeSec * 1e3;
+    this.linkHoldMs = Math.max(3e5, 4e3 * (0, import_panel_manager.panelBeaconS)(this.config.panelsBeacon));
     const hysteresis = Number(this.config.roomHysteresis);
     const dwell = Number(this.config.roomMinDwell);
     const minutes = (v, def) => Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) * 6e4 : def;
@@ -942,14 +945,16 @@ class Espresense extends utils.Adapter {
       );
       await this.delay(100);
       await this.library.garbageColleting("devices.", this.unseenTimeMs, false, (id, ts) => {
-        var _a;
+        var _a, _b;
         const [, device, room] = id.split(".");
         const rooms = room === "presense" && this.panels ? Object.keys((_a = this.roomReadings[device]) != null ? _a : {}) : [];
         return Math.max(
           this.readingBonus(room, ts, this.unseenTimeMs),
+          // receivers hear each other only now and then: the beacon of a panel comes every 30 s, if at all
+          ((_b = this.rawDeviceIds[device]) == null ? void 0 : _b.startsWith("node:")) ? this.linkHoldMs : 0,
           ...rooms.map((r) => {
-            var _a2, _b;
-            return (_b = (_a2 = this.panels) == null ? void 0 : _a2.holdBonus(r, ts, this.unseenTimeMs)) != null ? _b : 0;
+            var _a2, _b2;
+            return (_b2 = (_a2 = this.panels) == null ? void 0 : _a2.holdBonus(r, ts, this.unseenTimeMs)) != null ? _b2 : 0;
           })
         );
       });
