@@ -19,18 +19,26 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var room_quality_exports = {};
 __export(room_quality_exports, {
   CHECK_WALK_PLACES: () => CHECK_WALK_PLACES,
+  MIN_CHECKS: () => MIN_CHECKS,
   NEIGHBOUR_MS: () => NEIGHBOUR_MS,
+  SAME_PLACE_M: () => SAME_PLACE_M,
   neighboursOf: () => neighboursOf,
-  roomQuality: () => roomQuality
+  roomQuality: () => roomQuality,
+  samePlaceAs: () => samePlaceAs
 });
 module.exports = __toCommonJS(room_quality_exports);
 const NEIGHBOUR_MS = 3e4;
 const CHECK_WALK_PLACES = 300;
-function neighboursOf(place) {
+const SAME_PLACE_M = 0.5;
+const MIN_CHECKS = 10;
+function neighboursOf(place, whole = false) {
   return (other) => {
     var _a, _b;
-    return other.walk === place.walk && Math.abs(((_a = other.at) != null ? _a : 0) - ((_b = place.at) != null ? _b : 0)) < NEIGHBOUR_MS;
+    return other.walk === place.walk && (whole || Math.abs(((_a = other.at) != null ? _a : 0) - ((_b = place.at) != null ? _b : 0)) < NEIGHBOUR_MS);
   };
+}
+function samePlaceAs(point) {
+  return (other) => other.id === point.id || !other.vague && other.floor === point.floor && Math.hypot(other.x - point.x, other.y - point.y) <= SAME_PLACE_M;
 }
 function roomQuality(checks) {
   var _a, _b;
@@ -48,15 +56,26 @@ function roomQuality(checks) {
   return new Map(
     [...rooms].map(([room, { right, n, wrong }]) => {
       const [confused] = [...wrong].sort((a, b) => b[1] - a[1]);
-      return [room, { share: right / n, n, ...confused ? { confused: confused[0] } : {} }];
+      return [
+        room,
+        {
+          share: right / n,
+          n,
+          ...confused ? { confused: confused[0] } : {},
+          ...n < MIN_CHECKS ? { few: true } : {}
+        }
+      ];
     })
   );
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   CHECK_WALK_PLACES,
+  MIN_CHECKS,
   NEIGHBOUR_MS,
+  SAME_PLACE_M,
   neighboursOf,
-  roomQuality
+  roomQuality,
+  samePlaceAs
 });
 //# sourceMappingURL=room-quality.js.map

@@ -7,8 +7,8 @@
 
 const HOUR_MS = 3_600_000;
 const MAX_LINKS = 500;
-/** An hour with fewer readings says too little */
-const MIN_READINGS = 12;
+/** An hour with fewer readings says too little: with the usual scatter of 4-5 dB the value would be off by more than 1 dB */
+const MIN_READINGS = 40;
 
 export type LinkHour = {
     sender: string;
@@ -46,6 +46,11 @@ function middleMean(histogram: Histogram): number {
 /** Collects the readings of every link per clock hour. */
 export class LinkStats {
     private links = new Map<string, Link>();
+
+    /**
+     * @param minReadings an hour with fewer readings is not reported
+     */
+    constructor(private readonly minReadings = MIN_READINGS) {}
 
     /**
      * One reading of a link.
@@ -95,7 +100,7 @@ export class LinkStats {
                     continue;
                 }
                 link.hours.delete(hour);
-                if (histogram.n >= MIN_READINGS) {
+                if (histogram.n >= this.minReadings) {
                     const { sender, receiver } = link;
                     result.push({ sender, receiver, rssi: middleMean(histogram), n: histogram.n });
                 }

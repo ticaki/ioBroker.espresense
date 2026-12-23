@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { House } from '../../src/lib/house-plan';
+import { groupMarks } from '../../src/lib/same-mark';
 import {
     bounds,
     classifyDeviation,
@@ -48,6 +49,9 @@ export interface CanvasPoint {
     group: string;
     /** set = the point is marked: what the others say about its place */
     conflict?: string;
+    /** with floor and place it decides which points are one mark */
+    room?: string;
+    floor?: string;
 }
 
 /** How well a room of the floor plan is found again */
@@ -119,7 +123,8 @@ export interface FloorplanCanvasProps {
     height: number;
     onSelectNode: (id: string | undefined) => void;
     onSelectDevice: (id: string | undefined) => void;
-    onMoveNode: (id: string, x: number, y: number) => void;
+    /** set = a placed receiver can be dragged */
+    onMoveNode?: (id: string, x: number, y: number) => void;
     onPlaceNode: (id: string, x: number, y: number) => void;
     t: Translate;
 }
@@ -487,12 +492,23 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         return best.index;
     };
 
-    const onPointDown = (e: React.PointerEvent, p: CanvasPoint): void => {
+    // points recorded at the same place with several devices are one mark: a pie with the colour of each device
+    const marks = groupMarks(props.points ?? []);
+    // the one with a warning answers the click
+    const markPoint = (members: CanvasPoint[]): CanvasPoint => members.find(m => m.conflict) ?? members[0];
+
+    const onPointDown = (e: React.PointerEvent): void => {
         if (e.button !== 0) {
             return;
         }
         e.stopPropagation();
         const [sx, sy] = localPoint(e);
+        // marks overlap: the one next to the finger answers, not the one drawn last
+        const distance = (m: CanvasPoint): number => {
+            const [x, y] = toScreen(m.x, m.y);
+            return Math.hypot(x - sx, y - sy);
+        };
+        const p = marks.map(markPoint).reduce((best, m) => (distance(m) < distance(best) ? m : best));
         const [px, py] = toScreen(p.x, p.y);
         svgRef.current?.setPointerCapture(e.pointerId);
         setInteraction({
@@ -584,7 +600,12 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             return;
         }
         const moved = interaction.moved || Math.hypot(sx - interaction.sx, sy - interaction.sy) > slop(e);
-        if (interaction.kind === 'pan') {
+        if (interaction.kind === 'node' && !props.onMoveNode) {
+            // a receiver that is fixed: swiping there moves the plan
+            if (moved) {
+                setInteraction({ kind: 'pan', pointerId: e.pointerId, sx, sy, view: v, moved });
+            }
+        } else if (interaction.kind === 'pan') {
             setView({
                 ...interaction.view,
                 ox: interaction.view.ox + sx - interaction.sx,
@@ -633,7 +654,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         svgRef.current?.releasePointerCapture(e.pointerId);
         if (interaction.kind === 'node') {
             if (interaction.moved) {
-                props.onMoveNode(interaction.id, interaction.x, interaction.y);
+                props.onMoveNode?.(interaction.id, interaction.x, interaction.y);
             }
             props.onSelectNode(interaction.id);
         } else if (interaction.kind === 'waypoint') {
@@ -930,7 +951,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 <g
                     key={`n_${n.id}`}
                     data-node={n.id}
-                    style={{ cursor: dragging ? 'grabbing' : 'grab' }}
+                    style={{ cursor: !props.onMoveNode ? 'pointer' : dragging ? 'grabbing' : 'grab' }}
                     pointerEvents={props.walkMarks ? 'none' : undefined}
                     onPointerDown={e => onNodeDown(e, n)}
                 >
@@ -1192,15 +1213,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     });
 
     // ---- learned points and the place of the next recording ----
-    // points recorded at the very same place with several devices are one mark: a pie with the colour of each device
-    const places = new Map<string, CanvasPoint[]>();
-    for (const p of props.points ?? []) {
-        const key = `${p.x.toFixed(2)}/${p.y.toFixed(2)}`;
-        places.set(key, [...(places.get(key) ?? []), p]);
-    }
-    const pointEls = [...places.values()].map(members => {
-        // the one with a mark answers the click
-        const p = members.find(m => m.conflict) ?? members[0];
+    const pointEls = marks.map(members => {
+        const p = markPoint(members);
         const held =
             interaction?.kind === 'point' && members.some(m => m.id === interaction.id) ? interaction : undefined;
         const [x, y] = held ? toScreen(held.x, held.y) : toScreen(p.x, p.y);
@@ -1216,7 +1230,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 data-points={members.length}
                 style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
                 pointerEvents={props.onSelectPoint ? undefined : 'none'}
-                onPointerDown={e => onPointDown(e, p)}
+                onPointerDown={onPointDown}
             >
                 <circle
                     cx={x}

@@ -521,6 +521,48 @@ describe('learning', () => {
         expect(w.data.points.filter(p => p.room === 'kueche' && p.x === first.x + 0.5)).to.have.length(2);
     });
 
+    it('points up to 5 cm apart are one mark and move together, not farther ones or other floors', () => {
+        const w = new World();
+        w.learnAll();
+        const [first] = w.data.points.filter(p => p.room === 'kueche');
+        const at = (id: string, dx: number, more: object = {}): object => ({
+            ...first,
+            id,
+            device: id,
+            x: first.x + dx,
+            ...more,
+        });
+        w.learning.load(
+            parseLearnData({
+                ...JSON.parse(w.saved!),
+                // "chain" is only close to "near"
+                points: [
+                    ...w.data.points,
+                    at('near', 0.04),
+                    at('chain', 0.08),
+                    at('far', 0.15),
+                    at('floor', 0, { floor: 'up' }),
+                    at('room', 0, { room: 'flur' }),
+                ],
+            }),
+        );
+        w.send('learnPointMove', { id: first.id, x: first.x + 0.5, y: first.y });
+        const x = (id: string): number => w.data.points.find(p => p.id === id)!.x;
+        expect([first.id, 'near', 'chain'].map(x)).to.deep.equal([first.x + 0.5, first.x + 0.5, first.x + 0.5]);
+        expect(['far', 'floor', 'room'].map(x)).to.deep.equal([first.x + 0.15, first.x, first.x]);
+    });
+
+    it('a point is only recorded again with its own device', () => {
+        const w = new World();
+        w.learnAll();
+        const point = w.data.points[2];
+        const before = JSON.stringify(w.data.points);
+        const answer = w.learning.command('learnStart', { device: 'tab', replaces: point.id }) as { error?: string };
+        expect(answer.error).to.equal('learnError_otherDevice');
+        expect(w.send('learnGet').recording).to.equal(undefined);
+        expect(JSON.stringify(w.data.points)).to.equal(before);
+    });
+
     it('a point remembers below which level a receiver did not report while it was recorded', () => {
         const w = new World();
         w.limits.schlafen = -85.5;
@@ -1295,7 +1337,7 @@ describe('rooms: how well they are found again', () => {
         expect(quality(w, 'flur')).to.include({ n: 2, confused: 'kueche' });
         expect(quality(w, 'kueche').share).to.be.lessThan(0.6);
         expect(quality(w, 'flur').share).to.be.lessThan(0.6);
-        expect(quality(w, 'schlafen')).to.deep.equal({ share: 1, n: 2 });
+        expect(quality(w, 'schlafen')).to.deep.equal({ share: 1, n: 2, few: true });
         const points: { room: string; conflict?: string }[] = w.send('learnGet').points;
         expect(points.filter(p => p.room === 'kueche').map(p => p.conflict)).to.include('flur');
         expect(points.filter(p => p.room === 'schlafen').every(p => p.conflict === undefined)).to.equal(true);
@@ -1322,9 +1364,9 @@ describe('rooms: how well they are found again', () => {
             w.send('learnPointDelete', { id: point.id });
         }
         // the last results stay until they are checked again: the colours do not vanish with every change
-        expect(quality(w, 'kueche')).to.deep.equal({ share: 0, n: 2, confused: 'flur' });
+        expect(quality(w, 'kueche')).to.deep.equal({ share: 0, n: 2, confused: 'flur', few: true });
         await check(w);
-        expect(quality(w, 'kueche')).to.deep.equal({ share: 1, n: 2 });
+        expect(quality(w, 'kueche')).to.deep.equal({ share: 1, n: 2, few: true });
         w.record('twin_a', 'flur', 5, 5);
         w.record('twin_b', 'flur', 5, 7);
         await check(w);

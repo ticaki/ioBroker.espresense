@@ -2,6 +2,7 @@ import type React from 'react';
 import { Box, Typography } from '@mui/material';
 import type { FloorplanCanvasProps } from './FloorplanCanvas';
 import type { Translate } from './learn';
+import { groupMarks } from '../../src/lib/same-mark';
 
 /** Colours of the plan that are explained by the legend */
 export const PLAN_COLORS = {
@@ -137,6 +138,24 @@ export default function PlanLegend(props: {
                 />,
             ),
             t('lgPoint', { device: name, n: count }),
+        ]);
+    }
+    if (groupMarks(canvas.points ?? []).some(m => m.length > 1)) {
+        entries.push([
+            'pie',
+            symbol(
+                <>
+                    <path
+                        d="M 0 0 V -7 A 7 7 0 0 1 0 7 Z"
+                        fill="#1e88e5"
+                    />
+                    <path
+                        d="M 0 0 V 7 A 7 7 0 0 1 0 -7 Z"
+                        fill="#8e24aa"
+                    />
+                </>,
+            ),
+            t('lgPie'),
         ]);
     }
     if (canvas.points?.some(p => p.conflict)) {

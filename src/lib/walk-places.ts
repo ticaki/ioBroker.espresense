@@ -17,7 +17,7 @@ const MIN_SD_AROUND = 4;
 /** A place with fewer receivers that hear the device says too little */
 const MIN_HEARD = 2;
 /** A mark this close to the anchor means: back at the start of the route (m) */
-const AT_ANCHOR = 1;
+const AT_ANCHOR = 0.3;
 /** Shorter rounds do not count */
 const MIN_ROUND_MS = 15_000;
 /** A mark tells the place of windows this close to it */

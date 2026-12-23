@@ -33,6 +33,7 @@ var import_learned_room = require("./learned-room");
 var import_room_assignment = require("./room-assignment");
 var import_rssi_filter = require("./rssi-filter");
 var import_walks = require("./walks");
+var import_same_mark = require("./same-mark");
 var import_walk_places = require("./walk-places");
 var import_room_quality = require("./room-quality");
 const RECORD_MS = 3e4;
@@ -797,6 +798,7 @@ class Learning {
    * The same run tells how well each room is found again, with the places of the walks if they are used.
    */
   async calibrate() {
+    var _a, _b, _c, _d;
     this.calibration = "running";
     const points = this.groupedPoints;
     const house = this.host.house();
@@ -821,7 +823,8 @@ class Learning {
         break;
       }
       await new Promise((resolve) => setImmediate(resolve));
-      const result = house ? this.createModel(all.filter((o) => o !== p)).match(p.signals) : plain == null ? void 0 : plain.match(p.signals, p.id);
+      const out = (0, import_room_quality.samePlaceAs)(p);
+      const result = house ? this.createModel(all.filter((o) => !out(o))).match(p.signals) : plain == null ? void 0 : plain.match(p.signals, out);
       const found = note(p.room, result);
       if (found !== void 0 && found !== p.room) {
         conflicts.set(p.id, found);
@@ -833,12 +836,16 @@ class Learning {
       }
     }
     const nth = Math.max(Math.ceil(walked.length / import_room_quality.CHECK_WALK_PLACES), 1);
+    const walksOf = /* @__PURE__ */ new Map();
+    for (const p of walked) {
+      walksOf.set(p.room, ((_a = walksOf.get(p.room)) != null ? _a : /* @__PURE__ */ new Set()).add((_b = p.walk) != null ? _b : ""));
+    }
     for (const [i, p] of walked.entries()) {
       if (i % nth || this.changedMeanwhile) {
         continue;
       }
       await new Promise((resolve) => setImmediate(resolve));
-      note(p.room, full.match(p.signals, (0, import_room_quality.neighboursOf)(p)));
+      note(p.room, full.match(p.signals, (0, import_room_quality.neighboursOf)(p, ((_d = (_c = walksOf.get(p.room)) == null ? void 0 : _c.size) != null ? _d : 0) > 1)));
     }
     const again = this.changedMeanwhile;
     this.calibration = "idle";
@@ -1620,8 +1627,8 @@ class Learning {
     if (typeof place === "string") {
       return place;
     }
-    const same = (p) => p === point || p.x === point.x && p.y === point.y && p.floor === point.floor && p.room === point.room;
-    this.data.points = this.data.points.map((p) => same(p) ? { ...p, ...place } : p);
+    const mark = new Set((0, import_same_mark.groupMarks)(this.data.points).find((g) => g.includes(point)));
+    this.data.points = this.data.points.map((p) => mark.has(p) ? { ...p, ...place } : p);
     this.pruneRoutes();
     this.host.log.debug(`Learned point ${point.id} moved to ${place.room} [${place.x},${place.y}]`);
     this.store();
@@ -1670,6 +1677,9 @@ class Learning {
     const old = msg.replaces === void 0 ? void 0 : this.data.points.find((p) => p.id === msg.replaces);
     if (msg.replaces !== void 0 && !old) {
       return "invalid";
+    }
+    if (old && old.device !== device) {
+      return "otherDevice";
     }
     const chosen = old && msg.x === void 0 ? old : this.placeOf(old ? { ...msg, room: old.room } : msg);
     if (typeof chosen === "string") {

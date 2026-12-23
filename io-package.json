@@ -179,6 +179,8 @@
     "unseenTime": 20,
     "selectedDevices": [],
     "MQTTHandleInterval": 10,
+    "stateFullRate": false,
+    "statePositionLive": true,
     "retainGlobal": false,
     "roomHysteresis": 20,
     "roomMinDwell": 5,

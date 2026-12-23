@@ -282,8 +282,11 @@ export function nextRoom(status: LearnStatus, current?: string, device?: string)
     return order.find(r => open(r.id))?.id;
 }
 
-/** Not the orange of the calculated positions and not the colour of the marker. */
-const COLORS = ['#e53935', '#1e88e5', '#43a047', '#8e24aa', '#00838f', '#6d4c41', '#9e9d24', '#3949ab'];
+/**
+ * No red, yellow or green: these say how well a room is found. Not the orange of the calculated positions and not the
+ * colour of the marker.
+ */
+const COLORS = ['#1e88e5', '#8e24aa', '#00838f', '#6d4c41', '#f48fb1', '#546e7a', '#1a237e', '#4dd0e1'];
 
 /**
  * Colour of the points recorded with a device. The order of the first recordings counts, so that a new device does not

@@ -42,6 +42,7 @@ module.exports = __toCommonJS(library_exports);
 var import_node_fs = __toESM(require("node:fs"));
 var import_definition = require("./definition");
 var import_ble_identify = require("./ble-identify");
+var import_write_throttle = require("./write-throttle");
 var _adapter, _prefix;
 class BaseClass {
   unload = false;
@@ -95,6 +96,9 @@ class Library extends BaseClass {
   defaults = {
     updateStateOnChangeOnly: true
   };
+  /** states that are written less often than they change; the memory always has the latest value */
+  throttle = new import_write_throttle.WriteThrottle();
+  writeRule = () => void 0;
   constructor(adapter, _options = null) {
     super(adapter, "library");
     this.stateDataBase = {};
@@ -257,9 +261,13 @@ class Library extends BaseClass {
    * @param val Value for this data point. Channel vals (old and new) are undefined so they never will be written.
    * @param obj The object definition for this data point (ioBroker.ChannelObject | ioBroker.DeviceObject | ioBroker.StateObject)
    * @param ack set ack to false if needed - NEVER after u subscript to states)
+   * @param options see WriteThrottle.offer(), only for states with a write rule
+   * @param options.force write it in any case
+   * @param options.reset the state is reset because nothing is known any more
    * @returns void
    */
-  async writedp(dp, val, obj = null, ack = true) {
+  async writedp(dp, val, obj = null, ack = true, options = {}) {
+    var _a;
     dp = this.cleandp(dp);
     let node = this.readdb(dp);
     const del = !this.isDirAllowed(dp);
@@ -297,10 +305,28 @@ class Library extends BaseClass {
     if (node) {
       this.setdb(dp, node.type, val, node.stateTyp, true);
     }
-    if (node && (this.defaults.updateStateOnChangeOnly || node.val != val || !node.ack)) {
+    if (!node) {
+      return;
+    }
+    const rule = del || val === void 0 ? void 0 : this.writeRule(dp);
+    if (rule || this.defaults.updateStateOnChangeOnly || node.val != val || !node.ack) {
+      if (rule && !this.throttle.has(dp) && node.val === val && node.ack && !options.force) {
+        this.throttle.seed(
+          dp,
+          this.convertToType(val, (_a = node.stateTyp) != null ? _a : typeof val),
+          rule
+        );
+        return;
+      }
       const typ = obj && obj.common && obj.common.type || node.stateTyp;
       if (typ && typ != typeof val && val !== void 0) {
         val = this.convertToType(val, typ);
+      }
+      if (rule) {
+        const force = options.force || !node.ack;
+        if (!this.throttle.offer(dp, val, Date.now(), rule, { ...options, force })) {
+          return;
+        }
       }
       if (!del) {
         await this.adapter.setState(dp, {
@@ -310,6 +336,13 @@ class Library extends BaseClass {
         });
       }
     }
+  }
+  /** Write the throttled values that were held back long enough. */
+  async writeDue() {
+    const now = Date.now();
+    await Promise.all(
+      this.throttle.due(now).map(([id, val]) => this.adapter.setState(id, { val, ts: now, ack: true }))
+    );
   }
   setForbiddenDirs(dirs) {
     this.forbiddenDirs = this.forbiddenDirs.concat(dirs);
@@ -356,6 +389,7 @@ class Library extends BaseClass {
         delete this.stateDataBase[dp];
       }
     }
+    this.throttle.forget(prefix);
     await this.adapter.delObjectAsync(prefix, { recursive: true });
     this.log.debug(`Delete tree: ${prefix}`);
   }
@@ -369,6 +403,7 @@ class Library extends BaseClass {
         continue;
       }
       delete this.stateDataBase[dp];
+      this.throttle.delete(dp);
       del.push(dp.split(".").slice(0, deep).join("."));
     }
     del = del.filter((item, pos, arr) => {
@@ -489,6 +524,7 @@ class Library extends BaseClass {
       return;
     }
     this.stateDataBase = {};
+    this.throttle.clear();
     const removedChannels = [];
     for (const state in states) {
       const dp = state.replace(`${this.adapter.name}.${this.adapter.instance}.`, "");
@@ -578,7 +614,7 @@ class Library extends BaseClass {
               }
               value = newVal;
             }
-            await this.writedp(id, value);
+            await this.writedp(id, value, null, true, { reset: true });
           }
         }
       }

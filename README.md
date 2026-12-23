@@ -704,6 +704,7 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (ticaki) Far fewer state writes: `devices.node_*.<receiver>.*` (except `presense`, `rssiHour`, `rssiHourCount`), `rssiVar`, `var` and `int` are written at most every 60 s, `position`, `positionHome3d` and `positionQuality` only after a relevant change, a change of the room or 60 s, `deviceDB` only for a new device or name and every 10 minutes
 - (ticaki) Floorplan: an ESPresense node that does not exist any more (offline, e.g. after a rename) can be removed, together with the messages the MQTT broker stores for it
 - (ticaki) Floorplan: learned rooms are coloured by how well they are found again, learned points that are taken for another room without themselves are marked
 - (ticaki) Learning: new switch *Use walks for recognition*: the recorded walks are split into many places to compare with, rooms are recognised more reliably

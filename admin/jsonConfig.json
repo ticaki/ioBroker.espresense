@@ -304,6 +304,30 @@
                     "hidden": "!!data.nodeTuning && data.nodeTuning !== 'custom'",
                     "newLine": true
                 },
+                "statePositionLive": {
+                    "type": "checkbox",
+                    "label": "statePositionLive",
+                    "help": "statePositionLiveHelp",
+                    "default": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "newLine": true
+                },
+                "stateFullRate": {
+                    "type": "checkbox",
+                    "label": "stateFullRate",
+                    "help": "stateFullRateHelp",
+                    "default": false,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12,
+                    "newLine": true
+                },
                 "devices": {
                     "newLine": true,
                     "type": "header",

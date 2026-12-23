@@ -11,6 +11,8 @@ declare global {
             MQTTUseServer: boolean;
             unseenTime: number;
             MQTTHandleInterval: number;
+            stateFullRate: boolean;
+            statePositionLive: boolean;
             selectedDevices: { name: string; id: string; entryRoom?: string }[];
             retainGlobal: boolean;
             roomHysteresis: number;

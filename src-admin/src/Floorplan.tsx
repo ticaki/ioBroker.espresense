@@ -12,6 +12,7 @@ import {
     FormControlLabel,
     Grid,
     IconButton,
+    Link,
     MenuItem,
     Paper,
     Select,
@@ -71,6 +72,7 @@ import {
     type HousePlacement,
     insidePolygon,
 } from '../../src/lib/house-plan';
+import { groupMarks } from '../../src/lib/same-mark';
 import { PointHeight } from './HeightField';
 import LearnWizard, { qualityText, toCanvasPoints, toRoomQuality, type LearnCanvas } from './LearnWizard';
 import { qualityColor } from './PlanLegend';
@@ -103,6 +105,10 @@ interface FloorplanState extends ConfigGenericState {
     learnOpen: boolean;
     learnBusy: boolean;
     learnPointsVisible: boolean;
+    /** rooms coloured by how well they are recognised */
+    roomColors: boolean;
+    /** placed receivers can be dragged */
+    moveNodes: boolean;
     learnPoint?: string;
     /** point that is recorded again */
     learnRepeat?: LearnPoint;
@@ -129,7 +135,7 @@ const POLL_MS = 1000;
 /** While the learning bar is closed the state of learning is only asked for with every so many polls */
 const CLOSED_POLL_EVERY = 5;
 const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi', 'max_distance'];
-const DEVICE_STATES = ['position', 'positionQuality', 'room'];
+const DEVICE_STATES = ['position', 'positionQuality', 'room', 'roomId', 'roomName'];
 
 /** Small colour square, same colour as the node marker / distance circle in the floorplan. */
 function NodeSwatch(props: { index: number }): React.JSX.Element {
@@ -181,6 +187,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             learnOpen: false,
             learnBusy: false,
             learnPointsVisible: true,
+            roomColors: true,
+            moveNodes: false,
             houseVisible: true,
             houseBusy: false,
             calibrations: [],
@@ -495,15 +503,21 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     distances[n] = d;
                 }
             }
-            const room = this.values[`${prefix}${id}.room`];
+            const text = (state: string): string | undefined => {
+                const val = this.values[`${prefix}${id}.${state}`];
+                return typeof val === 'string' && val ? val : undefined;
+            };
+            // room is the nearest receiver by distance, roomName what was recognised
+            const room = text('room');
+            const roomName = text('roomName');
             return {
                 id,
                 name,
                 named: configured.has(id) || (name !== id && cleanId(name) !== id),
                 pos: parsePosition(this.values[`${prefix}${id}.position`]),
                 quality: this.num(`devices.${id}.positionQuality`),
-                room: typeof room === 'string' && room ? room : undefined,
-                floor: typeof room === 'string' ? this.floorOfRoom(room) : undefined,
+                room: roomName ?? room,
+                floor: this.floorOfDevice(text('roomId'), roomName, room),
                 distances,
             };
         });
@@ -843,6 +857,26 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         return learned ? learned.floor : this.state.nodeNames[room] ? this.floorOfNode(room) : undefined;
     }
 
+    /**
+     * Floor of the recognised room, else of the nearest receiver
+     *
+     * @param area id of the ioBroker room
+     * @param name name of the recognised room
+     * @param room nearest receiver
+     */
+    private floorOfDevice(area?: string, name?: string, room?: string): string | undefined {
+        const rooms = this.state.learn?.rooms ?? [];
+        const learned = rooms.find(r => r.enumId && r.enumId === area) ?? rooms.find(r => r.name === name);
+        if (learned) {
+            return learned.floor;
+        }
+        const receivers = this.state.enums?.receivers ?? {};
+        const node = Object.keys(this.state.nodeNames).find(
+            id => (area && receivers[id]?.value === area) || this.state.nodeNames[id] === name,
+        );
+        return node ? this.floorOfNode(node) : room ? this.floorOfRoom(room) : undefined;
+    }
+
     private showFloor = (floor: string | undefined): void => {
         if (floor && floor !== this.floor) {
             this.setState({ floor });
@@ -980,6 +1014,16 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             }
                             label={`${this.getText('flShowPoints')} (${count})`}
                         />
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={this.state.roomColors}
+                                    onChange={e => this.setState({ roomColors: e.target.checked })}
+                                />
+                            }
+                            label={this.getText('flRoomColors')}
+                            data-testid="learn-room-colors"
+                        />
                         <Button
                             color="error"
                             sx={{ textTransform: 'none' }}
@@ -1006,7 +1050,13 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     open
                     onClose={close}
                 >
-                    <DialogContent>{t('flDeleteAllConfirm', { n: learn.points.length })}</DialogContent>
+                    <DialogContent>
+                        {t('flDeleteAllConfirm', {
+                            n: learn.points.length,
+                            walks: learn.walks.length,
+                            routes: learn.routes.length,
+                        })}
+                    </DialogContent>
                     <DialogActions>
                         <Button
                             autoFocus
@@ -1053,21 +1103,21 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 })}
                             </Typography>
                             <Typography>
-                                {t(`flQuality_${point.quality}`)} · x {formatNumber(point.x, lang, 2, 2)} m, y{' '}
+                                {t(`flPointQuality_${point.quality}`)} · x {formatNumber(point.x, lang, 2, 2)} m, y{' '}
                                 {formatNumber(point.y, lang, 2, 2)} m
                             </Typography>
                             {point.conflict && (
-                                <Typography color="warning.main">
-                                    {t('flPointConflict', { room: this.roomName(point.conflict) })}
-                                </Typography>
+                                <Alert
+                                    severity="warning"
+                                    sx={{ my: 1 }}
+                                    data-testid="learn-point-conflict"
+                                >
+                                    {t('flPointConflictAdvice', { room: this.roomName(point.conflict) })}
+                                </Alert>
                             )}
-                            {(learn?.points ?? [])
-                                .filter(
-                                    o =>
-                                        o.id !== point.id &&
-                                        o.floor === point.floor &&
-                                        Math.hypot(o.x - point.x, o.y - point.y) < 0.05,
-                                )
+                            {groupMarks(learn.points)
+                                .find(mark => mark.includes(point))
+                                ?.filter(o => o !== point)
                                 .map(o => (
                                     // recorded at the same place with another device: on the plan they cover each other
                                     <Typography
@@ -1127,15 +1177,20 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     </Button>
                     {learnConfirm !== 'point' && (
                         <Button
-                            disabled={!learn.session?.device || !!learn.recording || !!learn.walking || !!learn.pending}
+                            disabled={!!learn.recording || !!learn.walking || !!learn.pending}
                             data-testid="learn-point-repeat"
                             onClick={() => {
                                 close();
                                 this.setState({ learnOpen: true, learnRepeat: point });
-                                void this.learnCommand('learnSession', { step: 'record', room: point.room });
+                                // with the device of the point: with another one its values would be replaced
+                                void this.learnCommand('learnSession', {
+                                    step: 'record',
+                                    room: point.room,
+                                    device: point.device,
+                                });
                             }}
                         >
-                            {t('flRecordAgain')}
+                            {t('flRecordAgainWith', { device: this.deviceName(point.device) })}
                         </Button>
                     )}
                     <Button onClick={close}>{t(learnConfirm === 'point' ? 'fpSketchCancel' : 'fpClose')}</Button>
@@ -1217,7 +1272,6 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 height={Math.round(Math.min(Math.max(window.innerHeight * 0.5, 280), 520))}
                 onSelectNode={() => {}}
                 onSelectDevice={() => {}}
-                onMoveNode={() => {}}
                 onPlaceNode={() => {}}
                 t={this.tr}
                 {...canvas}
@@ -1306,7 +1360,11 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             .flatMap(r => (r.quality ? [{ id: r.id, name: this.roomName(r.id), quality: r.quality }] : []))
             .sort((a, b) => a.quality.share - b.quality.share);
         const conflicts = (learn.points ?? []).filter(p => p.conflict);
-        if (!rooms.length && !conflicts.length) {
+        const points = learn.points ?? [];
+        const untrained = points.length
+            ? learn.rooms.filter(r => !r.quality && !points.some(p => p.room === r.id)).map(r => this.roomName(r.id))
+            : [];
+        if (!rooms.length && !conflicts.length && !untrained.length) {
             return null;
         }
         return (
@@ -1322,7 +1380,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         variant="body2"
                         sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
                     >
-                        <span style={{ color: qualityColor(r.quality.share) }}>■</span>
+                        <span style={{ color: r.quality.few ? '#9e9e9e' : qualityColor(r.quality.share) }}>■</span>
                         <span>
                             <b>{r.name}</b>: {qualityText(r.quality, t, this.roomName, this.language)}
                         </span>
@@ -1332,23 +1390,37 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     <Typography
                         key={p.id}
                         variant="body2"
-                        sx={{ display: 'flex', alignItems: 'baseline', gap: 1, cursor: 'pointer' }}
-                        onClick={() => {
-                            this.showFloor(p.floor);
-                            this.setState({ learnPoint: p.id });
-                        }}
-                        data-testid={`room-quality-point-${p.id}`}
+                        sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
                     >
                         <span style={{ color: '#f9a825' }}>▲</span>
-                        <span>
+                        <Link
+                            component="button"
+                            variant="body2"
+                            underline="always"
+                            sx={{ textAlign: 'left', py: 0.5 }}
+                            onClick={() => {
+                                this.showFloor(p.floor);
+                                this.setState({ learnPoint: p.id });
+                            }}
+                            data-testid={`room-quality-point-${p.id}`}
+                        >
                             <b>
                                 {this.roomName(p.room)} ({formatNumber(p.x, this.language, 1, 1)} /{' '}
                                 {formatNumber(p.y, this.language, 1, 1)})
                             </b>
                             : {t('flPointConflict', { room: this.roomName(p.conflict as string) })}
-                        </span>
+                        </Link>
                     </Typography>
                 ))}
+                {untrained.length > 0 && (
+                    <Typography
+                        variant="body2"
+                        sx={{ mt: 0.5 }}
+                        data-testid="room-quality-untrained"
+                    >
+                        {t('flUntrained', { rooms: untrained.join(', ') })}
+                    </Typography>
+                )}
             </Paper>
         );
     }
@@ -1766,6 +1838,14 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         {this.state.error}
                     </Alert>
                 )}
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ mb: 1 }}
+                    data-testid="instant-changes"
+                >
+                    {t('fpInstant')}
+                </Typography>
                 {this.renderPointDialog()}
                 {this.renderRemoveDialog()}
                 {calibrate && (
@@ -1803,6 +1883,17 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                     />
                                 }
                                 label={t('fpShowPairs')}
+                            />
+                            <FormControlLabel
+                                control={
+                                    <Switch
+                                        size="small"
+                                        checked={this.state.moveNodes}
+                                        onChange={e => this.setState({ moveNodes: e.target.checked })}
+                                    />
+                                }
+                                label={t('fpMoveNodes')}
+                                data-testid="move-nodes"
                             />
                             <Button
                                 size="small"
@@ -1866,7 +1957,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             devices={this.onFloor(devices)}
                             points={this.state.learnPointsVisible ? this.shownPoints(learn) : []}
                             roomQuality={
-                                learn && this.state.learnPointsVisible
+                                learn && this.state.roomColors
                                     ? toRoomQuality(learn, this.tr, this.roomName, this.language)
                                     : undefined
                             }
@@ -1882,10 +1973,14 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             height={520}
                             onSelectNode={id => this.setState({ selectedNode: id })}
                             onSelectDevice={id => void this.selectDevice(id)}
-                            onMoveNode={(id, x, y) => {
-                                const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
-                                this.writePosition(id, [x, y, z]);
-                            }}
+                            onMoveNode={
+                                this.state.moveNodes
+                                    ? (id, x, y) => {
+                                          const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
+                                          this.writePosition(id, [x, y, z]);
+                                      }
+                                    : undefined
+                            }
                             onPlaceNode={(id, x, y) => {
                                 if (this.floors.length && this.floorOfNode(id) !== this.floor) {
                                     void this.moveToFloor(id, this.floor as string);
@@ -1895,7 +1990,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             }}
                             t={this.tr}
                         />
-                        {learn && this.state.learnPointsVisible && this.renderRoomQuality(learn)}
+                        {learn && this.renderRoomQuality(learn)}
                         <Grid
                             container
                             spacing={1}

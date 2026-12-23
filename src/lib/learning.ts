@@ -59,8 +59,16 @@ import {
     type WalkStep,
     type WalkStepKind,
 } from './walks';
+import { groupMarks } from './same-mark';
 import { walkPlaces } from './walk-places';
-import { CHECK_WALK_PLACES, neighboursOf, roomQuality, type RoomCheck, type RoomQuality } from './room-quality';
+import {
+    CHECK_WALK_PLACES,
+    neighboursOf,
+    roomQuality,
+    samePlaceAs,
+    type RoomCheck,
+    type RoomQuality,
+} from './room-quality';
 
 /** Duration of a recording: the mean of a lying device is exact to a few tenths of a dB after 30 s already */
 export const RECORD_MS = 30_000;
@@ -161,6 +169,7 @@ export type LearnError =
     | 'notReady'
     | 'tooShort'
     | 'otherRoom'
+    | 'otherDevice'
     | 'noRoute';
 
 export type LearningHost = {
@@ -1159,9 +1168,11 @@ export class Learning {
                 break;
             }
             await new Promise(resolve => setImmediate(resolve));
+            // also what was recorded at the same place: the point of another device there would simply find it
+            const out = samePlaceAs(p);
             const result = house
-                ? this.createModel(all.filter(o => o !== p)).match(p.signals)
-                : plain?.match(p.signals, p.id);
+                ? this.createModel(all.filter(o => !out(o))).match(p.signals)
+                : plain?.match(p.signals, out);
             const found = note(p.room, result);
             if (found !== undefined && found !== p.room) {
                 conflicts.set(p.id, found);
@@ -1173,13 +1184,18 @@ export class Learning {
             }
         }
         const nth = Math.max(Math.ceil(walked.length / CHECK_WALK_PLACES), 1);
+        const walksOf = new Map<string, Set<string>>();
+        for (const p of walked) {
+            walksOf.set(p.room, (walksOf.get(p.room) ?? new Set()).add(p.walk ?? ''));
+        }
         for (const [i, p] of walked.entries()) {
             if (i % nth || this.changedMeanwhile) {
                 continue;
             }
             await new Promise(resolve => setImmediate(resolve));
             // the walls are estimated without walks: one model serves all of them
-            note(p.room, full.match(p.signals, neighboursOf(p)));
+            // a room with two walks is checked honestly: one walk is found with the other one
+            note(p.room, full.match(p.signals, neighboursOf(p, (walksOf.get(p.room)?.size ?? 0) > 1)));
         }
         const again = this.changedMeanwhile;
         this.calibration = 'idle';
@@ -2034,10 +2050,9 @@ export class Learning {
         if (typeof place === 'string') {
             return place;
         }
-        // points recorded at the very same place with other devices are one place on the plan: they move along
-        const same = (p: StoredPoint): boolean =>
-            p === point || (p.x === point.x && p.y === point.y && p.floor === point.floor && p.room === point.room);
-        this.data.points = this.data.points.map(p => (same(p) ? { ...p, ...place } : p));
+        // points recorded at the same place with other devices are one mark on the plan: they move along
+        const mark = new Set(groupMarks(this.data.points).find(g => g.includes(point)));
+        this.data.points = this.data.points.map(p => (mark.has(p) ? { ...p, ...place } : p));
         this.pruneRoutes();
         this.host.log.debug(`Learned point ${point.id} moved to ${place.room} [${place.x},${place.y}]`);
         this.store();
@@ -2088,6 +2103,10 @@ export class Learning {
         const old = msg.replaces === undefined ? undefined : this.data.points.find(p => p.id === msg.replaces);
         if (msg.replaces !== undefined && !old) {
             return 'invalid';
+        }
+        // recorded again with another device it would replace what this device has measured there
+        if (old && old.device !== device) {
+            return 'otherDevice';
         }
         // a point that is recorded again stays where it is unless another place is given
         const chosen = old && msg.x === undefined ? old : this.placeOf(old ? { ...msg, room: old.room } : msg);

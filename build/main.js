@@ -53,6 +53,8 @@ var import_signal_tracker = require("./lib/signal-tracker.js");
 var import_tuning = require("./lib/tuning.js");
 var import_room_enums = require("./lib/room-enums.js");
 var import_json_file = require("./lib/json-file.js");
+var import_write_throttle = require("./lib/write-throttle.js");
+var import_device_list = require("./lib/device-list.js");
 var import_house_plan = require("./lib/house-plan.js");
 var import_house_source = require("./lib/house-source.js");
 const RESTART_BONUS_MS = 15e3;
@@ -62,6 +64,7 @@ const WALK_SKIP_MS = 500;
 const HOUSE_FILE = "floorplan/house";
 const HOME3D_FILE = "data.json";
 const OCCUPANCY_RESET_MS = 6e4;
+const ROOM_UPDATE_MS = 500;
 class Espresense extends utils.Adapter {
   library;
   unload = false;
@@ -71,7 +74,13 @@ class Espresense extends utils.Adapter {
   timeout = void 0;
   startDelay = void 0;
   unseenCheckTime = 5e3;
-  deviceDB = /* @__PURE__ */ Object.create(null);
+  deviceList = new import_device_list.DeviceList();
+  /** the stored list was read, it may be written */
+  deviceListLoaded = false;
+  /** devices with new readings in this collecting interval */
+  roomPending = /* @__PURE__ */ new Set();
+  roomUpdatedAt = /* @__PURE__ */ Object.create(null);
+  roomTimers = /* @__PURE__ */ Object.create(null);
   delayedMessages = /* @__PURE__ */ Object.create(null);
   roomDB = /* @__PURE__ */ Object.create(null);
   calculateDelayTimeout = /* @__PURE__ */ Object.create(null);
@@ -141,6 +150,10 @@ class Espresense extends utils.Adapter {
       name: "espresense"
     });
     this.library = new import_library.Library(this);
+    this.library.writeRule = (id) => {
+      var _a, _b;
+      return (0, import_write_throttle.writeRule)(id, ((_a = this.config) == null ? void 0 : _a.stateFullRate) === true, ((_b = this.config) == null ? void 0 : _b.statePositionLive) !== false);
+    };
     this.calibrations = this.createCalibrations();
     this.roomEnums = this.createRoomEnums();
     this.learnFile = new import_json_file.JsonFile(this, LEARN_FILE);
@@ -187,13 +200,15 @@ class Espresense extends utils.Adapter {
     }
     const temp = this.library.readdb("deviceDB");
     if (temp && temp.val && typeof temp.val == "string") {
-      this.deviceDB = Object.assign(/* @__PURE__ */ Object.create(null), JSON.parse(temp.val));
+      this.deviceList.load(temp.val);
     }
+    this.deviceListLoaded = true;
     const done = (_a = this.library.readdb("nodeRangeDone")) == null ? void 0 : _a.val;
     if (done && typeof done === "string") {
       JSON.parse(done).forEach((node) => this.nodeRangeDone.add(node));
     }
-    await this.subscribeStatesAsync("devices.*");
+    await this.subscribeStatesAsync("devices.*.convert");
+    await this.subscribeStatesAsync("devices.*.calibrate2m");
     await this.subscribeStatesAsync("rooms.*");
     await this.subscribeStatesAsync("global.*");
     await this.subscribeStatesAsync("settings.*");
@@ -344,6 +359,9 @@ class Espresense extends utils.Adapter {
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
       this.checkReceivers();
+      if (this.deviceList.maintain()) {
+        this.writeDeviceList().catch((e) => this.log.warn(`Persisting deviceDB failed: ${e}`));
+      }
       for (const hour of this.linkStats.take(Date.now())) {
         this.writeLinkHour(hour).catch((e) => this.log.warn(`Link ${hour.sender} ${hour.receiver}: ${e}`));
       }
@@ -901,9 +919,9 @@ class Espresense extends utils.Adapter {
     delete this.rawDeviceIds[sender];
     for (const beacon of beacons) {
       delete this.namedDevices[beacon];
-      delete this.deviceDB[beacon];
+      delete this.deviceList.devices[beacon];
     }
-    await this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB);
+    await this.writeDeviceList();
     const affected = Object.keys(this.roomAssignments).filter((device) => {
       const readings = this.roomReadings[device];
       const used = !!(readings == null ? void 0 : readings[id]) || this.effectiveRooms[device] === id;
@@ -1130,6 +1148,10 @@ class Espresense extends utils.Adapter {
           await this.handleMessage(dp, cmd, false);
         }
       }
+      for (const device of this.roomPending) {
+        this.roomPending.delete(device);
+        await this.refreshRoom(device).catch((e) => this.log.warn(`Room update ${device} failed: ${e}`));
+      }
       this.delayedMessages = Object.fromEntries(
         Object.entries(this.delayedMessages).filter(([_, v]) => v != void 0)
       );
@@ -1148,6 +1170,7 @@ class Espresense extends utils.Adapter {
           })
         );
       });
+      await this.library.writeDue().catch((e) => this.log.warn(`Writing states failed: ${e}`));
       this.doDelayedMessage();
     }, this.mqttHandleIntervalMs);
   }
@@ -1199,9 +1222,10 @@ class Espresense extends utils.Adapter {
       this.delayedMessages[topic] = message;
       return;
     }
-    this.log.debug(
-      (0, import_ble_identify.maskIrk)(`${topic}: ${typeof message} - ${typeof message == "object" ? JSON.stringify(message) : message}`)
-    );
+    if (this.debugEnabled) {
+      const text = typeof message == "object" ? JSON.stringify(message) : message;
+      this.log.debug((0, import_ble_identify.maskIrk)(`${topic}: ${typeof message} - ${text}`));
+    }
     parts.shift();
     if (parts[0] !== "rooms" && parts[0] !== "settings" && parts[0] !== "devices") {
       return;
@@ -1234,8 +1258,9 @@ class Espresense extends utils.Adapter {
       const index = (this.config.selectedDevices || []).findIndex((i) => i.id === device);
       this.namedDevices[message.id] = index != -1 ? this.config.selectedDevices[index].name : this.namedDevices[message.id];
       temp.common.name = this.namedDevices[message.id];
-      this.deviceDB[device] = { name: this.namedDevices[device] || device, lc: Date.now() };
-      this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB).catch((e) => this.log.warn(`Persisting deviceDB failed: ${e}`));
+      if (this.deviceList.see(device, this.namedDevices[device] || device)) {
+        this.writeDeviceList().catch((e) => this.log.warn(`Persisting deviceDB failed: ${e}`));
+      }
       if (this.config.selectedDevices.length > 0) {
         if (index == -1 && !device.startsWith("node:")) {
           return;
@@ -1349,9 +1374,6 @@ class Espresense extends utils.Adapter {
         }
         break;
       case "devices": {
-        if (this.calculateDelayTimeout[device] !== void 0) {
-          this.clearTimeout(this.calculateDelayTimeout[device]);
-        }
         let subDevice = parts.shift();
         subDevice = subDevice ? subDevice : "no_name";
         subDevice = this.library.cleandp(subDevice, false, true);
@@ -1408,15 +1430,65 @@ class Espresense extends utils.Adapter {
               ts: Date.now()
             };
           }
-          await this.updateRoom(device);
-          this.calculateDelayTimeout[device] = this.setTimeout(
-            async (_device) => this.calculatePosition(_device),
-            150,
-            device
-          );
+          await this.requestRoomUpdate(device);
         }
       }
     }
+  }
+  /**
+   * New readings of a device. Its room is determined once per collecting interval, without one at most every
+   * ROOM_UPDATE_MS, the last readings always count.
+   *
+   * @param device cleaned device id below devices.
+   */
+  async requestRoomUpdate(device) {
+    var _a;
+    if (this.mqttHandleIntervalMs > 0) {
+      this.roomPending.add(device);
+      return;
+    }
+    if (this.roomTimers[device] !== void 0) {
+      return;
+    }
+    const wait = ((_a = this.roomUpdatedAt[device]) != null ? _a : 0) + ROOM_UPDATE_MS - Date.now();
+    if (wait <= 0 || wait > ROOM_UPDATE_MS) {
+      await this.refreshRoom(device);
+      return;
+    }
+    this.roomTimers[device] = this.setTimeout(() => {
+      this.roomTimers[device] = void 0;
+      this.refreshRoom(device).catch((e) => this.log.warn(`Room update ${device} failed: ${e}`));
+    }, wait);
+  }
+  /**
+   * Room of a device, then its position.
+   *
+   * @param device cleaned device id below devices.
+   */
+  async refreshRoom(device) {
+    if (this.unload) {
+      return;
+    }
+    this.roomUpdatedAt[device] = Date.now();
+    await this.updateRoom(device);
+    if (this.calculateDelayTimeout[device] !== void 0) {
+      this.clearTimeout(this.calculateDelayTimeout[device]);
+    }
+    this.calculateDelayTimeout[device] = this.setTimeout(
+      async (_device) => this.calculatePosition(_device),
+      150,
+      device
+    );
+  }
+  /** to skip building texts nobody reads */
+  get debugEnabled() {
+    var _a, _b;
+    const config = this._config;
+    const level = (_b = (_a = config == null ? void 0 : config.log) == null ? void 0 : _a.level) != null ? _b : this.log.level;
+    return level === "debug" || level === "silly";
+  }
+  async writeDeviceList() {
+    await this.library.writedp("deviceDB", JSON.stringify(this.deviceList.devices), import_definition.genericStateObjects.deviceDB);
   }
   /**
    * Remember a restart sent by the adapter. A restarting node stops reporting for some seconds
@@ -1578,12 +1650,26 @@ class Espresense extends utils.Adapter {
     const distance = roomDistance === null ? null : Math.round(roomDistance * 100) / 100;
     const writeDistance = changed || distance === null || last === void 0 || last === null || Math.abs(distance - last) >= 0.2 ? distance : last;
     this.lastRoomDistance[device] = writeDistance;
+    const roomStates = () => JSON.stringify(
+      ["room", "roomId", "roomName"].map((key) => {
+        var _a2;
+        return (_a2 = this.library.readdb(`devices.${device}.${key}`)) == null ? void 0 : _a2.val;
+      })
+    );
+    const statesBefore = roomStates();
     await this.writeArea(device, room);
     await this.library.writedp(`devices.${device}.room`, node, import_definition.genericStateObjects.room);
     await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, import_definition.genericStateObjects.roomDistance);
-    if (changed) {
+    if (statesBefore !== roomStates()) {
+      for (const key of ["position", "positionHome3d", "positionQuality"]) {
+        this.library.throttle.expire(`devices.${device}.${key}`);
+      }
+    }
+    if (changed && this.debugEnabled) {
       const details = this.panels ? ` (${readings.map((r) => `${r.room} ${r.distance.toFixed(2)} m, ${Math.max(0, Math.round((Date.now() - r.ts) / 1e3))} s old`).join("; ")})` : "";
       this.log.debug((0, import_ble_identify.maskIrk)(`Room ${device}: ${before} -> ${room}${details}`));
+    }
+    if (changed) {
       for (const r of [before, room]) {
         if (r !== import_room_assignment.NOT_HOME) {
           await this.writeRoomOccupancy(r);
@@ -1601,6 +1687,7 @@ class Espresense extends utils.Adapter {
         delete this.effectiveAreas[device];
         delete this.presences[device];
         delete this.learnedStates[device];
+        delete this.roomUpdatedAt[device];
         this.learning.forget(device);
       }
     }
@@ -1860,7 +1947,9 @@ class Espresense extends utils.Adapter {
     const own = measurements.filter((m) => m.own);
     const used = own.length >= 3 ? own : measurements;
     if (learned == null ? void 0 : learned.learned) {
-      this.log.debug((0, import_ble_identify.maskIrk)(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
+      if (this.debugEnabled) {
+        this.log.debug((0, import_ble_identify.maskIrk)(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
+      }
       if (!learned.estimate) {
         return;
       }
@@ -1904,9 +1993,11 @@ class Espresense extends utils.Adapter {
       [smoothed[0], smoothed[1]] = (0, import_house_plan.clampIntoRoom)([smoothed[0], smoothed[1]], planRoom);
     }
     const position = smoothed.map((v) => Math.round(v * 100) / 100);
-    this.log.debug(
-      `Position ${device}: raw ${JSON.stringify(raw.position.map((v) => Math.round(v * 100) / 100))} filtered ${JSON.stringify(position)} ${(learned == null ? void 0 : learned.estimate) ? `learned points ${Math.round(trust * 100)} %, \xB1${raw.quality.toFixed(2)} m` : ""}${byDistance ? `rmse ${byDistance.rmse.toFixed(2)} (${byDistance.used} nodes${byDistance.planar ? ", 2D" : ""})` : ""}`
-    );
+    if (this.debugEnabled) {
+      this.log.debug(
+        `Position ${device}: raw ${JSON.stringify(raw.position.map((v) => Math.round(v * 100) / 100))} filtered ${JSON.stringify(position)} ${(learned == null ? void 0 : learned.estimate) ? `learned points ${Math.round(trust * 100)} %, \xB1${raw.quality.toFixed(2)} m` : ""}${byDistance ? `rmse ${byDistance.rmse.toFixed(2)} (${byDistance.used} nodes${byDistance.planar ? ", 2D" : ""})` : ""}`
+      );
+    }
     await this.library.writedp(
       `devices.${device}.position`,
       JSON.stringify(position),
@@ -1946,6 +2037,7 @@ class Espresense extends utils.Adapter {
     var _a;
     try {
       this.unload = true;
+      const stored = this.deviceListLoaded ? this.writeDeviceList() : Promise.resolve();
       this.learning.shutdown();
       (_a = this.panels) == null ? void 0 : _a.destroy();
       if (this.mqttClient) {
@@ -1964,7 +2056,7 @@ class Espresense extends utils.Adapter {
         this.clearInterval(this.roomInterval);
       }
       this.library.delete();
-      callback();
+      stored.catch((e) => this.log.warn(`Persisting deviceDB failed: ${e}`)).finally(callback);
     } catch {
       callback();
     }
@@ -2027,18 +2119,20 @@ class Espresense extends utils.Adapter {
           const dist = this.library.readdb(`${id.substring(0, id.lastIndexOf("."))}.distance`);
           if (dist && val !== void 0 && val !== null && dist.val !== void 0 && dist.val !== null && !isNaN(val) && !isNaN(dist.val)) {
             val = val / dist.val;
-            await this.library.writedp(id, 0, import_definition.statesObjects.devices.convert, true);
+            await this.library.writedp(id, 0, import_definition.statesObjects.devices.convert, true, { force: true });
             await this.library.writedp(
               `${id.substring(0, id.lastIndexOf("."))}.convertFactor`,
               val * 100,
               import_definition.statesObjects.devices.convertFactor,
-              true
+              true,
+              { force: true }
             );
             await this.library.writedp(
               `${id.substring(0, id.lastIndexOf("."))}.distanceConverted`,
               val * dist.val,
               import_definition.statesObjects.devices.distanceConverted,
-              true
+              true,
+              { force: true }
             );
           }
         } else if (id.endsWith(".max_distance_ioBroker") && id.startsWith("rooms.")) {
@@ -2142,6 +2236,7 @@ class Espresense extends utils.Adapter {
    * @param obj The ioBroker message envelope; .command selects the handler, .message holds the payload.
    */
   onMessage(obj) {
+    var _a;
     if (typeof obj === "object" && obj.message) {
       if (obj.command === "roomEnums") {
         if (obj.callback) {
@@ -2196,27 +2291,22 @@ class Espresense extends utils.Adapter {
                 value: device.id
               });
             }
-            for (const id in this.deviceDB) {
-              const data = this.deviceDB[id];
-              if (data.lc < Date.now() - 3e5) {
-                delete this.deviceDB[id];
+            this.deviceList.prune();
+            for (const [id, data] of Object.entries(this.deviceList.devices)) {
+              if (id == "") {
                 continue;
-              } else {
-                if (id == "") {
-                  continue;
-                }
-                if (data.name == "") {
-                  data.name = id;
-                }
-                result.push({ label: data.name, value: id });
               }
+              if (data.name == "") {
+                data.name = id;
+              }
+              result.push({ label: data.name, value: id });
             }
             result = result.filter(
               (a, b) => result.findIndex((c) => {
                 return c.value == a.value;
               }) == b
             );
-            this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB).catch(() => {
+            this.writeDeviceList().catch(() => {
             });
             if (obj.callback) {
               this.log.debug(result ? JSON.stringify(result) : "invalid result");
@@ -2231,7 +2321,7 @@ class Espresense extends utils.Adapter {
             }) == -1) {
               this.config.selectedDevices.push({
                 id: obj.message.id,
-                name: this.deviceDB[obj.message.id] && this.deviceDB[obj.message.id].name || obj.message.id
+                name: ((_a = this.deviceList.devices[obj.message.id]) == null ? void 0 : _a.name) || obj.message.id
               });
             }
             if (obj.callback) {

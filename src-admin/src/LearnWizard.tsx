@@ -6,6 +6,7 @@ import {
     Chip,
     CircularProgress,
     FormControl,
+    FormControlLabel,
     IconButton,
     LinearProgress,
     MenuItem,
@@ -124,7 +125,9 @@ export function toCanvasPoints(
         color: colors.get(p.device) ?? '#757575',
         group: deviceName(p.device),
         conflict: p.conflict && t('flPointConflict', { room: roomName(p.conflict) }),
-        label: `${roomName(p.room)} · ${deviceName(p.device)} (${t(`flQuality_${p.quality}`)})${
+        room: p.room,
+        floor: p.floor,
+        label: `${roomName(p.room)} · ${deviceName(p.device)} (${t(`flPointQuality_${p.quality}`)})${
             p.z === undefined ? '' : ` · ${t('flPointHeight', { m: formatNumber(p.z, lang) })}`
         }`,
     }));
@@ -146,7 +149,10 @@ export function qualityText(
 ): string {
     // rounded down like on the plan
     const share = (Math.floor(quality.share * 100 + 1e-9) / 100).toLocaleString(lang, { style: 'percent' });
-    const checked = t('flRoomQuality', { share, n: quality.n });
+    const checked = t(quality.n === 1 ? 'flRoomQualityOne' : 'flRoomQuality', { share, n: quality.n });
+    if (quality.few) {
+        return `${checked}. ${t('flRoomQualityFew')}`;
+    }
     return quality.confused ? `${checked}. ${t('flRoomConfused', { room: roomName(quality.confused) })}` : checked;
 }
 
@@ -160,7 +166,8 @@ export function toRoomQuality(
     return Object.fromEntries(
         (status.planRooms ?? []).flatMap(p => {
             const quality = status.rooms.find(r => r.id === p.room)?.quality;
-            return quality
+            // too few checks: no colour, it would say more than is known
+            return quality && !quality.few
                 ? [[p.id, { share: quality.share, info: `${p.name}: ${qualityText(quality, t, roomName, lang)}` }]]
                 : [];
         }),
@@ -854,7 +861,16 @@ function RecordStep(props: LearnWizardProps & { walk: WalkUi }): React.JSX.Eleme
     const replaces = (recording ?? pending ?? interrupted)?.replaces ?? repeat?.id;
 
     const start = (p: { room: string; x: number; y: number; z?: number; replaces?: string }): void => {
-        void command('learnStart', { device, room: p.room, x: p.x, y: p.y, z: p.z, replaces: p.replaces }).then(ok => {
+        // a point is recorded again with its own device, whatever is chosen
+        const owner = status.points.find(o => o.id === p.replaces)?.device ?? device;
+        void command('learnStart', {
+            device: owner,
+            room: p.room,
+            x: p.x,
+            y: p.y,
+            z: p.z,
+            replaces: p.replaces,
+        }).then(ok => {
             if (ok) {
                 if (p.room !== chosen && !p.replaces) {
                     props.onSession({ room: p.room });
@@ -1304,16 +1320,19 @@ function WalkSection(props: LearnWizardProps & { walk: WalkUi; room?: string; op
             onFloor(floor);
         }
     }, [open, floor]);
-    const walks = status.walks.filter(w => w.device === device).reverse();
+    const walks = [...status.walks].sort((a, b) => b.start - a.start);
     const guided = walking?.anchor ? guide(walking.elapsed, walking.steps) : undefined;
     const [carryDraft, setCarryDraft] = React.useState<string | undefined>();
-    const carryText = carryDraft ?? formatNumber(walks.find(w => w.height !== undefined)?.height ?? 1.1, lang);
+    const carryText =
+        carryDraft ?? formatNumber(walks.find(w => w.device === device && w.height !== undefined)?.height ?? 1.1, lang);
     const carry = parseHeight(carryText, 2.5);
 
     // the route of the room: the stored one of this anchor or what is being edited
     const [selected, setSelected] = React.useState<number | undefined>();
     const [confirm, setConfirm] = React.useState<'suggest' | 'delete' | undefined>();
     const [noProposal, setNoProposal] = React.useState(false);
+    /** the running walk was asked to be thrown away, a second tap does it */
+    const [discard, setDiscard] = React.useState(false);
     const saved = status.routes.find(r => r.room === room);
     const draft = drafts[room];
     const edited = draft?.anchor === anchorId ? draft : undefined;
@@ -1338,6 +1357,7 @@ function WalkSection(props: LearnWizardProps & { walk: WalkUi; room?: string; op
         setSelected(undefined);
         setConfirm(undefined);
         setNoProposal(false);
+        setDiscard(false);
         // a room without any route yet: show a proposal at once
         if (open && !walking && anchorId && !saved && !edited) {
             void propose(false);
@@ -1420,6 +1440,22 @@ function WalkSection(props: LearnWizardProps & { walk: WalkUi; room?: string; op
                         {t('flWalkText')}
                     </Typography>
                     {boost}
+                    {/* also without walks: the text above speaks of it */}
+                    <FormControlLabel
+                        control={
+                            <Switch
+                                checked={status.useWalks}
+                                disabled={props.busy}
+                                onChange={e => void command('learnUseWalks', { on: e.target.checked })}
+                            />
+                        }
+                        label={
+                            status.useWalks
+                                ? `${t('flUseWalks')} ${t('flWalkPlaces', { n: status.walkPlaces })}`
+                                : t('flUseWalks')
+                        }
+                        data-testid="learn-walk-use"
+                    />
                 </>
             )}
             {walking ? (
@@ -1507,10 +1543,11 @@ function WalkSection(props: LearnWizardProps & { walk: WalkUi; room?: string; op
                             </Box>
                         </Box>
                     )}
-                    <Box sx={{ display: 'flex', gap: 1 }}>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
                         <Button
+                            fullWidth
                             variant={guided?.next ? 'outlined' : 'contained'}
-                            sx={{ ...BIG, flex: 1 }}
+                            sx={BIG}
                             disabled={props.busy}
                             onClick={() => void command('walkStop')}
                             data-testid="learn-walk-stop"
@@ -1518,14 +1555,22 @@ function WalkSection(props: LearnWizardProps & { walk: WalkUi; room?: string; op
                             {t('flWalkStop')}
                         </Button>
                         <Button
-                            variant="outlined"
+                            size="small"
+                            variant={discard ? 'contained' : 'text'}
                             color="error"
-                            sx={{ ...BIG, flex: 1 }}
+                            sx={{ minHeight: 44, textTransform: 'none' }}
                             disabled={props.busy}
-                            onClick={() => void command('walkCancel')}
+                            onClick={() => {
+                                if (discard) {
+                                    setDiscard(false);
+                                    void command('walkCancel');
+                                } else {
+                                    setDiscard(true);
+                                }
+                            }}
                             data-testid="learn-walk-cancel"
                         >
-                            {t('flCancel')}
+                            {t(discard ? 'flWalkDiscardConfirm' : 'flCancel')}
                         </Button>
                     </Box>
                     <ReceiverChips {...props} />
@@ -1796,7 +1841,9 @@ function WalkSection(props: LearnWizardProps & { walk: WalkUi; room?: string; op
                             variant="body2"
                             sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
                         >
-                            <b>{roomName(w.room)}</b> · {minutes(w.seconds)}
+                            <b>{roomName(w.room)}</b> · {nameOfDevice(w.device)} ·{' '}
+                            {new Date(w.start).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })} ·{' '}
+                            {minutes(w.seconds)}
                             {w.anchored && ` · ${t('flWalkGuided')}`}
                             {w.height !== undefined && ` · ${t('flPointHeight', { m: formatNumber(w.height, lang) })}`}
                             {w.marks > 0 && ` · ${t('flWalkMarks', { n: w.marks })}`}

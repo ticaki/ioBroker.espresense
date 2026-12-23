@@ -23,7 +23,7 @@ __export(link_stats_exports, {
 module.exports = __toCommonJS(link_stats_exports);
 const HOUR_MS = 36e5;
 const MAX_LINKS = 500;
-const MIN_READINGS = 12;
+const MIN_READINGS = 40;
 function middleMean(histogram) {
   const { n, bins } = histogram;
   const low = n / 4;
@@ -37,6 +37,12 @@ function middleMean(histogram) {
   return Math.round(sum / (high - low)) / 10;
 }
 class LinkStats {
+  /**
+   * @param minReadings an hour with fewer readings is not reported
+   */
+  constructor(minReadings = MIN_READINGS) {
+    this.minReadings = minReadings;
+  }
   links = /* @__PURE__ */ new Map();
   /**
    * One reading of a link.
@@ -86,7 +92,7 @@ class LinkStats {
           continue;
         }
         link.hours.delete(hour);
-        if (histogram.n >= MIN_READINGS) {
+        if (histogram.n >= this.minReadings) {
           const { sender, receiver } = link;
           result.push({ sender, receiver, rssi: middleMean(histogram), n: histogram.n });
         }
