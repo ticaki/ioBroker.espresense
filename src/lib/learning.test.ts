@@ -1300,8 +1300,8 @@ describe('rooms: how well they are found again', () => {
         for (const point of w.data.points.filter(p => p.room === 'flur')) {
             w.send('learnPointDelete', { id: point.id });
         }
-        // outdated results are dropped at once
-        expect(quality(w, 'kueche')).to.equal(undefined);
+        // the last results stay until they are checked again: the colours do not vanish with every change
+        expect(quality(w, 'kueche')).to.deep.equal({ share: 0, n: 2, confused: 'flur' });
         await check(w);
         expect(quality(w, 'kueche')).to.deep.equal({ share: 1, n: 2 });
         w.record('twin_a', 'flur', 5, 5);

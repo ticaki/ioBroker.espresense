@@ -772,8 +772,6 @@ class Learning {
     this.model.uncertaintyScale = this.uncertaintyScale;
     this.models.clear();
     this.rooms.clear();
-    this.quality.clear();
-    this.conflicts.clear();
     if (this.ready) {
       this.calibrateLater();
     }

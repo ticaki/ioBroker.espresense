@@ -1103,8 +1103,8 @@ export class Learning {
         this.model.uncertaintyScale = this.uncertaintyScale;
         this.models.clear();
         this.rooms.clear();
-        this.quality.clear();
-        this.conflicts.clear();
+        // quality and conflicts stay as they are until they are checked again: else the colours of the rooms would
+        // vanish for a while with every change, even one that does not touch the comparison
         if (this.ready) {
             this.calibrateLater();
         }
