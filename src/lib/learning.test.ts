@@ -509,7 +509,7 @@ describe('learning', () => {
             parseLearnData({
                 ...JSON.parse(w.saved!),
                 points: [...w.data.points, { ...first, id: 'tablet', device: 'tablet' }],
-            })!,
+            }),
         );
         expect(w.send('learnPointMove', { id: 'tablet', x: first.x + 0.5, y: first.y }).error).to.equal(undefined);
         const moved = w.data.points.filter(p => p.id === 'tablet' || p.id === first.id);
