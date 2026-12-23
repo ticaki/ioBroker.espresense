@@ -500,6 +500,27 @@ describe('learning', () => {
         expect(w.data.points.map(p => p.y)).to.deep.equal(ys);
     });
 
+    it('points recorded at the same place with several devices move together', () => {
+        const w = new World();
+        w.learnAll();
+        const [first] = w.data.points.filter(p => p.room === 'kueche');
+        // the same place again with another device
+        w.learning.load(
+            parseLearnData({
+                ...JSON.parse(w.saved!),
+                points: [...w.data.points, { ...first, id: 'tablet', device: 'tablet' }],
+            })!,
+        );
+        expect(w.send('learnPointMove', { id: 'tablet', x: first.x + 0.5, y: first.y }).error).to.equal(undefined);
+        const moved = w.data.points.filter(p => p.id === 'tablet' || p.id === first.id);
+        expect(moved.map(p => [p.x, p.y])).to.deep.equal([
+            [first.x + 0.5, first.y],
+            [first.x + 0.5, first.y],
+        ]);
+        // the other points of the room stay
+        expect(w.data.points.filter(p => p.room === 'kueche' && p.x === first.x + 0.5)).to.have.length(2);
+    });
+
     it('a point remembers below which level a receiver did not report while it was recorded', () => {
         const w = new World();
         w.limits.schlafen = -85.5;

@@ -182,6 +182,9 @@ function roomCentre(points: [number, number][]): [number, number] {
         : (suggestPlaces({ id: '', name: '', area: 0, points }, 1)[0] ?? centre);
 }
 
+/** Radius of the pie of several points at one place, and from how many on it is simply a rainbow */
+const PIE_RADIUS = 7;
+const PIE_RAINBOW_FROM = 10;
 const MARKER_COLOR = PLAN_COLORS.marker;
 /** A finger trembles more than a mouse: up to this many pixels it is a tap. */
 const slop = (e: React.PointerEvent): number => (e.pointerType === 'touch' ? 8 : 3);
@@ -1189,27 +1192,40 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     });
 
     // ---- learned points and the place of the next recording ----
-    // points with a mark last, so on top: points recorded at the same place with several devices cover each other
-    const pointEls = [...(props.points ?? [])]
-        .sort((a, b) => Number(!!a.conflict) - Number(!!b.conflict))
-        .map(p => {
-            const held = interaction?.kind === 'point' && interaction.id === p.id ? interaction : undefined;
-            const [x, y] = held ? toScreen(held.x, held.y) : toScreen(p.x, p.y);
-            return (
-                <g
-                    key={`lp_${p.id}`}
-                    data-point={p.id}
-                    style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
-                    pointerEvents={props.onSelectPoint ? undefined : 'none'}
-                    onPointerDown={e => onPointDown(e, p)}
-                >
-                    <circle
-                        cx={x}
-                        cy={y}
-                        r={held ? 26 : 16}
-                        fill={held ? p.color : 'transparent'}
-                        fillOpacity={0.25}
-                    />
+    // points recorded at the very same place with several devices are one mark: a pie with the colour of each device
+    const places = new Map<string, CanvasPoint[]>();
+    for (const p of props.points ?? []) {
+        const key = `${p.x.toFixed(2)}/${p.y.toFixed(2)}`;
+        places.set(key, [...(places.get(key) ?? []), p]);
+    }
+    const pointEls = [...places.values()].map(members => {
+        // the one with a mark answers the click
+        const p = members.find(m => m.conflict) ?? members[0];
+        const held =
+            interaction?.kind === 'point' && members.some(m => m.id === interaction.id) ? interaction : undefined;
+        const [x, y] = held ? toScreen(held.x, held.y) : toScreen(p.x, p.y);
+        const colors =
+            members.length >= PIE_RAINBOW_FROM
+                ? Array.from({ length: 24 }, (_, i) => `hsl(${i * 15} 85% 50%)`)
+                : members.map(m => m.color);
+        const conflicts = members.filter(m => m.conflict);
+        return (
+            <g
+                key={`lp_${p.id}`}
+                data-point={p.id}
+                data-points={members.length}
+                style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
+                pointerEvents={props.onSelectPoint ? undefined : 'none'}
+                onPointerDown={e => onPointDown(e, p)}
+            >
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={held ? 26 : 16}
+                    fill={held ? p.color : 'transparent'}
+                    fillOpacity={0.25}
+                />
+                {members.length === 1 ? (
                     <rect
                         x={x - 5}
                         y={y - 5}
@@ -1221,31 +1237,58 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         stroke={bg}
                         strokeWidth={1.5}
                     />
-                    {p.conflict && (
-                        // a warning triangle at the upper right of the point
-                        <g
-                            data-testid="learn-conflict"
-                            transform={`translate(${x + 7} ${y - 7})`}
-                        >
-                            <path
-                                d="M 0 -7 L 7 5 H -7 Z"
-                                fill="#ffca28"
-                                stroke="#212121"
-                                strokeWidth={1.2}
-                                strokeLinejoin="round"
-                            />
-                            <path
-                                d="M 0 -3 V 1 M 0 3 V 3.2"
-                                stroke="#212121"
-                                strokeWidth={1.6}
-                                strokeLinecap="round"
-                            />
-                        </g>
-                    )}
-                    <title>{p.conflict ? `${p.label}\n${p.conflict}` : p.label}</title>
-                </g>
-            );
-        });
+                ) : (
+                    <>
+                        {colors.map((color, i) => {
+                            const angle = (k: number): [number, number] => {
+                                const a = (k / colors.length) * 2 * Math.PI - Math.PI / 2;
+                                return [x + PIE_RADIUS * Math.cos(a), y + PIE_RADIUS * Math.sin(a)];
+                            };
+                            const [x1, y1] = angle(i);
+                            const [x2, y2] = angle(i + 1);
+                            return (
+                                <path
+                                    key={i}
+                                    d={`M ${x} ${y} L ${x1} ${y1} A ${PIE_RADIUS} ${PIE_RADIUS} 0 0 1 ${x2} ${y2} Z`}
+                                    fill={color}
+                                />
+                            );
+                        })}
+                        <circle
+                            cx={x}
+                            cy={y}
+                            r={PIE_RADIUS}
+                            fill="none"
+                            stroke={bg}
+                            strokeWidth={1.5}
+                        />
+                    </>
+                )}
+                {conflicts.length > 0 && (
+                    // a warning triangle at the upper right of the point
+                    <g
+                        data-testid="learn-conflict"
+                        transform={`translate(${x + 7} ${y - 7})`}
+                    >
+                        <path
+                            d="M 0 -7 L 7 5 H -7 Z"
+                            fill="#ffca28"
+                            stroke="#212121"
+                            strokeWidth={1.2}
+                            strokeLinejoin="round"
+                        />
+                        <path
+                            d="M 0 -3 V 1 M 0 3 V 3.2"
+                            stroke="#212121"
+                            strokeWidth={1.6}
+                            strokeLinecap="round"
+                        />
+                    </g>
+                )}
+                <title>{members.map(m => (m.conflict ? `${m.label}\n${m.conflict}` : m.label)).join('\n')}</title>
+            </g>
+        );
+    });
     // ---- places marked during a walk ----
     const markEls = (props.walkMarks ?? []).map(([wx, wy], i) => {
         const [x, y] = toScreen(wx, wy);

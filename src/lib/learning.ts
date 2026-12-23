@@ -2034,7 +2034,10 @@ export class Learning {
         if (typeof place === 'string') {
             return place;
         }
-        this.data.points = this.data.points.map(p => (p === point ? { ...p, ...place } : p));
+        // points recorded at the very same place with other devices are one place on the plan: they move along
+        const same = (p: StoredPoint): boolean =>
+            p === point || (p.x === point.x && p.y === point.y && p.floor === point.floor && p.room === point.room);
+        this.data.points = this.data.points.map(p => (same(p) ? { ...p, ...place } : p));
         this.pruneRoutes();
         this.host.log.debug(`Learned point ${point.id} moved to ${place.room} [${place.x},${place.y}]`);
         this.store();
