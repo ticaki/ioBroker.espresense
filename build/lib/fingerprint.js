@@ -23,9 +23,21 @@ __export(fingerprint_exports, {
   MIN_RECEIVERS: () => MIN_RECEIVERS,
   MIN_ROOMS: () => MIN_ROOMS,
   MIN_UNCERTAINTY: () => MIN_UNCERTAINTY,
+  heightOf: () => heightOf,
   trustOf: () => trustOf
 });
 module.exports = __toCommonJS(fingerprint_exports);
+function heightOf(points) {
+  let [all, known, sum] = [0, 0, 0];
+  for (const { point, weight } of points) {
+    all += weight;
+    if (point.z !== void 0) {
+      known += weight;
+      sum += weight * point.z;
+    }
+  }
+  return known > 0 && known * 2 >= all ? sum / known : void 0;
+}
 const MIN_UNCERTAINTY = 0.3;
 const SIGMA_DB = 5;
 const OFFSET_SIGMA_DB = 5;
@@ -367,8 +379,13 @@ class FingerprintModel {
    * @returns the estimate as it is used
    */
   finish(estimate) {
-    return estimate && {
+    if (!estimate) {
+      return void 0;
+    }
+    const z = heightOf(estimate.points);
+    return {
       ...estimate,
+      ...z === void 0 ? {} : { z },
       uncertainty: Math.hypot(estimate.raw * this.uncertaintyScale, MIN_UNCERTAINTY)
     };
   }
@@ -481,6 +498,7 @@ class FingerprintModel {
   MIN_RECEIVERS,
   MIN_ROOMS,
   MIN_UNCERTAINTY,
+  heightOf,
   trustOf
 });
 //# sourceMappingURL=fingerprint.js.map

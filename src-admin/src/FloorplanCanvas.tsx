@@ -14,7 +14,7 @@ import {
 } from './geometry';
 import type { Translate } from './learn';
 import PlanLegend, { PLAN_COLORS } from './PlanLegend';
-import { insidePolygon, suggestPlaces } from '../../src/lib/house-plan';
+import { insidePolygon, nearestOnLine, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
 export interface CanvasNode {
@@ -47,8 +47,26 @@ export interface CanvasPoint {
     group: string;
 }
 
+/** Way of the device in a guided walk: from the anchor over the waypoints and back */
+export interface CanvasRoute {
+    anchor: { x: number; y: number };
+    points: [number, number][];
+    selected?: number;
+    /** set = the route is edited: a tap on the plan adds a waypoint at this index */
+    onAdd?: (index: number, x: number, y: number) => void;
+    onMove?: (index: number, x: number, y: number) => void;
+    onSelect?: (index: number) => void;
+}
+
 export interface FloorplanCanvasProps {
+    route?: CanvasRoute;
+    /** set = the view is fitted to these places, again when the key changes; zoomed and moved freely in between */
+    focus?: { key: string; points: [number, number][] };
     points?: CanvasPoint[];
+    /** set = a walk is recorded: the marked places are numbered, a tap reaches the plan also on points and nodes */
+    walkMarks?: [number, number][];
+    /** learned point a guided walk starts at */
+    anchor?: { x: number; y: number };
     onSelectPoint?: (id: string) => void;
     /** set = a learned point can be dragged to another place */
     onMovePoint?: (id: string, x: number, y: number) => void;
@@ -100,6 +118,19 @@ type Interaction =
     | { kind: 'house'; pointerId: number; sx: number; sy: number }
     | { kind: 'marker'; pointerId: number; dx: number; dy: number }
     | {
+          kind: 'waypoint';
+          pointerId: number;
+          index: number;
+          sx: number;
+          sy: number;
+          /** from the finger to the waypoint */
+          dx: number;
+          dy: number;
+          moved: boolean;
+          x: number;
+          y: number;
+      }
+    | {
           kind: 'point';
           pointerId: number;
           id: string;
@@ -138,6 +169,12 @@ const MARKER_COLOR = PLAN_COLORS.marker;
 /** A finger trembles more than a mouse: up to this many pixels it is a tap. */
 const slop = (e: React.PointerEvent): number => (e.pointerType === 'touch' ? 8 : 3);
 const clampScale = (scale: number): number => Math.min(Math.max(scale, 5), 2000);
+
+/** Margin around what the view is focused on (m) */
+const FOCUS_MARGIN = 0.7;
+
+/** A tap this close to a line of the route adds the waypoint there (px). */
+const ON_LINE = 14;
 
 /** Height of the plan chosen by the user, the same for every view with a plan */
 const HEIGHT_KEY = 'espresense.floorplanHeight';
@@ -180,7 +217,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     const [width, setWidth] = useState(800);
     const [view, setView] = useState<View | null>(null);
     const [interaction, setInteraction] = useState<Interaction | null>(null);
-    const measured = useRef(false);
+    /** width the element was measured with; fitting before the state has it would use the default width */
+    const measured = useRef(0);
     /** pressed fingers / buttons, for zooming with two fingers */
     const pointers = useRef(new Map<number, [number, number]>());
 
@@ -198,7 +236,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         const ro = new ResizeObserver(entries => {
             const w = Math.round(entries[0].contentRect.width);
             if (w > 0) {
-                measured.current = true;
+                measured.current = w;
                 setWidth(w);
             }
         });
@@ -210,6 +248,22 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     // "show everything": nodes, the sketch and the shown devices including their uncertainty circle
     const fit = useCallback((): void => {
+        const show = (b: ReturnType<typeof bounds>): void => {
+            const scale = Math.min(width / (b.maxX - b.minX), height / (b.maxY - b.minY));
+            const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
+            const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
+            setView({ scale, ox, oy });
+        };
+        // with a focus only that is "everything"
+        if (props.focus?.points.length) {
+            show(
+                bounds(
+                    props.focus.points.map(([x, y]): Vec3 => [x, y, 0]),
+                    FOCUS_MARGIN,
+                ),
+            );
+            return;
+        }
         const points: Vec3[] = positioned.map(n => n.pos as Vec3);
         points.push(...(props.points ?? []).map((p): Vec3 => [p.x, p.y, 0]));
         for (const d of props.devices) {
@@ -222,21 +276,25 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         if (sketch) {
             points.push(...sketchCorners(sketch, sketch.aspect).map(([x, y]): Vec3 => [x, y, 0]));
         }
-        const b = bounds(points);
-        const scale = Math.min(width / (b.maxX - b.minX), height / (b.maxY - b.minY));
-        const ox = (width - (b.maxX - b.minX) * scale) / 2 - b.minX * scale;
-        const oy = height - (height - (b.maxY - b.minY) * scale) / 2 + b.minY * scale;
-        setView({ scale, ox, oy });
-    }, [positioned, props.devices, props.points, props.house, sketch, width, height]);
+        show(bounds(points));
+    }, [positioned, props.devices, props.points, props.house, props.focus, sketch, width, height]);
 
-    // fit once, as soon as there is something to show
+    // fit once, as soon as there is something to show; with a focus again when it is another one
     const fitted = useRef(false);
+    const focused = useRef<string | undefined>(undefined);
+    const focusKey = props.focus?.points.length ? props.focus.key : undefined;
     useEffect(() => {
-        if (!fitted.current) {
+        if (focusKey !== undefined) {
+            if (focused.current !== focusKey) {
+                fit();
+                focused.current = measured.current === width ? focusKey : undefined;
+                fitted.current = true;
+            }
+        } else if (!fitted.current) {
             fit();
-            fitted.current = (positioned.length > 0 || !!sketch || !!props.house) && measured.current;
+            fitted.current = (positioned.length > 0 || !!sketch || !!props.house) && measured.current === width;
         }
-    }, [fit, positioned.length, sketch, props.house]);
+    }, [fit, positioned.length, sketch, props.house, focusKey]);
 
     const v = view ?? { scale: 50, ox: 40, oy: height - 40 };
     const toScreen = (x: number, y: number): [number, number] => [v.ox + x * v.scale, v.oy - y * v.scale];
@@ -370,6 +428,45 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         setInteraction({ kind: 'marker', pointerId: e.pointerId, dx: mx - sx, dy: my - sy });
     };
 
+    const onWaypointDown = (e: React.PointerEvent, index: number): void => {
+        if (e.button !== 0 || !props.route) {
+            return;
+        }
+        e.stopPropagation();
+        const [sx, sy] = localPoint(e);
+        const [x, y] = props.route.points[index];
+        const [px, py] = toScreen(x, y);
+        svgRef.current?.setPointerCapture(e.pointerId);
+        setInteraction({
+            kind: 'waypoint',
+            pointerId: e.pointerId,
+            index,
+            sx,
+            sy,
+            dx: px - sx,
+            dy: py - sy,
+            moved: false,
+            x,
+            y,
+        });
+    };
+
+    /** Where a waypoint tapped at this place of the screen belongs: between the ends of the line it hits, else last. */
+    const routeIndex = (route: CanvasRoute, at: [number, number]): number => {
+        const path = [[route.anchor.x, route.anchor.y], ...route.points, [route.anchor.x, route.anchor.y]].map(
+            ([x, y]) => toScreen(x, y),
+        );
+        let best = { index: route.points.length, distance: ON_LINE };
+        for (let i = 0; i + 1 < path.length; i++) {
+            const [x, y] = nearestOnLine(at, path[i], path[i + 1]);
+            const distance = Math.hypot(at[0] - x, at[1] - y);
+            if (distance < best.distance) {
+                best = { index: i, distance };
+            }
+        }
+        return best.index;
+    };
+
     const onPointDown = (e: React.PointerEvent, p: CanvasPoint): void => {
         if (e.button !== 0) {
             return;
@@ -474,6 +571,11 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 oy: interaction.view.oy + sy - interaction.sy,
             });
             setInteraction({ ...interaction, moved });
+        } else if (interaction.kind === 'waypoint') {
+            if (moved) {
+                const [x, y] = toWorld(sx + interaction.dx, sy + interaction.dy);
+                setInteraction({ ...interaction, moved, x: roundCm(x), y: roundCm(y) });
+            }
         } else if (interaction.kind === 'point') {
             if (moved && props.onMovePoint) {
                 const [x, y] = toWorld(sx + interaction.dx, sy + interaction.dy);
@@ -514,6 +616,12 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 props.onMoveNode(interaction.id, interaction.x, interaction.y);
             }
             props.onSelectNode(interaction.id);
+        } else if (interaction.kind === 'waypoint') {
+            if (interaction.moved) {
+                props.route?.onMove?.(interaction.index, interaction.x, interaction.y);
+            } else {
+                props.route?.onSelect?.(interaction.index);
+            }
         } else if (interaction.kind === 'point') {
             if (interaction.moved) {
                 props.onMovePoint?.(interaction.id, interaction.x, interaction.y);
@@ -525,7 +633,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         } else if (interaction.kind === 'pan' && !interaction.moved) {
             const [sx, sy] = localPoint(e);
             const [x, y] = toWorld(sx, sy);
-            if (props.locked) {
+            if (props.route?.onAdd) {
+                props.route.onAdd(routeIndex(props.route, [sx, sy]), roundCm(x), roundCm(y));
+            } else if (props.locked) {
                 props.onMoveMarker?.(roundCm(x), roundCm(y));
             } else if (props.placingNode) {
                 props.onPlaceNode(props.placingNode, roundCm(x), roundCm(y));
@@ -794,6 +904,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     key={`n_${n.id}`}
                     data-node={n.id}
                     style={{ cursor: dragging ? 'grabbing' : 'grab' }}
+                    pointerEvents={props.walkMarks ? 'none' : undefined}
                     onPointerDown={e => onNodeDown(e, n)}
                 >
                     <circle
@@ -902,6 +1013,39 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         stroke={wallColor}
                     />
                 ))}
+                {(props.house.furniture ?? []).map(f => {
+                    const corners = f.points.map(([x, y]) => toScreen(x, y));
+                    const [xs, ys] = [corners.map(c => c[0]), corners.map(c => c[1])];
+                    const name = f.name || f.type.replace(/_/g, ' ');
+                    const fits =
+                        Math.max(...xs) - Math.min(...xs) > name.length * 5.5 && Math.max(...ys) - Math.min(...ys) > 12;
+                    const [x, y] = toScreen(...roomCentre(f.points));
+                    return (
+                        <g
+                            key={f.id}
+                            data-testid="house-furniture"
+                        >
+                            <polygon
+                                points={path(f.points)}
+                                fill="none"
+                                stroke={wallColor}
+                                strokeWidth={1}
+                                strokeOpacity={0.7}
+                            />
+                            {fits && (
+                                <text
+                                    x={x}
+                                    y={y + 3}
+                                    fontSize={10}
+                                    textAnchor="middle"
+                                    fill={axisColor}
+                                >
+                                    {name}
+                                </text>
+                            )}
+                        </g>
+                    );
+                })}
                 {walls.map((w, i) => {
                     const [x1, y1] = toScreen(...w.a);
                     const [x2, y2] = toScreen(...w.b);
@@ -1037,6 +1181,136 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             </g>
         );
     });
+    // ---- places marked during a walk ----
+    const markEls = (props.walkMarks ?? []).map(([wx, wy], i) => {
+        const [x, y] = toScreen(wx, wy);
+        return (
+            <g
+                key={`wm_${i}`}
+                data-testid="learn-walk-mark"
+                pointerEvents="none"
+            >
+                <circle
+                    cx={x}
+                    cy={y}
+                    r={8}
+                    fill={MARKER_COLOR}
+                    stroke={bg}
+                    strokeWidth={1.5}
+                />
+                <text
+                    x={x}
+                    y={y + 3}
+                    fontSize={9}
+                    fontWeight={700}
+                    textAnchor="middle"
+                    fill="#fff"
+                >
+                    {i + 1}
+                </text>
+            </g>
+        );
+    });
+    // ---- point a guided walk starts at ----
+    const anchorEl = props.anchor ? (
+        <g
+            data-testid="learn-walk-anchor"
+            pointerEvents="none"
+            fill="none"
+            stroke={MARKER_COLOR}
+        >
+            <circle
+                cx={toScreen(props.anchor.x, props.anchor.y)[0]}
+                cy={toScreen(props.anchor.x, props.anchor.y)[1]}
+                r={13}
+                strokeWidth={3}
+            />
+            <circle
+                cx={toScreen(props.anchor.x, props.anchor.y)[0]}
+                cy={toScreen(props.anchor.x, props.anchor.y)[1]}
+                r={22}
+                strokeWidth={1.5}
+                strokeDasharray="5 4"
+            />
+        </g>
+    ) : null;
+    // ---- route of a guided walk ----
+    let routeEl: React.JSX.Element | null = null;
+    if (props.route) {
+        const { route } = props;
+        const held = interaction?.kind === 'waypoint' && interaction.moved ? interaction : undefined;
+        const waypoints = route.points.map(([x, y], i) =>
+            held?.index === i ? toScreen(held.x, held.y) : toScreen(x, y),
+        );
+        const start = toScreen(route.anchor.x, route.anchor.y);
+        const path = [start, ...waypoints, start];
+        routeEl = (
+            <g data-testid="learn-route">
+                {waypoints.length > 0 &&
+                    path.slice(1).map(([x1, y1], i) => {
+                        const [x0, y0] = path[i];
+                        const angle = (Math.atan2(y1 - y0, x1 - x0) * 180) / Math.PI;
+                        return (
+                            <g
+                                key={`rs_${i}`}
+                                pointerEvents="none"
+                            >
+                                <line
+                                    x1={x0}
+                                    y1={y0}
+                                    x2={x1}
+                                    y2={y1}
+                                    stroke={MARKER_COLOR}
+                                    strokeWidth={2}
+                                    strokeOpacity={0.7}
+                                />
+                                {Math.hypot(x1 - x0, y1 - y0) > 24 && (
+                                    <path
+                                        d="M -6 -5 L 6 0 L -6 5 Z"
+                                        fill={MARKER_COLOR}
+                                        transform={`translate(${(x0 + x1) / 2} ${(y0 + y1) / 2}) rotate(${angle.toFixed(1)})`}
+                                    />
+                                )}
+                            </g>
+                        );
+                    })}
+                {waypoints.map(([x, y], i) => (
+                    <g
+                        key={`rw_${i}`}
+                        data-testid={`learn-waypoint-${i}`}
+                        style={{ cursor: route.onAdd ? 'grab' : 'default' }}
+                        pointerEvents={route.onAdd ? undefined : 'none'}
+                        onPointerDown={e => onWaypointDown(e, i)}
+                    >
+                        <circle
+                            cx={x}
+                            cy={y}
+                            r={15}
+                            fill="transparent"
+                        />
+                        <circle
+                            cx={x}
+                            cy={y}
+                            r={route.selected === i ? 11 : 8}
+                            fill={route.selected === i ? MARKER_COLOR : bg}
+                            stroke={MARKER_COLOR}
+                            strokeWidth={2}
+                        />
+                        <text
+                            x={x}
+                            y={y + 3}
+                            fontSize={9}
+                            fontWeight={700}
+                            textAnchor="middle"
+                            fill={route.selected === i ? '#fff' : fg}
+                        >
+                            {i + 1}
+                        </text>
+                    </g>
+                ))}
+            </g>
+        );
+    }
     // ---- distances from the place being chosen to the nearest walls, one across and one upright ----
     // also at a fixed marker, e.g. before recording a point again: the place can be measured once more
     const tape: { x: number; y: number } | undefined =
@@ -1354,6 +1628,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 {!onChangeSketch && !props.onMoveHouse && pointEls}
                 {suggestionEls}
                 {basePlaceEls}
+                {anchorEl}
+                {routeEl}
+                {markEls}
                 {liveEl}
                 {markerEl}
                 {tapeEls}

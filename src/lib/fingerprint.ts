@@ -24,6 +24,8 @@ export type LearnedPoint = {
     y: number;
     /** floor of the plan; missing = the one the plan was chosen for */
     floor?: string;
+    /** height above the ground of its floor (m), unknown if missing */
+    z?: number;
     signals: Signals;
 };
 
@@ -36,11 +38,32 @@ export type PointMatch = {
     weight: number;
 };
 
+/**
+ * Height of a position: mean of the heights of the points behind it, weighted by their share. Points at the same place
+ * with different heights are ordinary points.
+ *
+ * @param points points behind the position
+ * @returns metres; undefined if less than half of the shares belongs to points with a height
+ */
+export function heightOf(points: PointMatch[]): number | undefined {
+    let [all, known, sum] = [0, 0, 0];
+    for (const { point, weight } of points) {
+        all += weight;
+        if (point.z !== undefined) {
+            known += weight;
+            sum += weight * point.z;
+        }
+    }
+    return known > 0 && known * 2 >= all ? sum / known : undefined;
+}
+
 export type RoomMatch = { room: string; deviation: number };
 
 export type Estimate = {
     x: number;
     y: number;
+    /** height above the ground, only if the points behind the position know it for the larger part */
+    z?: number;
     /** expected deviation in metres: calibrated, at least MIN_UNCERTAINTY */
     uncertainty: number;
     /** the same before calibration and without the lower limit, for calibrating */
@@ -477,12 +500,15 @@ export class FingerprintModel {
      * @returns the estimate as it is used
      */
     private finish(estimate: RawEstimate | undefined): Estimate | undefined {
-        return (
-            estimate && {
-                ...estimate,
-                uncertainty: Math.hypot(estimate.raw * this.uncertaintyScale, MIN_UNCERTAINTY),
-            }
-        );
+        if (!estimate) {
+            return undefined;
+        }
+        const z = heightOf(estimate.points);
+        return {
+            ...estimate,
+            ...(z === undefined ? {} : { z }),
+            uncertainty: Math.hypot(estimate.raw * this.uncertaintyScale, MIN_UNCERTAINTY),
+        };
     }
 
     /**

@@ -339,6 +339,16 @@ export class PanelBridge extends BaseClass {
         }
     }
 
+    /**
+     * All panels report as often as they can, e.g. while a walk is recorded.
+     *
+     * @param on false: as configured
+     * @returns a panel was told
+     */
+    boost(on: boolean): boolean {
+        return this.manager.setBoost(on);
+    }
+
     isPanelRoom(room: string): boolean {
         return this.manager.isPanelRoom(room);
     }

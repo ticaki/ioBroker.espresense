@@ -45,6 +45,9 @@ function parseHouseData(raw) {
   }
   const house = raw.house;
   if (isRecord(house) && [house.rooms, house.walls, house.openings, house.obstacles].every((l) => Array.isArray(l)) && house.rooms.every((r) => isRecord(r) && Array.isArray(r.points) && r.points.every(isPoint)) && [...house.walls, ...house.openings].every((w) => isRecord(w) && isPoint(w.a) && isPoint(w.b)) && house.obstacles.every((o) => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))) {
+    if (!Array.isArray(house.furniture) || !house.furniture.every((o) => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))) {
+      delete house.furniture;
+    }
     if (!isPoint(house.corner)) {
       delete house.corner;
     }

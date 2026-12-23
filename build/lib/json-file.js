@@ -18,7 +18,8 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var json_file_exports = {};
 __export(json_file_exports, {
-  JsonFile: () => JsonFile
+  JsonFile: () => JsonFile,
+  WalkFiles: () => WalkFiles
 });
 module.exports = __toCommonJS(json_file_exports);
 var import_library = require("./library");
@@ -95,8 +96,76 @@ class JsonFile extends import_library.BaseClass {
     }
   }
 }
+class WalkFiles extends import_library.BaseClass {
+  /**
+   * @param adapter the adapter
+   * @param path folder
+   */
+  constructor(adapter, path) {
+    super(adapter, path);
+    this.path = path;
+  }
+  /** one change after the other: a file must not come back after it was deleted */
+  queue = Promise.resolve();
+  /**
+   * Read all files, unusable ones are skipped.
+   *
+   * @param parse turns the parsed JSON into data, undefined if it is unusable
+   * @returns the data of all usable files
+   */
+  async load(parse) {
+    var _a, _b;
+    const { namespace } = this.adapter;
+    let files = [];
+    try {
+      files = (await this.adapter.readDirAsync(namespace, this.path)).filter((e) => !e.isDir && e.file.endsWith(".json")).map((e) => e.file);
+    } catch (e) {
+      if (!String((e == null ? void 0 : e.message) || e).includes("Not exists")) {
+        this.log.warn(`${this.path} cannot be read: ${(e == null ? void 0 : e.message) || e}`);
+      }
+    }
+    const result = [];
+    for (const file of files) {
+      try {
+        const content = await this.adapter.readFileAsync(namespace, `${this.path}/${file}`);
+        const data = parse(JSON.parse((_b = (_a = content == null ? void 0 : content.file) == null ? void 0 : _a.toString()) != null ? _b : ""));
+        if (data && `${data.id}.json` === file) {
+          result.push(data);
+          continue;
+        }
+        this.log.warn(`${this.path}/${file} cannot be used`);
+      } catch (e) {
+        this.log.warn(`${this.path}/${file} cannot be read: ${(e == null ? void 0 : e.message) || e}`);
+      }
+    }
+    return result;
+  }
+  /**
+   * Store an entry.
+   *
+   * @param data the entry, taken as it is now
+   */
+  save(data) {
+    const file = `${this.path}/${data.id}.json`;
+    const content = JSON.stringify(data);
+    this.enqueue(`Storing ${file}`, () => this.adapter.writeFileAsync(this.adapter.namespace, file, content));
+  }
+  /**
+   * Delete an entry.
+   *
+   * @param id its id
+   */
+  remove(id) {
+    const file = `${this.path}/${id}.json`;
+    this.enqueue(`Deleting ${file}`, () => this.adapter.delFileAsync(this.adapter.namespace, file));
+  }
+  enqueue(what, change) {
+    this.queue = this.queue.then(change).catch((e) => this.log.error(`${what} failed: ${e}`));
+  }
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  JsonFile
+  JsonFile,
+  WalkFiles
 });
 //# sourceMappingURL=json-file.js.map

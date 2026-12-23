@@ -323,6 +323,25 @@ The points are stored in the files of the instance (`learning/points.json`) and 
 again if a receiver was moved or furniture changed a lot. If a node gets a new name, learn its room again; renamed NSPanels are
 taken over automatically.
 
+**Height of a point:** a learned point can have a height above the floor (floor, seat, table or any value). On furniture of a
+home3d plan the height of the furniture is preset. The same place at another height is another point: the pattern of the
+signals differs. If the points behind a position know their height, it becomes the height in `position` and `positionHome3d`.
+
+**Walks (recorded only, not used yet):** below the points, *Prepare a walk* records every single report of all receivers while
+the device is carried through one room. During a walk the NSPanels report every 500 ms, the ESPresense nodes too if a tuning
+profile is chosen; afterwards the normal rate is back.
+- *Free walk:* move the device through the whole room, also into the corners and at different heights, and put it down where
+  it usually lies.
+- *Guided walk:* choose a learned point of the room as start. The adapter proposes a route along the walls; change it in the
+  plan (tap to add a waypoint, tap a line to insert one, drag to move). The route is the way of the device, not yours: lead it
+  also where you only lean over, e.g. across the bed. It is stored for the room. Then: the device lies on the point for 10 s,
+  follow the route and put it back for 10 s, the same in the other direction, then move freely. Keep a similar height during a
+  round (it is asked for before the start), except below sloping ceilings. Started from a PC nothing has to be tapped on the way.
+- While a walk runs, a tap into the plan marks where the device is right now.
+
+Walks are stored one file each in the files of the instance (`learning/walks/<id>.json`). They do not change rooms or positions
+yet: they are the measurements for choosing the method that will.
+
 **Points of one device for another:** while learning, the points of the other devices are shown as diamonds. Tap one and record
 there without moving the marker: this point is a *base*. From it the difference between the two devices is known, and the other
 points of the first device are converted for the second one (and the other way round) until it recorded them itself; a real
@@ -674,6 +693,9 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Learning: a point is recorded in 30 s instead of 60 s, the mean is exact to a few tenths of a dB already
 - (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself
+- (ticaki) Learning: a learned point can have a height above the floor, preset on furniture of the floor plan; it is used for the height in `position` and `positionHome3d`
+- (ticaki) Learning: walks record every single report of all receivers while a device is carried through a room, freely or guided: from a learned point along a route drawn into the plan, there and back. Positions can be tapped into the plan meanwhile. The receivers report faster during a walk. Walks are only recorded for now and not used for rooms or positions yet
+- (ticaki) Floor plan: all furniture of the home3d plan is drawn
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings

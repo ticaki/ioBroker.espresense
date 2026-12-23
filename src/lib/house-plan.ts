@@ -59,6 +59,8 @@ export type House = {
     walls: HouseWall[];
     openings: HouseOpening[];
     obstacles: HouseObstacle[];
+    /** all furniture, only for drawing; missing in plans stored by a version that did not read it */
+    furniture?: HouseObstacle[];
     /** floors with rooms from the bottom to the top; missing in plans stored by a version that only knew one */
     floors?: HouseFloor[];
     /** floor the place of the plan refers to; everything without a floor of its own belongs to it */
@@ -90,6 +92,12 @@ const OBSTACLE_AREA = 0.2;
 /** Things that are drawn, but are no obstacle */
 const NO_OBSTACLE =
     /lamp|light|rug|stairwell|parking|awning|camera|wifi|switch|socket|curtain|window|door|plant|frame/i;
+
+/** Smaller things do not help to find the way (m²). */
+const FURNITURE_AREA = 0.1;
+/** Things that are drawn in home3d, but are no furniture: lights, things at the wall, ground, plants */
+const NO_FURNITURE =
+    /lamp|light|(^|_)(led|rug|carpet|door|window|switch|socket)(_|$)|wall_panel|ac_unit|parking|awning|camera|wifi|curtain|plant|picture|photo/i;
 
 type Json = Record<string, unknown>;
 const isRecord = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -291,6 +299,7 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
     }
     const { settings } = (plan as { building: Json }).building;
     const house: House = { rooms: [], walls: [], openings: [], obstacles: [] };
+    const furniture: HouseObstacle[] = [];
     // the ids of the base floor stay as they are, home3d does not promise that others do not repeat them
     for (const { id: floor, raw } of [...floors].sort((a, b) => Number(b.id === floorId) - Number(a.id === floorId))) {
         const part = readFloor(raw, settings);
@@ -302,7 +311,9 @@ export function readHouse(raw: unknown, planId: string, floorId: string): House 
         house.walls.push(...part.walls.map(w => ({ ...w, floor })));
         house.openings.push(...part.openings.map(o => ({ ...o, floor })));
         house.obstacles.push(...unique(part.obstacles, house.obstacles));
+        furniture.push(...unique(part.furniture ?? [], furniture));
     }
+    house.furniture = furniture;
     house.base = floorId;
     house.floors = floors.map(({ raw: _raw, ...floor }) => floor);
     return { ...placeHouse(house, { x: 0, y: 0, turns: 0 }), corner: cornerOf(house) };
@@ -356,14 +367,15 @@ function readFloor(floor: Json, settings: unknown): House {
     const openings = list(floor.openings, 'openings', MAX_ITEMS, true).map(o =>
         openingOf(record(o, 'opening'), rooms, floor),
     );
-    const obstacles = list(floor.furniture, 'furniture', MAX_ITEMS, true).flatMap(f =>
-        obstacleOf(record(f, 'furniture')),
-    );
+    const items = list(floor.furniture, 'furniture', MAX_ITEMS, true);
+    const obstacles = items.flatMap(f => obstacleOf(record(f, 'furniture')));
+    const furniture = items.flatMap(furnitureOf);
     return {
         rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
         walls,
         openings: openings.filter(o => o !== undefined),
         obstacles,
+        furniture,
     };
 }
 
@@ -479,21 +491,46 @@ function obstacleOf(f: Json): HouseObstacle[] {
     if (height < OBSTACLE_HEIGHT || w * d < OBSTACLE_AREA || NO_OBSTACLE.test(type)) {
         return [];
     }
+    return [shapeOf(f, type, w, d, height)];
+}
+
+/**
+ * Furniture for the drawing: an entry that cannot be read is left out, it must not spoil the plan.
+ *
+ * @param f entry of home3d
+ * @returns its outline, empty if it is none
+ */
+function furnitureOf(f: unknown): HouseObstacle[] {
+    if (!isRecord(f)) {
+        return [];
+    }
+    const type = typeof f.type === 'string' ? f.type.slice(0, 100) : '';
+    try {
+        const [w, d, height] = [
+            num(f.w, 'furniture', 0, 100),
+            num(f.d, 'furniture', 0, 100),
+            num(f.h, 'furniture', 0, 100),
+        ];
+        return w * d < FURNITURE_AREA || NO_FURNITURE.test(type) ? [] : [shapeOf(f, type, w, d, height)];
+    } catch {
+        return [];
+    }
+}
+
+function shapeOf(f: Json, type: string, w: number, d: number, height: number): HouseObstacle {
     const [x, z] = [num(f.x, 'furniture'), num(f.z, 'furniture')];
     const angle = (num(f.rotation ?? 0, 'furniture', -3600, 3600) * Math.PI) / 180;
     const corner = (sx: number, sz: number): Point => {
         const [lx, lz] = [(sx * w) / 2, (sz * d) / 2];
         return [x + lx * Math.cos(angle) - lz * Math.sin(angle), -(z + lx * Math.sin(angle) + lz * Math.cos(angle))];
     };
-    return [
-        {
-            id: str(f.id, 'furniture id'),
-            type,
-            name: typeof f.name === 'string' && f.name ? f.name.slice(0, 100) : '',
-            points: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
-            height,
-        },
-    ];
+    return {
+        id: str(f.id, 'furniture id'),
+        type,
+        name: typeof f.name === 'string' && f.name ? f.name.slice(0, 100) : '',
+        points: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
+        height,
+    };
 }
 
 const mapHouse = (house: House, f: (p: Point) => Point): House => ({
@@ -501,6 +538,7 @@ const mapHouse = (house: House, f: (p: Point) => Point): House => ({
     walls: house.walls.map(w => ({ ...w, a: f(w.a), b: f(w.b) })),
     openings: house.openings.map(o => ({ ...o, a: f(o.a), b: f(o.b) })),
     obstacles: house.obstacles.map(o => ({ ...o, points: o.points.map(f) })),
+    ...(house.furniture ? { furniture: house.furniture.map(o => ({ ...o, points: o.points.map(f) })) } : {}),
     ...(house.floors ? { floors: house.floors } : {}),
     ...(house.base ? { base: house.base } : {}),
 });
@@ -545,6 +583,7 @@ export function floorView(house: House, floor: string | undefined): House {
         walls: house.walls.filter(on),
         openings: house.openings.filter(on),
         obstacles: house.obstacles.filter(on),
+        ...(house.furniture ? { furniture: house.furniture.filter(on) } : {}),
     };
 }
 

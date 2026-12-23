@@ -1,5 +1,13 @@
 import { expect } from 'chai';
-import { FingerprintModel, trustOf, type LearnedPoint, type Signals, type ExpectedPlace } from './fingerprint';
+import {
+    FingerprintModel,
+    heightOf,
+    trustOf,
+    type LearnedPoint,
+    type PointMatch,
+    type Signals,
+    type ExpectedPlace,
+} from './fingerprint';
 import { multilaterate, type Vec3 } from './positioning';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -269,5 +277,33 @@ describe('fingerprint', () => {
         model.uncertaintyScale = 1;
         // similar, but not this place
         expect(at(heard([-80, -78, -86, -77, null])).y).to.be.lessThan(8);
+    });
+});
+
+describe('fingerprint: height', () => {
+    const values = { kueche: -55, flur: -70, schlafen: -86, wohnen: -70 };
+    const share = (weight: number, z?: number): PointMatch => ({
+        point: { ...point('p', 'kueche', 0, 0, values), ...(z === undefined ? {} : { z }) },
+        deviation: 1,
+        weight,
+    });
+
+    it('mean of the known heights by their share, unknown if they are the smaller part', () => {
+        expect(heightOf([share(0.6, 0), share(0.2, 2), share(0.2)])).to.be.closeTo(0.5, 1e-9);
+        expect(heightOf([share(0.5, 1), share(0.5)])).to.equal(1);
+        expect(heightOf([share(0.4, 1), share(0.6)])).to.equal(undefined);
+        expect(heightOf([])).to.equal(undefined);
+    });
+
+    it('the estimate has a height, the comparison does not change', () => {
+        const flat = new FingerprintModel(REAL);
+        const high = new FingerprintModel(REAL.map(p => ({ ...p, z: 0.75 })));
+        const live = sig(values);
+        const [a, b] = [flat.match(live)!, high.match(live)!];
+        expect(b.rooms).to.deep.equal(a.rooms);
+        const [before, after] = [a.estimate('kueche')!, b.estimate('kueche')!];
+        expect(before).to.not.have.property('z');
+        expect(after.z).to.be.closeTo(0.75, 1e-9);
+        expect([after.x, after.y]).to.deep.equal([before.x, before.y]);
     });
 });

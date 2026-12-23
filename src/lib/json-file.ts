@@ -81,3 +81,85 @@ export class JsonFile extends BaseClass {
         }
     }
 }
+
+/** An entry with its own file, the id names it */
+type Entry = { id: string };
+
+/** One JSON file per entry in a folder of the instance, without backups. Nothing throws, problems are logged. */
+export class WalkFiles extends BaseClass {
+    /** one change after the other: a file must not come back after it was deleted */
+    private queue: Promise<unknown> = Promise.resolve();
+
+    /**
+     * @param adapter the adapter
+     * @param path folder
+     */
+    constructor(
+        adapter: AdapterClassDefinition,
+        private readonly path: string,
+    ) {
+        super(adapter, path);
+    }
+
+    /**
+     * Read all files, unusable ones are skipped.
+     *
+     * @param parse turns the parsed JSON into data, undefined if it is unusable
+     * @returns the data of all usable files
+     */
+    async load<T extends Entry>(parse: (raw: unknown) => T | undefined): Promise<T[]> {
+        const { namespace } = this.adapter;
+        let files: string[] = [];
+        try {
+            files = (await this.adapter.readDirAsync(namespace, this.path))
+                .filter(e => !e.isDir && e.file.endsWith('.json'))
+                .map(e => e.file);
+        } catch (e: any) {
+            // there is no folder before the first walk
+            if (!String(e?.message || e).includes('Not exists')) {
+                this.log.warn(`${this.path} cannot be read: ${e?.message || e}`);
+            }
+        }
+        const result: T[] = [];
+        for (const file of files) {
+            try {
+                const content = await this.adapter.readFileAsync(namespace, `${this.path}/${file}`);
+                const data = parse(JSON.parse(content?.file?.toString() ?? ''));
+                // the name belongs to the id, otherwise another file would be changed later
+                if (data && `${data.id}.json` === file) {
+                    result.push(data);
+                    continue;
+                }
+                this.log.warn(`${this.path}/${file} cannot be used`);
+            } catch (e: any) {
+                this.log.warn(`${this.path}/${file} cannot be read: ${e?.message || e}`);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Store an entry.
+     *
+     * @param data the entry, taken as it is now
+     */
+    save(data: Entry): void {
+        const file = `${this.path}/${data.id}.json`;
+        const content = JSON.stringify(data);
+        this.enqueue(`Storing ${file}`, () => this.adapter.writeFileAsync(this.adapter.namespace, file, content));
+    }
+
+    /**
+     * Delete an entry.
+     *
+     * @param id its id
+     */
+    remove(id: string): void {
+        const file = `${this.path}/${id}.json`;
+        this.enqueue(`Deleting ${file}`, () => this.adapter.delFileAsync(this.adapter.namespace, file));
+    }
+
+    private enqueue(what: string, change: () => Promise<unknown>): void {
+        this.queue = this.queue.then(change).catch(e => this.log.error(`${what} failed: ${e}`));
+    }
+}

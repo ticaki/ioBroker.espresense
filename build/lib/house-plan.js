@@ -47,6 +47,8 @@ const DEFAULT_HEIGHT = 2.5;
 const OBSTACLE_HEIGHT = 1.2;
 const OBSTACLE_AREA = 0.2;
 const NO_OBSTACLE = /lamp|light|rug|stairwell|parking|awning|camera|wifi|switch|socket|curtain|window|door|plant|frame/i;
+const FURNITURE_AREA = 0.1;
+const NO_FURNITURE = /lamp|light|(^|_)(led|rug|carpet|door|window|switch|socket)(_|$)|wall_panel|ac_unit|parking|awning|camera|wifi|curtain|plant|picture|photo/i;
 const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 class PlanError extends Error {
 }
@@ -159,6 +161,7 @@ function houseChoices(raw) {
   });
 }
 function readHouse(raw, planId, floorId) {
+  var _a;
   const plans = plansOf(raw);
   const plan = Object.hasOwn(plans, planId) ? plans[planId] : fail(`plan ${planId} no longer exists`);
   const floors = usedFloors(plan, planId);
@@ -174,6 +177,7 @@ function readHouse(raw, planId, floorId) {
   }
   const { settings } = plan.building;
   const house = { rooms: [], walls: [], openings: [], obstacles: [] };
+  const furniture = [];
   for (const { id: floor, raw: raw2 } of [...floors].sort((a, b) => Number(b.id === floorId) - Number(a.id === floorId))) {
     const part = readFloor(raw2, settings);
     const unique = (items, taken) => {
@@ -184,7 +188,9 @@ function readHouse(raw, planId, floorId) {
     house.walls.push(...part.walls.map((w) => ({ ...w, floor })));
     house.openings.push(...part.openings.map((o) => ({ ...o, floor })));
     house.obstacles.push(...unique(part.obstacles, house.obstacles));
+    furniture.push(...unique((_a = part.furniture) != null ? _a : [], furniture));
   }
+  house.furniture = furniture;
   house.base = floorId;
   house.floors = floors.map(({ raw: _raw, ...floor }) => floor);
   return { ...placeHouse(house, { x: 0, y: 0, turns: 0 }), corner: cornerOf(house) };
@@ -234,14 +240,15 @@ function readFloor(floor, settings) {
   const openings = list(floor.openings, "openings", MAX_ITEMS, true).map(
     (o) => openingOf(record(o, "opening"), rooms, floor)
   );
-  const obstacles = list(floor.furniture, "furniture", MAX_ITEMS, true).flatMap(
-    (f) => obstacleOf(record(f, "furniture"))
-  );
+  const items = list(floor.furniture, "furniture", MAX_ITEMS, true);
+  const obstacles = items.flatMap((f) => obstacleOf(record(f, "furniture")));
+  const furniture = items.flatMap(furnitureOf);
   return {
     rooms: rooms.map(({ thickness: _thickness, open: _open, ...room }) => room),
     walls,
     openings: openings.filter((o) => o !== void 0),
-    obstacles
+    obstacles,
+    furniture
   };
 }
 function wallsOf(rooms, exterior, interior) {
@@ -328,7 +335,6 @@ function openingOf(o, rooms, floor) {
   return { a: at(offset - half), b: at(offset + half), kind };
 }
 function obstacleOf(f) {
-  var _a;
   const type = typeof f.type === "string" ? f.type.slice(0, 100) : "";
   const [w, d, height] = [
     num(f.w, "furniture", 0, 100),
@@ -338,27 +344,46 @@ function obstacleOf(f) {
   if (height < OBSTACLE_HEIGHT || w * d < OBSTACLE_AREA || NO_OBSTACLE.test(type)) {
     return [];
   }
+  return [shapeOf(f, type, w, d, height)];
+}
+function furnitureOf(f) {
+  if (!isRecord(f)) {
+    return [];
+  }
+  const type = typeof f.type === "string" ? f.type.slice(0, 100) : "";
+  try {
+    const [w, d, height] = [
+      num(f.w, "furniture", 0, 100),
+      num(f.d, "furniture", 0, 100),
+      num(f.h, "furniture", 0, 100)
+    ];
+    return w * d < FURNITURE_AREA || NO_FURNITURE.test(type) ? [] : [shapeOf(f, type, w, d, height)];
+  } catch {
+    return [];
+  }
+}
+function shapeOf(f, type, w, d, height) {
+  var _a;
   const [x, z] = [num(f.x, "furniture"), num(f.z, "furniture")];
   const angle = num((_a = f.rotation) != null ? _a : 0, "furniture", -3600, 3600) * Math.PI / 180;
   const corner = (sx, sz) => {
     const [lx, lz] = [sx * w / 2, sz * d / 2];
     return [x + lx * Math.cos(angle) - lz * Math.sin(angle), -(z + lx * Math.sin(angle) + lz * Math.cos(angle))];
   };
-  return [
-    {
-      id: str(f.id, "furniture id"),
-      type,
-      name: typeof f.name === "string" && f.name ? f.name.slice(0, 100) : "",
-      points: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
-      height
-    }
-  ];
+  return {
+    id: str(f.id, "furniture id"),
+    type,
+    name: typeof f.name === "string" && f.name ? f.name.slice(0, 100) : "",
+    points: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
+    height
+  };
 }
 const mapHouse = (house, f) => ({
   rooms: house.rooms.map((r) => ({ ...r, points: r.points.map(f) })),
   walls: house.walls.map((w) => ({ ...w, a: f(w.a), b: f(w.b) })),
   openings: house.openings.map((o) => ({ ...o, a: f(o.a), b: f(o.b) })),
   obstacles: house.obstacles.map((o) => ({ ...o, points: o.points.map(f) })),
+  ...house.furniture ? { furniture: house.furniture.map((o) => ({ ...o, points: o.points.map(f) })) } : {},
   ...house.floors ? { floors: house.floors } : {},
   ...house.base ? { base: house.base } : {}
 });
@@ -383,7 +408,8 @@ function floorView(house, floor) {
     rooms: house.rooms.filter(on),
     walls: house.walls.filter(on),
     openings: house.openings.filter(on),
-    obstacles: house.obstacles.filter(on)
+    obstacles: house.obstacles.filter(on),
+    ...house.furniture ? { furniture: house.furniture.filter(on) } : {}
   };
 }
 function elevationOf(house, floor) {

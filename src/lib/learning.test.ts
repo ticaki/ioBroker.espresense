@@ -1,10 +1,11 @@
 import { expect } from 'chai';
 import { Learning, parseLearnData, RECORD_MS, summarize, type LearnData, type LearnRoom } from './learning';
-import { placeHouse, readHouse, roomAt, type House } from './house-plan';
+import { placeHouse, readHouse, roomAt, suggestPlaces, type House } from './house-plan';
 import { testPlan } from './house-plan.test';
 import type { HouseOptions } from './house-source';
 import { roomId } from './panel-bridge';
 import { SignalTracker } from './signal-tracker';
+import { parseWalk, WALK_MAX_MS, type Walk } from './walks';
 
 /** Reception per place: receivers in kueche, flur, schlafen, wohnen; null = not heard */
 const PLACES: Record<string, (number | null)[]> = {
@@ -24,6 +25,9 @@ class World {
     saved: string | undefined;
     log: string[] = [];
     removed: string[] = [];
+    /** files of the walks */
+    files: Record<string, string> = {};
+    boosts: boolean[] = [];
     written: string[] = [];
     byDistance = 'schlafen';
     offline = new Set<string>();
@@ -63,6 +67,9 @@ class World {
                 now: () => this.time,
                 later: (run, ms) => this.timers.push({ at: this.time + ms, run }),
                 save: data => (this.saved = JSON.stringify(data)),
+                saveWalk: walk => (this.files[walk.id] = JSON.stringify(walk)),
+                deleteWalk: id => delete this.files[id],
+                boost: on => this.boosts.push(on),
                 roomId,
                 roomIds: () => RECEIVERS,
                 writeRoom: (room: LearnRoom) => this.written.push(room.id),
@@ -91,6 +98,7 @@ class World {
             { relativeMargin: 0.2, minDwellMs: 5000 },
         );
         if (load) {
+            this.learning.loadWalks(Object.values(this.files).map(f => parseWalk(JSON.parse(f))!));
             this.learning.load(this.saved ? parseLearnData(JSON.parse(this.saved)) : undefined);
         }
         RECEIVERS.filter(r => !this.offline.has(r)).forEach(r => this.tracker.setOnline(r, true));
@@ -705,5 +713,436 @@ describe('learning', () => {
         const parsed = parseLearnData(data)!;
         expect(parsed.points).to.have.length(5);
         expect(parsed.points[0].signals).to.not.have.property('flur');
+    });
+});
+
+describe('walks', () => {
+    const world = (): World => {
+        const w = new World();
+        w.send('learnRoomSave', { id: 'kueche', name: 'Küche' });
+        w.send('learnRoomSave', { id: 'flur', name: 'Flur' });
+        return w;
+    };
+    const stored = (w: World): Walk[] => Object.values(w.files).map(f => JSON.parse(f) as Walk);
+    const walk = (w: World, room = 'kueche', seconds = 30): void => {
+        expect(w.send('walkStart', { room })).to.not.have.property('error');
+        w.stay(room, seconds);
+        expect(w.send('walkStop')).to.not.have.property('error');
+    };
+
+    it('start and stop: the raw values are stored in an own file', () => {
+        const w = world();
+        w.offline.add('wohnen');
+        w.tracker.setOnline('wohnen', false);
+        const start = w.time;
+        const before = w.send('learnGet').rev;
+        expect(w.send('walkStart', { room: 'kueche', note: `  ${'n'.repeat(120)}` }).rev).to.be.greaterThan(before);
+        expect(w.learning.wants('phone')).to.equal(true);
+        w.stay('kueche', 10);
+        w.learning.add('phone', 'flur', { rssi: -71.26, n: 2, t: w.time }, true);
+        // older than the walk, and another device
+        w.learning.add('phone', 'flur', { rssi: -50, n: 1, t: start - 1 }, true);
+        w.learning.add('watch', 'flur', { rssi: -50, n: 1, t: w.time }, true);
+        w.stay('kueche', 20);
+        const running = w.send('learnGet');
+        expect(running.walking).to.deep.equal({
+            room: 'kueche',
+            device: 'phone',
+            elapsed: 30,
+            max: 600,
+            reports: { kueche: 30, flur: 31, schlafen: 30 },
+            marks: [],
+            anchor: undefined,
+            steps: [],
+        });
+        const done = w.send('walkStop', { rev: running.rev });
+        expect(done.walking).to.equal(undefined);
+        const [file] = stored(w);
+        expect(file).to.include({ version: 1, id: `w${start.toString(36)}`, room: 'kueche', device: 'phone' });
+        expect(file).to.include({ start, end: start + 30_000, note: 'n'.repeat(100) });
+        expect(file.working).to.deep.equal(['kueche', 'flur', 'schlafen']);
+        expect(file.smoothed).to.deep.equal(['flur']);
+        expect(file.samples.kueche[0]).to.deep.equal([1000, -56, 3]);
+        expect(file.samples.flur).to.deep.include([10_000, -71.3, 2]);
+        expect(w.learning.walks).to.have.length(1);
+        expect(done.walks).to.deep.equal([
+            {
+                id: file.id,
+                room: 'kueche',
+                device: 'phone',
+                start,
+                seconds: 30,
+                note: 'n'.repeat(100),
+                reports: { kueche: 30, flur: 31, schlafen: 30 },
+                marks: 0,
+                anchored: false,
+            },
+        ]);
+        // only if something changed, and no points are made
+        expect(w.send('learnGet', { rev: done.rev })).to.not.have.property('walks');
+        expect(w.data.points).to.have.length(0);
+    });
+
+    it('writes down what was decided during the walk, only the changes', () => {
+        const w = world();
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 10);
+        // not used: the room by distance
+        expect(w.learning.decide('phone', 'schlafen')).to.equal(undefined);
+        w.byDistance = 'flur';
+        w.stay('kueche', 10);
+        w.learning.decide('watch', 'wohnen');
+        w.stay('kueche', 10);
+        w.send('walkStop');
+        expect(stored(w)[0].decisions).to.deep.equal([
+            [1000, 'schlafen', 0],
+            [11_000, 'flur', 0],
+        ]);
+    });
+
+    it('writes down the learned room if the points are used', () => {
+        const w = new World();
+        w.learnAll();
+        w.send('learnEnable', { enabled: true });
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 40);
+        expect(w.room()).to.equal('kueche');
+        w.send('walkStop');
+        const { decisions } = stored(w)[0];
+        expect(decisions?.[decisions.length - 1].slice(1)).to.deep.equal(['kueche', 1]);
+    });
+
+    it('too short or cancelled: nothing is stored', () => {
+        const w = world();
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 19);
+        expect(w.send('walkStop').error).to.equal('learnError_tooShort');
+        expect(w.send('learnGet').walking).to.equal(undefined);
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 30);
+        w.send('walkCancel');
+        expect(w.send('walkStop')).to.not.have.property('error');
+        expect(w.files).to.deep.equal({});
+    });
+
+    it('not at the same time as another walk or a point, only with device and known room', () => {
+        const w = world();
+        expect(w.send('walkStart', { room: 'kueche', device: '' }).error).to.equal('learnError_noDevice');
+        expect(w.send('walkStart', { room: 'bad' }).error).to.equal('learnError_noRoom');
+        w.send('walkStart', { room: 'kueche' });
+        expect(w.send('walkStart', { room: 'flur' }).error).to.equal('learnError_busy');
+        expect(w.send('learnStart', { room: 'flur', x: 1, y: 1 }).error).to.equal('learnError_busy');
+        expect(w.send('learnRoomDelete', { id: 'kueche' }).error).to.equal('learnError_busy');
+        w.send('walkCancel');
+        w.send('learnStart', { room: 'flur', x: 1, y: 1 });
+        expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_busy');
+    });
+
+    it('ends by itself after the longest time, at most 60 walks', () => {
+        const w = world();
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', WALK_MAX_MS / 1000 + 5);
+        expect(w.send('learnGet').walking).to.equal(undefined);
+        const [file] = stored(w);
+        expect(file.end - file.start).to.equal(WALK_MAX_MS);
+        expect(file.samples.kueche).to.have.length(600);
+        w.learning.loadWalks(Array.from({ length: 60 }, (_v, i) => ({ ...file, id: `w${i}` })));
+        expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_tooMany');
+    });
+
+    it('loaded after a restart, deleted alone, with their room or with everything', () => {
+        const w = world();
+        walk(w);
+        walk(w, 'flur');
+        w.send('walkStart', { room: 'flur' });
+        w.restart();
+        expect(w.send('learnGet').walking).to.equal(undefined);
+        expect(w.learning.walks.map(x => x.room)).to.deep.equal(['kueche', 'flur']);
+        expect(w.send('walkDelete', { id: 'nothing' }).error).to.equal('learnError_invalid');
+        w.send('walkDelete', { id: w.learning.walks[0].id });
+        expect(stored(w).map(x => x.room)).to.deep.equal(['flur']);
+        walk(w);
+        w.send('learnRoomDelete', { id: 'flur' });
+        expect(stored(w).map(x => x.room)).to.deep.equal(['kueche']);
+        w.send('learnReset');
+        expect(w.files).to.deep.equal({});
+        expect(w.learning.walks).to.deep.equal([]);
+    });
+
+    it('a renamed receiver: room, raw values, decisions and files follow, also during a walk', () => {
+        const w = world();
+        w.byDistance = 'kueche';
+        walk(w);
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 30);
+        const before = w.send('learnGet').rev;
+        w.learning.renameReceiver('kueche', 'kitchen');
+        const after = w.send('walkStop', { rev: before });
+        expect(after.walks.map((x: Walk) => x.room)).to.deep.equal(['kitchen', 'kitchen']);
+        for (const file of stored(w)) {
+            expect(file.room).to.equal('kitchen');
+            expect(Object.keys(file.samples)).to.have.members(['kitchen', 'flur', 'schlafen', 'wohnen']);
+            expect(file.decisions?.map(d => d[1])).to.deep.equal(['kitchen']);
+        }
+        expect(stored(w)[0].working).to.include('kitchen').and.not.include('kueche');
+        // a receiver without a learned room
+        w.learning.renameReceiver('wohnen', 'living');
+        expect(stored(w)[0].samples).to.have.property('living');
+    });
+});
+
+describe('walks: receiver rate and marks', () => {
+    const world = (): World => {
+        const w = new World();
+        w.send('learnRoomSave', { id: 'kueche', name: 'Küche' });
+        return w;
+    };
+
+    it('every end of a walk switches the rate back, one boost per start', () => {
+        const w = world();
+        const start = (): void => {
+            w.boosts = [];
+            expect(w.send('walkStart', { room: 'kueche' })).to.not.have.property('error');
+            expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_busy');
+        };
+        const ends: (() => void)[] = [
+            () => {
+                w.stay('kueche', 30);
+                w.send('walkStop');
+            },
+            () => w.send('walkStop'),
+            () => w.send('walkCancel'),
+            () => w.stay('kueche', WALK_MAX_MS / 1000 + 5),
+            () => w.learning.shutdown(),
+            () => w.send('learnReset'),
+        ];
+        for (const end of ends) {
+            start();
+            end();
+            // nothing left to switch off
+            w.send('walkStop');
+            w.send('walkCancel');
+            expect(w.boosts, end.toString()).to.deep.equal([true, false]);
+        }
+    });
+
+    it('marks: set, removed, stored with the walk', () => {
+        const w = world();
+        expect(w.send('walkMark', { x: 1, y: 2 }).error).to.equal('learnError_invalid');
+        expect(w.send('walkUnmark').error).to.equal('learnError_invalid');
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 5);
+        expect(w.send('walkMark', { x: 1.234, y: 2 }).walking.marks).to.deep.equal([[1.23, 2]]);
+        w.stay('kueche', 5);
+        w.send('walkMark', { x: 3, y: 4 });
+        w.send('walkMark', { x: 5, y: 6 });
+        expect(w.send('walkUnmark').walking.marks).to.deep.equal([
+            [1.23, 2],
+            [3, 4],
+        ]);
+        expect(w.send('walkMark', { x: 'a', y: 1 }).error).to.equal('learnError_invalid');
+        w.stay('kueche', 20);
+        expect(w.send('walkStop').walks[0].marks).to.equal(2);
+        expect(w.learning.walks[0].marks).to.deep.equal([
+            [5000, 1.23, 2],
+            [10_000, 3, 4],
+        ]);
+    });
+
+    it('marks: at most 500', () => {
+        const w = world();
+        w.send('walkStart', { room: 'kueche' });
+        for (let i = 0; i < 500; i++) {
+            expect(w.send('walkMark', { x: 1, y: 1 })).to.not.have.property('error');
+        }
+        expect(w.send('walkMark', { x: 1, y: 1 }).error).to.equal('learnError_tooMany');
+    });
+
+    it('marks: only inside the room of the walk, they follow a corrected plan', () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        const [first, second, third] = w.house.rooms;
+        const inside = (room: typeof first): { x: number; y: number } => {
+            const [x, y] = suggestPlaces(room, 1)[0];
+            return { x, y };
+        };
+        w.send('learnRoomSave', { name: 'Eins', planRoom: first.id });
+        w.send('learnRoomSave', { name: 'Zwei', planRoom: second.id });
+        w.send('walkStart', { room: 'Eins' });
+        expect(w.send('walkMark', inside(second)).error).to.equal('learnError_otherRoom');
+        // a room of the plan that is not learned
+        expect(w.send('walkMark', inside(third)).error).to.equal('learnError_otherRoom');
+        expect(w.send('walkMark', inside(first))).to.not.have.property('error');
+        w.stay('kueche', 30);
+        w.send('walkStop');
+        const [before] = w.learning.walks[0].marks!;
+        w.learning.followPlan({ moved: true, follow: ([x, y], floor) => ({ point: [x + 1, y], floor }) });
+        expect(w.learning.walks[0].marks).to.deep.equal([[before[0], before[1] + 1, before[2]]]);
+        expect((JSON.parse(Object.values(w.files)[0]) as Walk).marks).to.deep.equal(w.learning.walks[0].marks);
+    });
+});
+
+describe('walks: guided from a learned point', () => {
+    it('start at a point of the room, steps, stored with the walk', () => {
+        const w = new World();
+        w.learnAll();
+        const points = w.data.points;
+        const own = points.find(p => p.room === 'kueche')!;
+        const other = points.find(p => p.room === 'flur')!;
+        expect(w.send('walkStart', { room: 'kueche', point: 'nothing' }).error).to.equal('learnError_invalid');
+        expect(w.send('walkStart', { room: 'kueche', point: other.id }).error).to.equal('learnError_invalid');
+        expect(w.send('walkStep', { kind: 'round' }).error).to.equal('learnError_invalid');
+        const route = [
+            [own.x, own.y + 1],
+            [own.x + 1, own.y + 1],
+        ];
+        expect(w.send('walkStart', { room: 'kueche', point: own.id, height: 1 }).error).to.equal('learnError_noRoute');
+        w.send('routeSave', { room: 'kueche', anchor: own.id, points: route });
+        for (const height of [undefined, 2.6, '1']) {
+            const answer = w.send('walkStart', { room: 'kueche', point: own.id, height });
+            expect(answer.error).to.equal('learnError_invalid');
+        }
+        const anchor = { point: own.id, x: own.x, y: own.y, route, height: 1.2 };
+        const started = w.send('walkStart', { room: 'kueche', point: own.id, height: 1.23 });
+        expect(started.walking.anchor).to.deep.equal(anchor);
+        // the point may be deleted meanwhile
+        w.send('learnPointDelete', { id: own.id });
+        w.stay('kueche', 12);
+        w.send('walkStep', { kind: 'round' });
+        w.stay('kueche', 10);
+        expect(w.send('walkStep', { kind: 'lying' }).walking.steps).to.deep.equal([
+            [12_000, 'round'],
+            [22_000, 'lying'],
+        ]);
+        expect(w.send('walkStep', { kind: 'dance' }).error).to.equal('learnError_invalid');
+        expect(w.send('walkStop').walks[0]).to.include({ anchored: true, height: 1.2 });
+        expect(w.learning.walks[0].anchor).to.deep.equal(anchor);
+        expect(w.learning.walks[0].steps).to.have.length(2);
+        w.learning.followPlan({ moved: true, follow: ([x, y], floor) => ({ point: [x + 1, y], floor }) });
+        const moved = route.map(([x, y]) => [x + 1, y]);
+        expect(w.learning.walks[0].anchor).to.deep.equal({ ...anchor, x: own.x + 1, route: moved });
+        expect((JSON.parse(Object.values(w.files)[0]) as Walk).anchor?.x).to.equal(own.x + 1);
+    });
+
+    it('at most 50 steps', () => {
+        const w = new World();
+        w.send('learnRoomSave', { id: 'kueche', name: 'Küche' });
+        w.send('walkStart', { room: 'kueche', point: '' });
+        for (let i = 0; i < 50; i++) {
+            expect(w.send('walkStep', { kind: 'free' })).to.not.have.property('error');
+        }
+        expect(w.send('walkStep', { kind: 'free' }).error).to.equal('learnError_tooMany');
+    });
+});
+
+describe('learned points: height', () => {
+    it('given at the recording, kept when recorded again, changed and removed later', () => {
+        const w = new World();
+        w.learnAll();
+        const height = (id: string): number | undefined => w.data.points.find(p => p.id === id)?.z;
+        const { id } = w.data.points[0];
+        expect(height(id)).to.equal(undefined);
+        expect(w.send('learnStart', { room: 'kueche', x: 1, y: 1, z: 3.5 }).error).to.equal('learnError_invalid');
+        w.send('learnStart', { replaces: id, z: 0.77 });
+        w.stay('kueche', RECORD_MS / 1000 + 2);
+        expect(height(id)).to.equal(0.75);
+        w.send('learnStart', { replaces: id, z: null });
+        w.stay('kueche', RECORD_MS / 1000 + 2);
+        expect(height(id)).to.equal(0.75);
+        const rev = w.send('learnGet').rev;
+        expect(w.send('learnPointHeight', { id, z: 0, rev }).points[0]).to.have.property('id');
+        expect(height(id)).to.equal(0);
+        expect(w.send('learnPointHeight', { id, z: -1 }).error).to.equal('learnError_invalid');
+        expect(w.send('learnPointHeight', { id: 'nothing', z: 1 }).error).to.equal('learnError_invalid');
+        w.send('learnPointHeight', { id, z: null });
+        expect(w.data.points.find(p => p.id === id)).to.not.have.property('z');
+    });
+
+    it('stored data with and without heights', () => {
+        const w = new World();
+        w.learnAll();
+        const data = w.data;
+        data.points[0].z = 1.5;
+        data.points[1].z = 7;
+        const read = parseLearnData(data)!;
+        expect(read.points[0].z).to.equal(1.5);
+        expect(read.points[1]).to.not.have.property('z');
+        expect(read).to.not.have.property('routes');
+    });
+});
+
+describe('routes', () => {
+    const line = (x: number, y: number): [number, number][] => [
+        [x, y],
+        [x + 1, y],
+    ];
+    const world = (): { w: World; kueche: string; other: string; flur: string } => {
+        const w = new World();
+        w.learnAll();
+        const [kueche, other] = w.data.points.filter(p => p.room === 'kueche').map(p => p.id);
+        const flur = w.data.points.find(p => p.room === 'flur')!.id;
+        return { w, kueche, other, flur };
+    };
+
+    it('saved, replaced and deleted; one per room', () => {
+        const { w, kueche, other, flur } = world();
+        const save = (msg: object): any => w.send('routeSave', { room: 'kueche', anchor: kueche, ...msg });
+        expect(save({ room: 'nowhere', points: line(1, 1) }).error).to.equal('learnError_noRoom');
+        expect(save({ anchor: flur, points: line(1, 1) }).error).to.equal('learnError_invalid');
+        for (const points of [
+            undefined,
+            [[1, 1]],
+            [
+                [1, 1],
+                ['a', 1],
+            ],
+            Array(61).fill([1, 1]),
+        ]) {
+            expect(save({ points }).error).to.equal('learnError_invalid');
+        }
+        expect(save({ points: line(1, 1) }).routes).to.deep.equal([
+            { room: 'kueche', anchor: kueche, points: line(1, 1) },
+        ]);
+        save({ anchor: other, points: line(2, 2) });
+        expect(w.data.routes).to.deep.equal([{ room: 'kueche', anchor: other, points: line(2, 2) }]);
+        expect(parseLearnData(w.data)!.routes).to.deep.equal(w.data.routes);
+        w.send('routeDelete', { room: 'kueche' });
+        expect(w.data.routes).to.deep.equal([]);
+        expect(w.send('routeDelete', { room: 'kueche' }).error).to.equal('learnError_invalid');
+    });
+
+    it('gone with their anchor and their room, renamed with it', () => {
+        const { w, kueche, flur } = world();
+        w.send('routeSave', { room: 'kueche', anchor: kueche, points: line(1, 1) });
+        w.send('routeSave', { room: 'flur', anchor: flur, points: line(2, 2) });
+        w.learning.renameReceiver('kueche', 'kitchen');
+        expect(w.data.routes?.map(r => r.room)).to.deep.equal(['kitchen', 'flur']);
+        w.send('learnPointDelete', { id: kueche });
+        expect(w.data.routes?.map(r => r.room)).to.deep.equal(['flur']);
+        w.send('learnRoomDelete', { id: 'flur' });
+        expect(w.data.routes).to.deep.equal([]);
+    });
+
+    it('proposal only with an outline, not into other rooms, follows a corrected plan', () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        const [first, second] = w.house.rooms;
+        const inside = (room: typeof first): [number, number] => suggestPlaces(room, 1)[0];
+        w.send('learnRoomSave', { name: 'Eins', planRoom: first.id });
+        const [x, y] = inside(first);
+        w.send('learnStart', { room: 'Eins', x, y });
+        w.stay('kueche', RECORD_MS / 1000 + 2);
+        const [point] = w.data.points;
+        const before = w.saved;
+        const { suggestion } = w.send('routeSuggest', { room: 'Eins', anchor: point.id });
+        expect(suggestion.points.length).to.be.at.least(2);
+        expect(w.saved).to.equal(before);
+        expect(w.send('routeSave', { ...suggestion })).to.not.have.property('error');
+        const points = [suggestion.points[0], inside(second)];
+        expect(w.send('routeSave', { room: 'Eins', anchor: point.id, points }).error).to.equal('learnError_otherRoom');
+        w.learning.followPlan({ moved: true, follow: ([px, py], floor) => ({ point: [px + 1, py], floor }) });
+        expect(w.data.routes![0].points[0]).to.deep.equal([suggestion.points[0][0] + 1, suggestion.points[0][1]]);
+        w.house = undefined;
+        expect(w.send('routeSuggest', { room: 'Eins', anchor: point.id }).suggestion.points).to.deep.equal([]);
     });
 });

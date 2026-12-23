@@ -801,3 +801,59 @@ describe('panel-manager: long run', () => {
         expect(new Set(w.devices().map(d => d.topic)).size).to.equal(1);
     });
 });
+
+describe('panel-manager: walk', () => {
+    const halfSeconds = async (w: World, count: number): Promise<void> => {
+        for (let i = 0; i < count; i++) {
+            w.time += 500;
+            w.air();
+            w.panels.forEach(p => p.step());
+            w.manager.tick();
+            await w.settle();
+        }
+    };
+
+    it('boost: fastest rate without a stored cfg, every raw value arrives; afterwards as configured', async () => {
+        const w = await world({ selected: new Set([IBEACON_ID]), reportMs: 2000, skipMs: 3000, skipDistance: 100 });
+        w.air = () => w.panels[0].advertise(BEACON, -70, IBEACON);
+        await w.run(20);
+        const normal = w.panels[0].cfgs.at(-1);
+        expect(normal).to.include({ iv: 2000, quiet: 3000 });
+        w.sent.length = 0;
+        // says whether a panel was told, for the log
+        expect(w.manager.setBoost(true)).to.equal(true);
+        expect(w.manager.setBoost(true)).to.equal(false);
+        const cfg = w.sent.filter(s => s.topic.endsWith('/cfg'));
+        expect(cfg).to.have.length(1);
+        expect(cfg[0].retain).to.equal(false);
+        // the same epoch: the panel keeps its decisions
+        expect(JSON.parse(cfg[0].payload)).to.deep.equal({ ...normal, iv: 500, quiet: 500 });
+        const [values, states] = [w.calibration.length, w.devices().length];
+        await halfSeconds(w, 40);
+        expect(w.calibration.length - values).to.equal(40);
+        // the states are throttled as before
+        expect(w.devices().length - states).to.be.at.most(8);
+        w.sent.length = 0;
+        w.manager.setBoost(false);
+        const back = w.sent.filter(s => s.topic.endsWith('/cfg'));
+        expect(back).to.have.length(1);
+        expect(back[0].retain).to.equal(true);
+        expect(JSON.parse(back[0].payload)).to.deep.equal(normal);
+    });
+
+    it('boost: a lost cfg is sent again, also after the walk', async () => {
+        const w = await world({ selected: new Set([IBEACON_ID]), reportMs: 2000 });
+        w.air = () => w.panels[0].advertise(BEACON, -70, IBEACON);
+        await w.run(20);
+        w.drop = topic => topic.endsWith('/cfg');
+        w.manager.setBoost(true);
+        w.drop = () => false;
+        await w.run(20);
+        expect(w.panels[0].cfgs.at(-1)).to.include({ iv: 500 });
+        w.drop = topic => topic.endsWith('/cfg');
+        w.manager.setBoost(false);
+        w.drop = () => false;
+        await w.run(20);
+        expect(w.panels[0].cfgs.at(-1)).to.include({ iv: 2000 });
+    });
+});

@@ -103,6 +103,13 @@ export function parseHouseData(raw: unknown): HouseData {
         [...house.walls, ...house.openings].every(w => isRecord(w) && isPoint(w.a) && isPoint(w.b)) &&
         house.obstacles.every(o => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))
     ) {
+        // only drawn: without it the plan is still usable and read again from home3d
+        if (
+            !Array.isArray(house.furniture) ||
+            !house.furniture.every(o => isRecord(o) && Array.isArray(o.points) && o.points.every(isPoint))
+        ) {
+            delete house.furniture;
+        }
         if (!isPoint(house.corner)) {
             delete house.corner;
         }

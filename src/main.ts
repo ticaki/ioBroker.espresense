@@ -26,10 +26,11 @@ import type { PanelValue } from './lib/panel-manager.js';
 import { Calibrations, type CalibrationError } from './lib/calibration.js';
 import { Learning, parseLearnData, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
 import type { LearnedRoomState } from './lib/learned-room.js';
+import { parseWalk } from './lib/walks.js';
 import { SignalTracker } from './lib/signal-tracker.js';
 import { nodeSettings, tuningOf } from './lib/tuning.js';
 import { ENUM_ROOMS, RoomEnums, type Assignment } from './lib/room-enums.js';
-import { JsonFile } from './lib/json-file.js';
+import { JsonFile, WalkFiles } from './lib/json-file.js';
 import { clampIntoRoom, elevationOf } from './lib/house-plan.js';
 import { HouseSource, parseHouseData } from './lib/house-source.js';
 import type { PlanFollow } from './lib/plan-follow.js';
@@ -38,6 +39,10 @@ import type { PlanFollow } from './lib/plan-follow.js';
 const RESTART_BONUS_MS = 15_000;
 /** Learned points and floor plan, in the files of the instance (part of the ioBroker backup) */
 const LEARN_FILE = 'learning/points';
+/** One file per recorded walk */
+const WALK_DIR = 'learning/walks';
+/** Report interval of the nodes during a walk */
+const WALK_SKIP_MS = 500;
 const HOUSE_FILE = 'floorplan/house';
 /** Read the plan of home3d again at the latest after this time, in case a change was not reported. */
 const HOME3D_FILE = 'data.json';
@@ -85,6 +90,7 @@ export class Espresense extends utils.Adapter {
     /** ioBroker room per device: enum id, '' without one, NOT_HOME while away */
     private effectiveAreas: { [device: string]: string } = Object.create(null);
     private learnFile: JsonFile;
+    private walkFiles: WalkFiles;
     private houseFile: JsonFile;
     /** Floor plan of home3d, if one was chosen */
     house: HouseSource;
@@ -117,6 +123,7 @@ export class Espresense extends utils.Adapter {
         this.calibrations = this.createCalibrations();
         this.roomEnums = this.createRoomEnums();
         this.learnFile = new JsonFile(this, LEARN_FILE);
+        this.walkFiles = new WalkFiles(this, WALK_DIR);
         this.houseFile = new JsonFile(this, HOUSE_FILE);
         this.house = this.createHouse();
         [this.learning, this.signalTracker] = this.createLearning();
@@ -587,6 +594,9 @@ export class Espresense extends utils.Adapter {
                     this.setTimeout(callback, ms);
                 },
                 save: data => this.learnFile.save(data),
+                saveWalk: walk => this.walkFiles.save(walk),
+                deleteWalk: id => this.walkFiles.remove(id),
+                boost: on => this.boostReceivers(on),
                 house: () => this.house.house,
                 houseOptions: () => this.house.options,
                 placeOf: id => {
@@ -633,6 +643,8 @@ export class Espresense extends utils.Adapter {
             this.log.error(`Loading the learned points failed, learning is not available: ${e?.message || e}`);
             return;
         }
+        const walks = await this.walkFiles.load(parseWalk);
+        this.learning.loadWalks(walks);
         this.learning.load(data);
         for (const room of this.learning.learnRooms) {
             if (!room.receiver) {
@@ -955,7 +967,7 @@ export class Espresense extends utils.Adapter {
                 .catch(e => this.log.warn(`${obj.command}: ${e}`));
             return;
         }
-        if (obj.command.startsWith('learn')) {
+        if (/^(learn|walk|route)/.test(obj.command)) {
             answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
         } else {
             let error: CalibrationError | undefined;
@@ -1589,6 +1601,41 @@ export class Espresense extends utils.Adapter {
     }
 
     /**
+     * While a walk is recorded every receiver reports as fast as it can. Not retained: a node or panel that restarts
+     * gets the configured values, and so does everything when the adapter starts again.
+     *
+     * @param on false: back to the configured rate
+     */
+    private boostReceivers(on: boolean): void {
+        const panels = this.panels?.boost(on) === true;
+        const tuning = tuningOf(this.config);
+        // without a profile the adapter leaves the nodes alone
+        const nodes = !!(nodeSettings(this.config) && tuning && this.mqttClient);
+        const switched = `NSPanels: ${panels ? 'yes' : 'no'}, ESPresense nodes: ${nodes ? 'yes' : 'no'}`;
+        this.log.info(
+            on
+                ? `Walk: faster reports asked for (${switched})`
+                : `Walk finished: back to the configured report rate (${switched})`,
+        );
+        if (!nodes || !tuning || !this.mqttClient) {
+            return;
+        }
+        // rssi_window_ms stays: distances of all devices are calculated with it. The profile "default" sends nothing
+        // later, so its values are set here.
+        const values = on
+            ? { skip_ms: WALK_SKIP_MS, skip_distance: 0 }
+            : { skip_ms: tuning.skipMs, skip_distance: tuning.distance };
+        for (const [key, value] of Object.entries(values)) {
+            this.mqttClient
+                .publish(`espresense/rooms/*/${key}/set`, String(value), { retain: false })
+                .catch(e => this.log.warn(`Node setting ${key}: ${e}`));
+        }
+        if (!on && !this.unload) {
+            this.applyNodeTuning().catch(e => this.log.warn(`Node tuning: ${e}`));
+        }
+    }
+
+    /**
      * Entry room for the coming-home logic: per device (selectedDevices) or the global default.
      * Only devices selected in the config or with an ESPresense alias take part.
      *
@@ -1720,7 +1767,9 @@ export class Espresense extends utils.Adapter {
         }
         if (learned?.estimate) {
             const { x, y, uncertainty } = learned.estimate;
-            const height = this.receiverHeight(learned.room, floor);
+            const { z } = learned.estimate;
+            // the height of the learned points, without them the one of the receivers
+            const height = z ?? this.receiverHeight(learned.room, floor);
             // the worse the learned points fit, the more the calculation from the distances counts
             const mix = (a: number, b: number | undefined): number =>
                 b === undefined ? a : a * trust + b * (1 - trust);
@@ -1728,7 +1777,8 @@ export class Espresense extends utils.Adapter {
                 position: [
                     mix(x, raw?.position[0]),
                     mix(y, raw?.position[1]),
-                    mix(height ?? raw?.position[2] ?? 0, raw?.position[2]),
+                    // a learned height is better than what the distances to nodes at the walls say
+                    z ?? mix(height ?? raw?.position[2] ?? 0, raw?.position[2]),
                 ],
                 quality: mix(uncertainty, raw?.quality),
             };
@@ -1784,6 +1834,8 @@ export class Espresense extends utils.Adapter {
     private onUnload(callback: () => void): void {
         try {
             this.unload = true;
+            // before the connections are closed
+            this.learning.shutdown();
             this.panels?.destroy();
             if (this.mqttClient) {
                 this.mqttClient.destroy();
@@ -2019,7 +2071,7 @@ export class Espresense extends utils.Adapter {
                     .catch(e => this.log.warn(`${obj.command}: ${e}`));
                 return;
             }
-            if (/^(learn|calibrate)[A-Z]/.test(obj.command)) {
+            if (/^(learn|walk|route|calibrate)[A-Z]/.test(obj.command)) {
                 try {
                     // not logged: the admin asks every second
                     this.onLearnMessage(obj);

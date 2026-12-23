@@ -553,3 +553,50 @@ describe('house-source', () => {
         expect(((await h.command('houseGet', {})) as any).problem).to.equal(undefined);
     });
 });
+
+describe('house-plan: furniture', () => {
+    const plan = testPlan();
+    const { furniture } = plan.plans.main.building.floors[0];
+    const bed = { id: 'bed', type: 'bed', name: 'Bett', x: 2, z: 2, rotation: 0, w: 2, d: 2.2, h: 0.84 };
+    furniture.push(
+        bed,
+        { ...bed, id: 'night', type: 'nightstand', w: 0.61, d: 0.4, h: 0.5 },
+        { ...bed, id: 'stairs', type: 'stairwell' },
+        { ...bed, id: 'small', w: 0.3, d: 0.3 },
+        ...['led_strip', 'wall_panel', 'lamp_floor', 'ac_unit', 'rug'].map(type => ({ ...bed, id: type, type })),
+        // cannot be read: left out, the plan stays usable
+        { ...bed, id: 'broken', x: 'left' },
+    );
+    const house = readHouse(plan, 'main', 'eg');
+
+    it('low furniture is drawn, but no obstacle', () => {
+        expect(house.furniture?.map(f => f.id)).to.deep.equal(['f1', 'f2', 'bed', 'night', 'stairs']);
+        expect(house.obstacles.map(f => f.id)).to.deep.equal(['f1']);
+        expect(house.furniture?.find(f => f.id === 'bed')).to.include({ name: 'Bett', height: 0.84, floor: 'eg' });
+    });
+
+    it('furniture is placed and turned with the plan and belongs to its floor', () => {
+        const placed = placeHouse(house, { x: 2, y: -3, turns: 1 });
+        const bedIn = (h: typeof house): number[] => {
+            const { points } = h.furniture!.find(f => f.id === 'bed')!;
+            return [0, 1].map(k => Math.max(...points.map(p => p[k])) - Math.min(...points.map(p => p[k])));
+        };
+        expect(bedIn(house)[0]).to.be.closeTo(2, 0.01);
+        expect(bedIn(placed)[0]).to.be.closeTo(2.2, 0.01);
+        const two = readHouse(testPlan2(), 'main', 'eg');
+        expect(floorView(two, 'og').furniture?.every(f => f.floor === 'og')).to.equal(true);
+        expect(floorView(two, 'og').furniture).to.not.have.length(0);
+    });
+
+    it('a stored plan without furniture stays usable', () => {
+        const old = JSON.parse(JSON.stringify(house)) as typeof house;
+        delete old.furniture;
+        const data = parseHouseData({
+            version: 1,
+            source: { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'eg' },
+            house: old,
+        });
+        expect(data.house?.rooms).to.have.length(house.rooms.length);
+        expect(placeHouse(data.house!, { x: 0, y: 0, turns: 0 })).to.not.have.property('furniture');
+    });
+});

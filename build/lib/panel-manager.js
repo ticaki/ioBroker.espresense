@@ -138,6 +138,7 @@ class PanelManager {
   lastActivity = /* @__PURE__ */ new Map();
   started = false;
   connected = false;
+  boosted = false;
   epoch;
   epochDue;
   search;
@@ -494,16 +495,41 @@ class PanelManager {
     const first = (_b = (_a = this.epochDue) == null ? void 0 : _a.first) != null ? _b : now;
     this.epochDue = { first, due: Math.min(now + EPOCH_DELAY_MS, first + EPOCH_DELAY_MAX_MS) };
   }
+  /**
+   * All panels report as often as they accept, e.g. while a walk is recorded. The stored cfg of the broker keeps the
+   * configured values, so a panel or adapter that restarts is back to normal.
+   *
+   * @param on false: as configured
+   * @returns a panel was told
+   */
+  setBoost(on) {
+    if (on === this.boosted) {
+      return false;
+    }
+    this.boosted = on;
+    let told = false;
+    for (const panel of this.panels.values()) {
+      panel.cfgTries = 0;
+      told = this.sendCfg(panel) || told;
+    }
+    return told;
+  }
+  /** How often the panels shall report now (ms). */
+  get reportMs() {
+    return this.boosted ? panelReportMs(0) : this.options.reportMs;
+  }
   sendCfg(panel, retain = true) {
     if (!this.options.scanner || !this.started || !this.connected || !panel.info || panel.rejected) {
-      return;
+      return false;
     }
     if (!this.requested.has(panel.mac)) {
       this.requested.add(panel.mac);
       this.host.setPanelState(panel.mac, "scannerRequested", true);
     }
     panel.cfgAt = this.now();
-    this.host.setPanelState(panel.mac, "configConfirmed", false);
+    if (!panel.confirmed) {
+      this.host.setPanelState(panel.mac, "configConfirmed", false);
+    }
     this.host.publish(
       `${PANEL_PREFIX}/${panel.mac}/cfg`,
       JSON.stringify({
@@ -511,14 +537,16 @@ class PanelManager {
         e: this.epoch,
         on: 1,
         win: 75,
-        iv: this.options.reportMs,
-        quiet: Math.max(3e3, this.options.reportMs),
+        iv: this.reportMs,
+        // quiet: a lying device would else be reported only every 3 s
+        quiet: this.boosted ? this.reportMs : Math.max(3e3, this.reportMs),
         minrssi: -95,
         hits: 2,
         forget: 150
       }),
-      retain
+      retain && !this.boosted
     );
+    return true;
   }
   /**
    * cfg did not arrive: a retained message can get lost in the broker of the NSPanel adapter.
@@ -701,6 +729,9 @@ class PanelManager {
     const mayAnswer = this.checkEpoch(panel, epoch);
     const now = this.now();
     const reportMs = (_a = num(message.iv)) != null ? _a : 1e3;
+    if (mayAnswer && message.iv !== void 0 && reportMs !== this.reportMs && now - panel.cfgAt >= CFG_RETRY_MS) {
+      this.sendCfg(panel);
+    }
     const rules = [];
     for (const item of message.d) {
       if (!Array.isArray(item)) {

@@ -252,6 +252,7 @@ export class PanelManager {
     private lastActivity = new Map<string, number>();
     private started = false;
     private connected = false;
+    private boosted = false;
     private epoch: number;
     private epochDue: { first: number; due: number } | undefined;
     private search: { until: number; ended: boolean } | undefined;
@@ -659,16 +660,44 @@ export class PanelManager {
         this.epochDue = { first, due: Math.min(now + EPOCH_DELAY_MS, first + EPOCH_DELAY_MAX_MS) };
     }
 
-    private sendCfg(panel: Panel, retain = true): void {
+    /**
+     * All panels report as often as they accept, e.g. while a walk is recorded. The stored cfg of the broker keeps the
+     * configured values, so a panel or adapter that restarts is back to normal.
+     *
+     * @param on false: as configured
+     * @returns a panel was told
+     */
+    setBoost(on: boolean): boolean {
+        if (on === this.boosted) {
+            return false;
+        }
+        this.boosted = on;
+        let told = false;
+        for (const panel of this.panels.values()) {
+            panel.cfgTries = 0;
+            // the same epoch: the panel takes over the values and keeps its decisions
+            told = this.sendCfg(panel) || told;
+        }
+        return told;
+    }
+
+    /** How often the panels shall report now (ms). */
+    private get reportMs(): number {
+        return this.boosted ? panelReportMs(0) : this.options.reportMs;
+    }
+
+    private sendCfg(panel: Panel, retain = true): boolean {
         if (!this.options.scanner || !this.started || !this.connected || !panel.info || panel.rejected) {
-            return;
+            return false;
         }
         if (!this.requested.has(panel.mac)) {
             this.requested.add(panel.mac);
             this.host.setPanelState(panel.mac, 'scannerRequested', true);
         }
         panel.cfgAt = this.now();
-        this.host.setPanelState(panel.mac, 'configConfirmed', false);
+        if (!panel.confirmed) {
+            this.host.setPanelState(panel.mac, 'configConfirmed', false);
+        }
         this.host.publish(
             `${PANEL_PREFIX}/${panel.mac}/cfg`,
             JSON.stringify({
@@ -676,14 +705,16 @@ export class PanelManager {
                 e: this.epoch,
                 on: 1,
                 win: 75,
-                iv: this.options.reportMs,
-                quiet: Math.max(3000, this.options.reportMs),
+                iv: this.reportMs,
+                // quiet: a lying device would else be reported only every 3 s
+                quiet: this.boosted ? this.reportMs : Math.max(3000, this.reportMs),
                 minrssi: -95,
                 hits: 2,
                 forget: 150,
             }),
-            retain,
+            retain && !this.boosted,
         );
+        return true;
     }
 
     /**
@@ -875,6 +906,10 @@ export class PanelManager {
         const mayAnswer = this.checkEpoch(panel, epoch);
         const now = this.now();
         const reportMs = num(message.iv) ?? 1000;
+        // the epoch does not tell if a change of the rate arrived, or a restarted panel got the stored cfg again
+        if (mayAnswer && message.iv !== undefined && reportMs !== this.reportMs && now - panel.cfgAt >= CFG_RETRY_MS) {
+            this.sendCfg(panel);
+        }
         const rules: [string, number, number][] = [];
         for (const item of message.d as unknown[]) {
             if (!Array.isArray(item)) {

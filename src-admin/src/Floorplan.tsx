@@ -24,7 +24,13 @@ import {
     Typography,
 } from '@mui/material';
 import CalibrateDialog from './CalibrateDialog';
-import FloorplanCanvas, { NODE_PALETTE, type CanvasDevice, type CanvasNode, type CanvasPoint } from './FloorplanCanvas';
+import FloorplanCanvas, {
+    NODE_PALETTE,
+    type CanvasDevice,
+    type CanvasNode,
+    type CanvasPoint,
+    type FloorplanCanvasProps,
+} from './FloorplanCanvas';
 import {
     cleanId,
     deviationColor,
@@ -39,6 +45,7 @@ import {
     ask,
     progress,
     learnDevice,
+    formatNumber,
     type CalibrationInfo,
     type EnumInfo,
     type HouseChoice,
@@ -58,7 +65,9 @@ import {
     type House,
     type HouseFloor,
     type HousePlacement,
+    insidePolygon,
 } from '../../src/lib/house-plan';
+import { PointHeight } from './HeightField';
 import LearnWizard, { toCanvasPoints, type LearnCanvas } from './LearnWizard';
 import NumberInput from './NumberInput';
 import RoomSelect from './RoomSelect';
@@ -520,8 +529,13 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
 
     private takeLearn(answer: LearnStatus & { panels?: string[] }): void {
         this.setState(state => ({
-            // the points are only sent if they changed
-            learn: { ...answer, points: answer.points ?? state.learn?.points ?? [] },
+            // points, routes and walks are only sent if they changed
+            learn: {
+                ...answer,
+                points: answer.points ?? state.learn?.points ?? [],
+                walks: answer.walks ?? state.learn?.walks ?? [],
+                routes: answer.routes ?? state.learn?.routes ?? [],
+            },
             panelRooms: answer.panels ?? [],
             learnedRooms: {
                 ...state.learnedRooms,
@@ -550,7 +564,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             const answer = await ask<LearnStatus>(this.socket, this.ns, 'learnGet', this.learnRequest());
             if (this.mounted && count === this.learnCount) {
                 this.takeLearn(answer);
-                if (first && (answer.recording || answer.pending || answer.interrupted)) {
+                if (first && (answer.recording || answer.walking || answer.pending || answer.interrupted)) {
                     this.setState({ learnOpen: true });
                 }
             }
@@ -583,6 +597,24 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             this.setState({ learnBusy: false });
         }
         return ok;
+    };
+
+    /** Proposal of the adapter for the route of a room, nothing is stored. */
+    private suggestRoute = async (room: string, anchor: string): Promise<[number, number][] | undefined> => {
+        try {
+            const answer = await ask<{ suggestion: { points: [number, number][] } }>(
+                this.socket,
+                this.ns,
+                'routeSuggest',
+                this.learnRequest({ room, anchor }),
+            );
+            return answer.suggestion.points;
+        } catch (e) {
+            if (this.mounted) {
+                this.setState({ error: this.getText((e as Error).message) });
+            }
+            return undefined;
+        }
     };
 
     private learnCheck = async (): Promise<LearnCheck | undefined> => {
@@ -922,8 +954,17 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 })}
                             </Typography>
                             <Typography>
-                                {t(`flQuality_${point.quality}`)} · x {point.x.toFixed(2)} m, y {point.y.toFixed(2)} m
+                                {t(`flQuality_${point.quality}`)} · x {formatNumber(point.x, lang, 2, 2)} m, y{' '}
+                                {formatNumber(point.y, lang, 2, 2)} m
                             </Typography>
+                            <PointHeight
+                                key={point.id}
+                                lang={lang}
+                                z={point.z}
+                                busy={this.state.learnBusy}
+                                onSave={z => void this.learnCommand('learnPointHeight', { id: point.id, z })}
+                                t={t}
+                            />
                             <Table size="small">
                                 <TableBody>
                                     {Object.entries(point.signals).map(([id, s]) => (
@@ -958,7 +999,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     </Button>
                     {learnConfirm !== 'point' && (
                         <Button
-                            disabled={!learn.session?.device || !!learn.recording || !!learn.pending}
+                            disabled={!learn.session?.device || !!learn.recording || !!learn.walking || !!learn.pending}
                             data-testid="learn-point-repeat"
                             onClick={() => {
                                 close();
@@ -990,10 +1031,40 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 .filter(p => !device || p.device === device)
                 .map(p => p.id),
         );
-        return learn ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName).filter(p => on.has(p.id)) : [];
+        return learn
+            ? toCanvasPoints(learn, this.tr, this.roomName, this.deviceName, this.language).filter(p => on.has(p.id))
+            : [];
     }
 
-    private renderLearnPlan(nodes: CanvasNode[], canvas: LearnCanvas): React.JSX.Element {
+    private get language(): string {
+        return this.props.oContext.systemConfig?.language ?? 'en';
+    }
+
+    /**
+     * What the plan shows while a walk is prepared or running: the room, without its outline what is known of it.
+     *
+     * @param room learned room
+     * @param canvas what else is drawn
+     */
+    private focusOf(room: string, canvas: LearnCanvas): FloorplanCanvasProps['focus'] {
+        const { learn } = this.state;
+        const ids = new Set(learn?.planRooms?.filter(p => p.room === room).map(p => p.id));
+        const outline =
+            this.shownHouse()
+                ?.rooms.filter(r => ids.has(r.id))
+                .flatMap(r => r.points) ?? [];
+        if (outline.length) {
+            return { key: `${room} outline`, points: outline };
+        }
+        const points: [number, number][] = [
+            ...(learn?.points.filter(p => p.room === room).map((p): [number, number] => [p.x, p.y]) ?? []),
+            ...(canvas.anchor ? [[canvas.anchor.x, canvas.anchor.y] as [number, number]] : []),
+            ...(canvas.route?.points ?? []),
+        ];
+        return { key: `${room} points`, points };
+    }
+
+    private renderLearnPlan(nodes: CanvasNode[], { focusRoom, ...canvas }: LearnCanvas): React.JSX.Element {
         const { learn } = this.state;
         return (
             <FloorplanCanvas
@@ -1006,7 +1077,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 points={this.shownPoints(learn, learnDevice(learn))}
                 // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
-                    learn?.recording || learn?.pending || learn?.interrupted || this.state.learnRepeat
+                    learn?.recording || learn?.walking || learn?.pending || learn?.interrupted || this.state.learnRepeat
                         ? undefined
                         : id => this.setState({ learnPoint: id })
                 }
@@ -1020,6 +1091,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 onPlaceNode={() => {}}
                 t={this.tr}
                 {...canvas}
+                focus={focusRoom ? this.focusOf(focusRoom, canvas) : undefined}
             />
         );
     }
@@ -1031,6 +1103,14 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         return room && { id: this.state.learn?.planRooms?.find(r => r.id === room.id)?.room, name: room.name };
     };
 
+    /** The highest furniture of the floor plan at a place, e.g. the bed a point lies on. */
+    private furnitureAt = (x: number, y: number): { name: string; height: number } | undefined => {
+        const found = this.shownHouse()
+            ?.furniture?.filter(f => insidePolygon([x, y], f.points))
+            .sort((a, b) => b.height - a.height)[0];
+        return found && { name: found.name || found.type.replace(/_/g, ' '), height: found.height };
+    };
+
     private renderWizard(
         learn: LearnStatus,
         nodes: (CanvasNode & { floor?: string })[],
@@ -1039,9 +1119,10 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         const device = learn.session?.device;
         return (
             <LearnWizard
+                lang={this.language}
                 status={learn}
                 step={
-                    learn.recording || learn.pending || learn.interrupted
+                    learn.recording || learn.walking || learn.pending || learn.interrupted
                         ? 'record'
                         : (learn.session?.step ?? 'prepare')
                 }
@@ -1061,6 +1142,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 enums={this.state.enums}
                 onEnum={this.chooseEnum}
                 busy={this.state.learnBusy}
+                error={this.state.error}
+                furnitureAt={this.furnitureAt}
+                suggestRoute={this.suggestRoute}
                 onRepeat={learnRepeat => this.setState({ learnRepeat })}
                 onSession={change => void this.learnCommand('learnSession', change)}
                 command={this.learnCommand}

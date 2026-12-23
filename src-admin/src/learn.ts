@@ -27,6 +27,8 @@ export interface LearnPoint {
     x: number;
     y: number;
     floor?: string;
+    /** height above the floor (m) */
+    z?: number;
     signals: Signals;
     time: number;
     device: string;
@@ -38,8 +40,36 @@ interface Place {
     x: number;
     y: number;
     floor?: string;
+    z?: number;
     device: string;
     replaces?: string;
+}
+
+export type WalkStepKind = 'round' | 'lying' | 'free';
+
+/** A recorded walk without its raw values, see src/lib/walks.ts */
+export interface WalkInfo {
+    id: string;
+    room: string;
+    device: string;
+    start: number;
+    seconds: number;
+    note?: string;
+    /** reports per receiver */
+    reports: Record<string, number>;
+    /** number of places marked by the user */
+    marks: number;
+    /** a guided walk from a learned point */
+    anchored: boolean;
+    /** carrying height of a guided walk */
+    height?: number;
+}
+
+/** Way of the device in the guided walks of a room, see src/lib/learning.ts */
+export interface Route {
+    room: string;
+    anchor: string;
+    points: [number, number][];
 }
 
 export interface LearnLive {
@@ -101,6 +131,28 @@ export interface LearnStatus {
     needed: { points: number; rooms: number; receivers: number };
     rooms: LearnRoom[];
     points: LearnPoint[];
+    walks: WalkInfo[];
+    routes: Route[];
+    /** walk in progress, times in seconds */
+    walking?: {
+        room: string;
+        device: string;
+        elapsed: number;
+        max: number;
+        reports: Record<string, number>;
+        marks: [number, number][];
+        /** learned point a guided walk started at */
+        anchor?: {
+            point: string;
+            x: number;
+            y: number;
+            floor?: string;
+            route?: [number, number][];
+            height?: number;
+        };
+        /** [ms since the start, what the user said happens] */
+        steps: [number, WalkStepKind][];
+    };
     session?: { device: string; step: LearnStep; room?: string };
     pending?: LearnPoint & { replaces?: string };
     /** result of the last recording; the point is already stored */
@@ -154,6 +206,17 @@ export interface CalibrationInfo {
     error?: string;
 }
 
+/**
+ * A number as the language of the page writes it, e.g. with a decimal comma.
+ *
+ * @param value the number
+ * @param lang language of the page
+ * @param min decimals shown at least
+ * @param max decimals shown at most
+ */
+export const formatNumber = (value: number, lang: string, min = 0, max = 3): string =>
+    value.toLocaleString(lang, { minimumFractionDigits: min, maximumFractionDigits: max, useGrouping: false });
+
 export const DEFAULT_TARGET: Record<RoomSize, number> = { small: 2, medium: 3, large: 6 };
 
 /**
@@ -168,7 +231,11 @@ export const pointsIn = (status: LearnStatus, room: string, device?: string): nu
 
 /** The device that is being learned: the one of a running or waiting recording, else the chosen one. */
 export const learnDevice = (status: LearnStatus | undefined): string | undefined =>
-    status?.recording?.device ?? status?.pending?.device ?? status?.interrupted?.device ?? status?.session?.device;
+    status?.recording?.device ??
+    status?.walking?.device ??
+    status?.pending?.device ??
+    status?.interrupted?.device ??
+    status?.session?.device;
 
 /**
  * Progress over all rooms; additional points of one room do not hide missing ones in another.

@@ -300,6 +300,15 @@ class PanelBridge extends import_library.BaseClass {
       await this.library.deleteTree(`rooms.${from}`);
     }
   }
+  /**
+   * All panels report as often as they can, e.g. while a walk is recorded.
+   *
+   * @param on false: as configured
+   * @returns a panel was told
+   */
+  boost(on) {
+    return this.manager.setBoost(on);
+  }
   isPanelRoom(room) {
     return this.manager.isPanelRoom(room);
   }
