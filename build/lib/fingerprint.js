@@ -258,10 +258,11 @@ class FingerprintModel {
    * Compare the current signals with all learned points.
    *
    * @param signals current signals; receivers that are offline must be missing
-   * @param exclude leave out this point (and what is interpolated from it)
+   * @param exclude leave out this point, or those for which this is true, and what is interpolated from them
    * @returns undefined if there is not enough to compare
    */
   match(signals, exclude) {
+    const excluded = typeof exclude === "function" ? exclude : (p) => p.id === exclude;
     const live = this.receivers.map((r) => {
       const s = signals[r];
       return s === void 0 ? void 0 : s.heard ? s.rssi : NaN;
@@ -277,7 +278,7 @@ class FingerprintModel {
     const all = [];
     let receivers = 0;
     for (const reference of this.references) {
-      if (exclude !== void 0 && reference.parts.some(([p]) => p.id === exclude)) {
+      if (exclude !== void 0 && reference.parts.some(([p]) => excluded(p))) {
         continue;
       }
       const { deviation, used } = this.compare(reference, live, limits);
@@ -301,7 +302,7 @@ class FingerprintModel {
       return { rooms, receivers, estimate: (room) => this.finish(this.estimate(all, room, receivers)) };
     }
     this.addUp(all, rooms, receivers);
-    const spots = this.points.filter((p) => p.id !== exclude && !p.walk).map((point) => ({ point, match: this.sameSpot(point, live, limits) })).filter((s) => s.match > 0.05);
+    const spots = this.points.filter((p) => !excluded(p) && !p.walk).map((point) => ({ point, match: this.sameSpot(point, live, limits) })).filter((s) => s.match > 0.05);
     const best = spots.reduce(
       (a, b) => a && a.match >= b.match ? a : b,
       void 0

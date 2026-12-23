@@ -39,6 +39,8 @@ export type LearnedPoint = {
     walk?: string;
     /** only the room is known, not the place in it; x and y are a place holder inside the room */
     vague?: boolean;
+    /** places of walks only: middle of their time window, ms since the start of the walk */
+    at?: number;
 };
 
 /** A learned point used for a result. */
@@ -402,10 +404,11 @@ export class FingerprintModel {
      * Compare the current signals with all learned points.
      *
      * @param signals current signals; receivers that are offline must be missing
-     * @param exclude leave out this point (and what is interpolated from it)
+     * @param exclude leave out this point, or those for which this is true, and what is interpolated from them
      * @returns undefined if there is not enough to compare
      */
-    match(signals: Signals, exclude?: string): FingerprintResult | undefined {
+    match(signals: Signals, exclude?: string | ((point: LearnedPoint) => boolean)): FingerprintResult | undefined {
+        const excluded = typeof exclude === 'function' ? exclude : (p: LearnedPoint): boolean => p.id === exclude;
         const live = this.receivers.map(r => {
             const s = signals[r];
             return s === undefined ? undefined : s.heard ? s.rssi : NaN;
@@ -418,7 +421,7 @@ export class FingerprintModel {
         const all: { reference: Reference; deviation: number }[] = [];
         let receivers = 0;
         for (const reference of this.references) {
-            if (exclude !== undefined && reference.parts.some(([p]) => p.id === exclude)) {
+            if (exclude !== undefined && reference.parts.some(([p]) => excluded(p))) {
                 continue;
             }
             const { deviation, used } = this.compare(reference, live, limits);
@@ -443,7 +446,7 @@ export class FingerprintModel {
         }
         this.addUp(all, rooms, receivers);
         const spots = this.points
-            .filter(p => p.id !== exclude && !p.walk)
+            .filter(p => !excluded(p) && !p.walk)
             .map(point => ({ point, match: this.sameSpot(point, live, limits) }))
             .filter(s => s.match > 0.05);
         const best = spots.reduce<(typeof spots)[0] | undefined>(

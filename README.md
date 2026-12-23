@@ -274,6 +274,15 @@ press *Learn rooms*. You are guided through five steps:
    position error in metres, and live where the device is seen.
 5. **Switch on.** The switch can be changed at any time, the points are kept.
 
+**Colours of the rooms:** with a floor plan each learned room is coloured by how well it is found again. A few seconds
+after a change the adapter leaves out every learned point once and searches its place with the rest; with *Use walks for
+recognition* it does the same with the places of the walks, leaving out those of the same walk less than 30 s away (at most
+300 places). Green: the room was found in 85 % or more of these checks, yellow: 60 to 84 %, red: less. The name shows the
+share, the tooltip (and the room list) the number of checks and the room it is most often taken for. A warning sign at a
+learned point means that without this point its place is recognised as another room. A room with few checks changes its
+colour with a single one. The colours only inform, the recognition does not use them. A room without an own receiver next to
+a room with similar signals cannot be told apart cleanly by radio alone.
+
 Tap a learned point to view or delete it or to record it again. While learning, hold and drag a point to move it. Its values
 stay, so move it only to where you really stood while recording. With a floor plan of
 home3d the marker shows its distance to the nearest walls (surface, doors count as wall), so places can be measured with a tape. Rooms without receiver can be renamed; their id below `rooms.*` stays.
@@ -451,6 +460,11 @@ The same states below `global.*` are sent to **all** nodes (`espresense/rooms/*/
 | `tx_ref_rssi` | RSSI@1m the node itself advertises (used when nodes measure each other) |
 | `forget_ms` | Time after which a node forgets a device it no longer hears |
 | `max_distance` | Max distance the node reports (ESPresense side), `0` = off. With learned rooms see [Learning rooms and positions](#learning-rooms-and-positions) |
+
+A node that does not exist any more (renamed or taken down) stays in the adapter because the MQTT broker keeps its last
+messages. While it is offline, the bin button in the receiver table of the floorplan removes it: its stored messages on
+the broker, its states and the settings of its own beacon. Learned points and walks are kept; a learned room that has
+some goes on as a room without receiver. If the node reports again, it is created as usual.
 
 ### Per-device rssi@1m
 
@@ -690,6 +704,8 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (ticaki) Floorplan: an ESPresense node that does not exist any more (offline, e.g. after a rename) can be removed, together with the messages the MQTT broker stores for it
+- (ticaki) Floorplan: learned rooms are coloured by how well they are found again, learned points that are taken for another room without themselves are marked
 - (ticaki) Learning: new switch *Use walks for recognition*: the recorded walks are split into many places to compare with, rooms are recognised more reliably
 - (ticaki) When learned rooms are switched on, the adapter sets `max_distance` of each ESPresense node to 0 once, so that the nodes report weak devices too; it can be limited again
 - (ticaki) Learned points and walks remember below which signal level a node did not report the device (`max_distance`): silence below it no longer counts against a place

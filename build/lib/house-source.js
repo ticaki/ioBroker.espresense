@@ -157,6 +157,20 @@ class HouseSource {
       this.host.save(this.data);
     }
   }
+  /**
+   * The receiver was removed, its floor is forgotten.
+   *
+   * @param id its id below rooms.
+   */
+  removeReceiver(id) {
+    const { receivers } = this.data;
+    if (receivers == null ? void 0 : receivers[id]) {
+      const { [id]: _floor, ...others } = receivers;
+      this.data.receivers = others;
+      this.revision++;
+      this.host.save(this.data);
+    }
+  }
   /** Coordinate system of toHome3d: instance, project and plan. All floors of a plan share it. */
   get reference() {
     const { source } = this.data;

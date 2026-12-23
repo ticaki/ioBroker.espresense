@@ -107,6 +107,19 @@ export class LinkStats {
         return result;
     }
 
+    /**
+     * The receiver was removed: its links in both directions are gone.
+     *
+     * @param receiver cleaned room id
+     */
+    remove(receiver: string): void {
+        for (const [key, link] of this.links) {
+            if (link.receiver === receiver || link.sender === `node_${receiver}`) {
+                this.links.delete(key);
+            }
+        }
+    }
+
     /** Number of links, for tests. */
     get size(): number {
         return this.links.size;

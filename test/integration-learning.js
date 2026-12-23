@@ -326,6 +326,11 @@ tests.integration(path.join(__dirname, '..'), {
                     await ctx.until(async () => !!(await ctx.state('devices.phone_tim.position')), 'position');
                     const [x, y] = JSON.parse(await ctx.state('devices.phone_tim.position'));
                     expect(Math.hypot(x - 8, y - 5)).to.be.lessThan(1);
+                    // written right after the position
+                    await ctx.until(
+                        async () => typeof (await ctx.state('devices.phone_tim.positionQuality')) === 'number',
+                        'quality',
+                    );
                     expect(await ctx.state('devices.phone_tim.positionQuality')).to.be.within(0.3, 4);
                 });
 
@@ -497,6 +502,63 @@ tests.integration(path.join(__dirname, '..'), {
                 });
             },
         );
+
+        learnSuite(suite, 'removing a receiver', {}, ctx => {
+            it('refused while online; offline: stored messages and states are gone', async function () {
+                this.timeout(90000);
+                const stored = 'espresense/rooms/Old Node';
+                const nodeTopics = [`${stored}/status`, `${stored}/telemetry`, `${stored}/max_distance`];
+                await ctx.node.publishAsync(`${stored}/status`, 'online', { retain: true });
+                await ctx.node.publishAsync(`${stored}/telemetry`, '{"ip":"127.0.0.1","ver":"v5.0.0"}', { retain: true });
+                await ctx.node.publishAsync(`${stored}/max_distance`, '16', { retain: true });
+                await ctx.node.publishAsync(
+                    'espresense/settings/old-beacon/config',
+                    '{"id":"node:Old Node","name":"Old Node"}',
+                    { retain: true },
+                );
+                // the report is not retained: the adapter has to listen already
+                await ctx.until(async () => (await ctx.state('rooms.Old_Node.status')) === 'online', 'online');
+                await ctx.node.publishAsync('espresense/devices/phone:tim/Old Node', '{"id":"phone:tim","rssi":-60,"distance":1}');
+                await ctx.until(async () => (await ctx.ids('devices.phone_tim.Old_Node.')).length > 0, 'reported');
+                await ctx.until(async () => (await ctx.ids('settings.old-beacon.')).length > 0, 'settings');
+                await ctx.until(async () => (await ctx.state('rooms.Old_Node.telemetry.ip')) === '127.0.0.1', 'telemetry');
+                expect(await ctx.send('receiverRemove', { id: 'Old_Node' })).to.deep.equal({
+                    error: 'receiverError_online',
+                });
+                expect(await ctx.send('receiverRemove', { id: 'nothing' })).to.deep.equal({
+                    error: 'receiverError_unknown',
+                });
+                await ctx.node.publishAsync(`${stored}/status`, 'offline', { retain: true });
+                await ctx.until(async () => (await ctx.state('rooms.Old_Node.status')) === 'offline', 'offline');
+
+                const cleared = [];
+                const listener = (topic, payload) => !payload.length && cleared.push(topic);
+                ctx.node.on('message', listener);
+                await ctx.node.subscribeAsync([`${stored}/#`, 'espresense/settings/old-beacon/config']);
+                expect(await ctx.send('receiverRemove', { id: 'Old_Node' })).to.deep.equal({});
+                await ctx.until(
+                    () =>
+                        [...nodeTopics, 'espresense/settings/old-beacon/config'].every(t => cleared.includes(t)),
+                    'empty messages',
+                );
+                // longer than the collecting interval: nothing comes back
+                await sleep(5000);
+                ctx.node.off('message', listener);
+                expect(await ctx.ids('rooms.Old_Node.')).to.deep.equal([]);
+                expect(await ctx.ids('devices.phone_tim.Old_Node.')).to.deep.equal([]);
+                expect(await ctx.ids('settings.old-beacon.')).to.deep.equal([]);
+                expect(await ctx.harness.objects.getObjectAsync(`${NS}.rooms.Old_Node`)).to.not.be.ok;
+                expect(ctx.logs().some(l => l.includes('Receiver Old Node removed,'))).to.equal(true);
+                // the broker stores nothing any more
+                const left = [];
+                const late = await mqtt.connectAsync(`mqtt://127.0.0.1:${ctx.server.address().port}`);
+                late.on('message', topic => left.push(topic));
+                await late.subscribeAsync([`${stored}/#`, 'espresense/settings/old-beacon/config']);
+                await sleep(1000);
+                await late.endAsync(true);
+                expect(left).to.deep.equal([]);
+            });
+        });
 
         learnSuite(
             suite,

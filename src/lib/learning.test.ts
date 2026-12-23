@@ -349,6 +349,18 @@ describe('learning', () => {
         expect(w.removed).to.include('Gaeste_Bad');
     });
 
+    it('a removed receiver: a room with points goes on without it, one without points goes', () => {
+        const w = new World();
+        w.learnAll();
+        w.send('learnRoomSave', { id: 'wohnen', name: 'wohnen' });
+        const points = w.data.points.length;
+        expect(w.learning.receiverRemoved('wohnen')).to.equal(undefined);
+        expect(w.data.rooms.map(r => r.id)).to.not.include('wohnen');
+        expect(w.learning.receiverRemoved('flur')).to.include({ id: 'flur', receiver: false });
+        expect(w.learning.isStandalone('flur')).to.equal(true);
+        expect(w.data.points).to.have.length(points);
+    });
+
     it('a receiver appears in a learned room, a panel is renamed', () => {
         const w = new World();
         w.learnAll();
@@ -1228,5 +1240,88 @@ describe('walks: used for recognising', () => {
             w.send('learnPointDelete', { id: point.id });
         }
         expect(w.learning.active).to.equal(false);
+    });
+});
+
+describe('rooms: how well they are found again', () => {
+    /** kitchen and hall sound nearly the same, the bedroom is clearly another place */
+    const world = (): World => {
+        const w = new World();
+        PLACES.twin_a = [-70, -70, -80, -70];
+        PLACES.twin_b = [-71, -69, -80, -71];
+        for (const id of ['kueche', 'flur', 'schlafen']) {
+            w.send('learnRoomSave', { id, name: id });
+        }
+        w.record('twin_a', 'kueche', 10, 10);
+        w.record('twin_b', 'kueche', 8, 10);
+        w.record('twin_b', 'flur', 5, 5);
+        w.record('twin_a', 'flur', 5, 7);
+        w.record('schlafen', 'schlafen', 2, 2);
+        w.record('schlafen', 'schlafen', 2, 3);
+        return w;
+    };
+    const check = (w: World): Promise<void> => (w.learning as any).calibrate();
+    const quality = (w: World, room: string): any =>
+        w.send('learnGet').rooms.find((r: { id: string }) => r.id === room).quality;
+
+    it('rooms that sound alike are mixed up, the points concerned are marked', async () => {
+        const w = world();
+        expect(quality(w, 'kueche')).to.equal(undefined);
+        const before = w.send('learnGet').rev;
+        await check(w);
+        expect(w.send('learnGet').rev).to.be.greaterThan(before);
+        expect(quality(w, 'kueche')).to.include({ n: 2, confused: 'flur' });
+        expect(quality(w, 'flur')).to.include({ n: 2, confused: 'kueche' });
+        expect(quality(w, 'kueche').share).to.be.lessThan(0.6);
+        expect(quality(w, 'flur').share).to.be.lessThan(0.6);
+        expect(quality(w, 'schlafen')).to.deep.equal({ share: 1, n: 2 });
+        const points: { room: string; conflict?: string }[] = w.send('learnGet').points;
+        expect(points.filter(p => p.room === 'kueche').map(p => p.conflict)).to.include('flur');
+        expect(points.filter(p => p.room === 'schlafen').every(p => p.conflict === undefined)).to.equal(true);
+        // nothing of this is stored
+        expect(w.saved).to.not.include('conflict');
+        expect(w.saved).to.not.include('quality":{');
+    });
+
+    it('a single point of a room says nothing without a plan', async () => {
+        const w = world();
+        const [, second] = w.data.points.filter(p => p.room === 'schlafen');
+        w.send('learnPointDelete', { id: second.id });
+        await check(w);
+        expect(quality(w, 'schlafen')).to.equal(undefined);
+        expect(w.send('learnGet').points.find((p: { room: string }) => p.room === 'schlafen').conflict).to.equal(
+            undefined,
+        );
+    });
+
+    it('checked again after a point was deleted or recorded', async () => {
+        const w = world();
+        await check(w);
+        for (const point of w.data.points.filter(p => p.room === 'flur')) {
+            w.send('learnPointDelete', { id: point.id });
+        }
+        // outdated results are dropped at once
+        expect(quality(w, 'kueche')).to.equal(undefined);
+        await check(w);
+        expect(quality(w, 'kueche')).to.deep.equal({ share: 1, n: 2 });
+        w.record('twin_a', 'flur', 5, 5);
+        w.record('twin_b', 'flur', 5, 7);
+        await check(w);
+        expect(quality(w, 'kueche').confused).to.equal('flur');
+    });
+
+    it('the places of walks are checked too, without their neighbours', async () => {
+        const w = world();
+        w.send('walkStart', { room: 'schlafen' });
+        w.stay('twin_a', 70);
+        w.send('walkStop');
+        await check(w);
+        expect(quality(w, 'schlafen').n).to.equal(2);
+        w.send('learnUseWalks', { on: true });
+        await check(w);
+        // 14 places: those further than 30 s apart find each other, but the kitchen and hall sound the same
+        const result = quality(w, 'schlafen');
+        expect(result.n).to.equal(16);
+        expect(result.share).to.be.within(0.1, 1);
     });
 });

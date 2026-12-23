@@ -64,6 +64,15 @@ describe('fingerprint', () => {
         expect(trustOf(far.rooms[0].deviation)).to.equal(0);
     });
 
+    it('points can be left out, one by its id or all for which a function says so', () => {
+        const now = REAL[2].signals;
+        const found = (exclude?: string | ((p: LearnedPoint) => boolean)): string[] =>
+            model.match(now, exclude)!.rooms.map(r => r.room);
+        expect(found()[0]).to.equal('flur');
+        expect(found('flur')).to.not.include('flur');
+        expect(found(p => p.room === 'flur' || p.room === 'wohnen')).to.have.members(['kueche', 'schlafen']);
+    });
+
     it('a receiver that is offline is ignored, one that does not hear the device counts', () => {
         const { wohnen: _offline, ...rest } = sig({ kueche: -55, flur: -70, schlafen: -86, wohnen: -70 });
         const without = model.match(rest)!;

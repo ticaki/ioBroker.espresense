@@ -123,10 +123,48 @@ export function toCanvasPoints(
         y: p.y,
         color: colors.get(p.device) ?? '#757575',
         group: deviceName(p.device),
+        conflict: p.conflict && t('flPointConflict', { room: roomName(p.conflict) }),
         label: `${roomName(p.room)} · ${deviceName(p.device)} (${t(`flQuality_${p.quality}`)})${
             p.z === undefined ? '' : ` · ${t('flPointHeight', { m: formatNumber(p.z, lang) })}`
         }`,
     }));
+}
+
+/**
+ * What the check says about a room, in words.
+ *
+ * @param quality result of the check
+ * @param t translation
+ * @param roomName name of a learned room
+ * @param lang language of the page
+ */
+export function qualityText(
+    quality: NonNullable<LearnRoom['quality']>,
+    t: Translate,
+    roomName: (id: string) => string,
+    lang: string,
+): string {
+    // rounded down like on the plan
+    const share = (Math.floor(quality.share * 100 + 1e-9) / 100).toLocaleString(lang, { style: 'percent' });
+    const checked = t('flRoomQuality', { share, n: quality.n });
+    return quality.confused ? `${checked}. ${t('flRoomConfused', { room: roomName(quality.confused) })}` : checked;
+}
+
+/** Quality per room of the floor plan, for the colours. */
+export function toRoomQuality(
+    status: LearnStatus,
+    t: Translate,
+    roomName: (id: string) => string,
+    lang: string,
+): NonNullable<FloorplanCanvasProps['roomQuality']> {
+    return Object.fromEntries(
+        (status.planRooms ?? []).flatMap(p => {
+            const quality = status.rooms.find(r => r.id === p.room)?.quality;
+            return quality
+                ? [[p.id, { share: quality.share, info: `${p.name}: ${qualityText(quality, t, roomName, lang)}` }]]
+                : [];
+        }),
+    );
 }
 
 /** chosen start point of a room, '' = none */
@@ -514,6 +552,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                     room={room}
                     floor={props.floorName(room.floor)}
                     points={pointsIn(status, room.id)}
+                    quality={room.quality && qualityText(room.quality, t, props.roomName, props.lang)}
                     confirm={remove === room.id}
                     onRemove={() => {
                         if (remove === room.id) {
@@ -628,6 +667,8 @@ function RoomCard(props: {
     /** name of its floor, empty if there is only one */
     floor: string;
     points: number;
+    /** what the check says, missing until checked */
+    quality?: string;
     confirm: boolean;
     onRemove: () => void;
     onChange: (change: Partial<LearnRoom>) => void;
@@ -680,6 +721,15 @@ function RoomCard(props: {
                     {props.confirm ? t('flRemoveConfirm', { n: props.points }) : t('flRemove')}
                 </Button>
             </Box>
+            {props.quality && (
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    data-testid={`learn-quality-${room.id}`}
+                >
+                    {props.quality}
+                </Typography>
+            )}
             <Box sx={{ mt: 1 }}>{props.enumSelect}</Box>
             <Typography
                 variant="caption"

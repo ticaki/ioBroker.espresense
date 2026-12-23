@@ -14,7 +14,7 @@ import {
     wallDistance,
 } from './geometry';
 import type { Translate } from './learn';
-import PlanLegend, { PLAN_COLORS } from './PlanLegend';
+import PlanLegend, { PLAN_COLORS, qualityColor } from './PlanLegend';
 import { insidePolygon, nearestOnLine, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
@@ -46,6 +46,16 @@ export interface CanvasPoint {
     label: string;
     /** name of the device it was recorded with, for the legend */
     group: string;
+    /** set = the point is marked: what the others say about its place */
+    conflict?: string;
+}
+
+/** How well a room of the floor plan is found again */
+export interface CanvasRoomQuality {
+    /** 0..1 */
+    share: number;
+    /** tooltip */
+    info: string;
 }
 
 /** Way of the device in a guided walk: from the anchor over the waypoints and back */
@@ -73,6 +83,10 @@ export interface FloorplanCanvasProps {
     onMovePoint?: (id: string, x: number, y: number) => void;
     /** floor plan of home3d, already placed */
     house?: House;
+    /** per room of the plan, rooms without are not coloured */
+    roomQuality?: Partial<Record<string, CanvasRoomQuality>>;
+    /** language of the page, for numbers */
+    lang?: string;
     /** set = the plan is being placed; called with the distance to its place at the start of the movement */
     onMoveHouse?: (dx: number, dy: number, start: boolean) => void;
     /** good places for the next points */
@@ -1006,14 +1020,22 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 data-testid="house-plan"
                 pointerEvents="none"
             >
-                {rooms.map(r => (
-                    <polygon
-                        key={r.id}
-                        points={path(r.points)}
-                        fill={dark ? '#2a2a2a' : '#fff'}
-                        fillOpacity={0.6}
-                    />
-                ))}
+                {rooms.map(r => {
+                    const quality = props.roomQuality?.[r.id];
+                    return (
+                        <polygon
+                            key={r.id}
+                            data-quality={quality && r.id}
+                            points={path(r.points)}
+                            fill={quality ? qualityColor(quality.share) : dark ? '#2a2a2a' : '#fff'}
+                            fillOpacity={quality ? (dark ? 0.3 : 0.25) : 0.6}
+                            // only for the tooltip, taps and dragging still reach the plan
+                            pointerEvents={quality ? 'auto' : undefined}
+                        >
+                            {quality && <title>{quality.info}</title>}
+                        </polygon>
+                    );
+                })}
                 {obstacles.map(o => (
                     <polygon
                         key={o.id}
@@ -1091,6 +1113,13 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     .filter(r => r.area * v.scale ** 2 > 2500)
                     .map(r => {
                         const [x, y] = toScreen(...roomCentre(r.points));
+                        const quality = props.roomQuality?.[r.id];
+                        // rounded down: the number must not contradict the colour
+                        const share =
+                            quality &&
+                            (Math.floor(quality.share * 100 + 1e-9) / 100).toLocaleString(props.lang, {
+                                style: 'percent',
+                            });
                         return (
                             <text
                                 key={r.id}
@@ -1098,10 +1127,12 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                                 y={y}
                                 fontSize={12}
                                 textAnchor="middle"
-                                fill={axisColor}
+                                fill={quality ? fg : axisColor}
+                                pointerEvents={quality ? 'auto' : undefined}
                                 {...halo}
                             >
-                                {r.name}
+                                {share ? `${r.name} ${share}` : r.name}
+                                {quality && <title>{quality.info}</title>}
                             </text>
                         );
                     })}
@@ -1187,7 +1218,28 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     stroke={bg}
                     strokeWidth={1.5}
                 />
-                <title>{p.label}</title>
+                {p.conflict && (
+                    // a warning triangle at the upper right of the point
+                    <g
+                        data-testid="learn-conflict"
+                        transform={`translate(${x + 7} ${y - 7})`}
+                    >
+                        <path
+                            d="M 0 -7 L 7 5 H -7 Z"
+                            fill="#ffca28"
+                            stroke="#212121"
+                            strokeWidth={1.2}
+                            strokeLinejoin="round"
+                        />
+                        <path
+                            d="M 0 -3 V 1 M 0 3 V 3.2"
+                            stroke="#212121"
+                            strokeWidth={1.6}
+                            strokeLinecap="round"
+                        />
+                    </g>
+                )}
+                <title>{p.conflict ? `${p.label}\n${p.conflict}` : p.label}</title>
             </g>
         );
     });

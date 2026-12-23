@@ -45,6 +45,7 @@ var import_panel_bridge = require("./lib/panel-bridge.js");
 var import_panel_manager = require("./lib/panel-manager.js");
 var import_link_stats = require("./lib/link-stats.js");
 var import_node_range = require("./lib/node-range.js");
+var import_receiver_remove = require("./lib/receiver-remove");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
 var import_walks = require("./lib/walks.js");
@@ -128,6 +129,10 @@ class Espresense extends utils.Adapter {
   deviceRssi1m = /* @__PURE__ */ Object.create(null);
   /** nodes whose `max_distance` was switched off once for learned rooms, kept in `nodeRangeDone` */
   nodeRangeDone = /* @__PURE__ */ new Set();
+  /** received topics of every node per cleaned room id, to delete the stored messages of a removed one */
+  nodeTopics = /* @__PURE__ */ new Map();
+  /** topics whose stored message was deleted: the broker sends the empty message to the adapter too */
+  removedTopics = /* @__PURE__ */ new Set();
   /** values of a link between receivers stay this much longer than those of a device */
   linkHoldMs = 3e5;
   constructor(options = {}) {
@@ -832,6 +837,116 @@ class Espresense extends utils.Adapter {
       await this.syncAreas();
     }
   }
+  /**
+   * Forget an ESPresense node that does not exist any more: the messages the broker stores for it, its states and
+   * what is known about it. Learned points and walks stay. A node that reports again is created as usual.
+   *
+   * @param id cleaned room id
+   * @returns why it is not possible
+   */
+  async removeReceiver(id) {
+    var _a, _b, _c, _d;
+    if (typeof id !== "string" || !/^[0-9A-Za-z_-]+$/.test(id) || this.learning.isStandalone(id)) {
+      return "unknown";
+    }
+    if ((_a = this.panels) == null ? void 0 : _a.isPanelRoom(id)) {
+      return "panel";
+    }
+    const stateIds = Object.keys(this.library.getStates(`^rooms\\.${id}\\.`));
+    if (!stateIds.length) {
+      return "unknown";
+    }
+    if (this.signalTracker.isOnline(id) || ((_b = this.library.readdb(`rooms.${id}.status`)) == null ? void 0 : _b.val) === "online") {
+      return "online";
+    }
+    const mqtt = this.mqttClient;
+    if (!(mqtt == null ? void 0 : mqtt.client.connected)) {
+      return "mqtt";
+    }
+    const seen = (_c = this.nodeTopics.get(id)) != null ? _c : [];
+    const names = (0, import_receiver_remove.nodeNames)(id, seen);
+    const topics = (0, import_receiver_remove.receiverTopics)(id, stateIds, seen);
+    const beacons = names.map((name) => `node:${name}`);
+    const settings = Object.values(this.settingsConfigs).filter((e) => beacons.includes(e.config.id)).map((e) => `espresense/settings/${e.key}/config`);
+    for (const topic of [...topics, ...settings]) {
+      if (topic.startsWith("espresense/rooms/")) {
+        this.removedTopics.add(topic);
+      }
+      await mqtt.publish(topic, "", { retain: true, qos: 1 });
+    }
+    this.nodeTopics.delete(id);
+    for (const topic of Object.keys(this.delayedMessages)) {
+      const [, kind, key, sub] = topic.split("/");
+      if (kind === "rooms" && names.includes(key) || kind === "devices" && (names.includes(sub) || beacons.includes(key))) {
+        delete this.delayedMessages[topic];
+      }
+    }
+    this.signalTracker.removeReceiver(id);
+    this.linkStats.remove(id);
+    this.calibrations.forget(id);
+    this.house.removeReceiver(id);
+    (_d = this.panels) == null ? void 0 : _d.forgetNode(id);
+    delete this.roomDB[id];
+    delete this.restartedAt[id];
+    this.firmwareWarned.delete(id);
+    this.nodeRanges.delete(id);
+    if (this.nodeRangeDone.delete(id)) {
+      await this.library.writedp(
+        "nodeRangeDone",
+        JSON.stringify([...this.nodeRangeDone]),
+        import_definition.genericStateObjects.nodeRangeDone
+      );
+    }
+    const sender = this.library.cleandp(`node:${id}`, false, true);
+    delete this.rawDeviceIds[sender];
+    for (const beacon of beacons) {
+      delete this.namedDevices[beacon];
+      delete this.deviceDB[beacon];
+    }
+    await this.library.writedp("deviceDB", JSON.stringify(this.deviceDB), import_definition.genericStateObjects.deviceDB);
+    const affected = Object.keys(this.roomAssignments).filter((device) => {
+      const readings = this.roomReadings[device];
+      const used = !!(readings == null ? void 0 : readings[id]) || this.effectiveRooms[device] === id;
+      readings == null ? true : delete readings[id];
+      if (this.effectiveRooms[device] === id) {
+        delete this.effectiveRooms[device];
+        delete this.learnedStates[device];
+        this.learning.forget(device);
+      }
+      return used;
+    });
+    const assigned = this.roomEnums.all[id];
+    this.roomEnums.forget(id);
+    await this.roomEnumQueue;
+    await this.library.deleteTree(`rooms.${id}`);
+    const channel = new RegExp(`^(devices\\.[^.]+\\.${id})\\.`);
+    const channels = Object.keys(this.library.getStates("^devices\\.")).map((s) => {
+      var _a2;
+      return (_a2 = channel.exec(s)) == null ? void 0 : _a2[1];
+    });
+    for (const tree of new Set(channels)) {
+      if (tree) {
+        await this.library.deleteTree(tree);
+      }
+    }
+    await this.library.deleteTree(`devices.${sender}`);
+    const learned = this.learning.receiverRemoved(id);
+    if (learned) {
+      await this.writeLearnedRoom(learned);
+      if (assigned == null ? void 0 : assigned.chosen) {
+        this.roomEnums.choose(id, assigned.valid ? assigned.value : "");
+      }
+    }
+    this.roomEnums.update();
+    await this.syncAreas();
+    for (const device of affected) {
+      await this.updateRoom(device);
+    }
+    this.log.info(
+      `Receiver ${names.join(", ")} removed, ${topics.length + settings.length} stored messages deleted on the broker`
+    );
+    return void 0;
+  }
   async updateAllRooms() {
     for (const device of Object.keys(this.roomAssignments)) {
       await this.updateRoom(device);
@@ -1060,6 +1175,19 @@ class Espresense extends utils.Adapter {
       message = { ...message, id, name: this.namedDevices[id] || room };
       parts[2] = id;
       topic = parts.join("/");
+    }
+    if (delayed && !fromPanel && parts[1] === "rooms" && parts[2] && parts[2] !== "*") {
+      const node = this.library.cleandp(parts[2], false, true);
+      if (message !== "") {
+        this.removedTopics.delete(topic);
+        let topics = this.nodeTopics.get(node);
+        if (!topics) {
+          this.nodeTopics.set(node, topics = /* @__PURE__ */ new Set());
+        }
+        topics.add(topic);
+      } else if (this.removedTopics.delete(topic)) {
+        return;
+      }
     }
     if (delayed && !fromPanel) {
       (_b = this.panels) == null ? void 0 : _b.onNodeMessage(topic, message);
@@ -2047,6 +2175,15 @@ class Espresense extends utils.Adapter {
         obj.command
       )) {
         this.onPanelMessage(obj).catch((e) => this.log.warn(`${obj.command}: ${e}`));
+        return;
+      }
+      if (obj.command === "receiverRemove") {
+        this.removeReceiver(obj.message.id).then((error) => {
+          if (obj.callback) {
+            const answer = error ? { error: `receiverError_${error}` } : {};
+            this.sendTo(obj.from, obj.command, answer, obj.callback);
+          }
+        }).catch((e) => this.log.warn(`${obj.command}: ${e}`));
         return;
       }
       switch (obj.command) {

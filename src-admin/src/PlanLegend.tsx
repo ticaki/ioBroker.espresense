@@ -12,13 +12,30 @@ export const PLAN_COLORS = {
     window: '#5aa9e6',
 };
 
+/** A room found again at least this often is green, from the second value yellow, below red */
+const QUALITY_GOOD = 0.85;
+const QUALITY_FAIR = 0.6;
+const QUALITY_COLORS = { good: '#43a047', fair: '#fbc02d', bad: '#e53935' };
+
+export const qualityColor = (share: number): string =>
+    QUALITY_COLORS[share >= QUALITY_GOOD ? 'good' : share >= QUALITY_FAIR ? 'fair' : 'bad'];
+
 const SIZE = 16;
 
 /** Explains only the symbols that can be seen on the plan right now. */
 export default function PlanLegend(props: {
     canvas: Pick<
         FloorplanCanvasProps,
-        'points' | 'nodes' | 'devices' | 'live' | 'marker' | 'onMoveMarker' | 'suggestions' | 'house' | 'basePlaces'
+        | 'points'
+        | 'nodes'
+        | 'devices'
+        | 'live'
+        | 'marker'
+        | 'onMoveMarker'
+        | 'suggestions'
+        | 'house'
+        | 'basePlaces'
+        | 'roomQuality'
     >;
     t: Translate;
 }): React.JSX.Element {
@@ -121,6 +138,52 @@ export default function PlanLegend(props: {
             ),
             t('lgPoint', { device: name, n: count }),
         ]);
+    }
+    if (canvas.points?.some(p => p.conflict)) {
+        entries.push([
+            'conflict',
+            symbol(
+                <>
+                    <path
+                        d="M 0 -7 L 7.5 6 H -7.5 Z"
+                        fill="#ffca28"
+                        stroke="#212121"
+                        strokeWidth={1.2}
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M 0 -2.5 V 2 M 0 4 V 4.2"
+                        stroke="#212121"
+                        strokeWidth={1.6}
+                        strokeLinecap="round"
+                    />
+                </>,
+            ),
+            t('lgConflict'),
+        ]);
+    }
+    if (canvas.house?.rooms.some(r => canvas.roomQuality?.[r.id])) {
+        for (const [name, key] of [
+            ['good', 'lgQualityGood'],
+            ['fair', 'lgQualityFair'],
+            ['bad', 'lgQualityBad'],
+        ] as const) {
+            entries.push([
+                `quality ${name}`,
+                symbol(
+                    <rect
+                        x={-7}
+                        y={-6}
+                        width={14}
+                        height={12}
+                        fill={QUALITY_COLORS[name]}
+                        fillOpacity={0.35}
+                        stroke={QUALITY_COLORS[name]}
+                    />,
+                ),
+                t(key),
+            ]);
+        }
     }
     if (canvas.marker) {
         entries.push([

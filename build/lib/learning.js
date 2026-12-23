@@ -34,6 +34,7 @@ var import_room_assignment = require("./room-assignment");
 var import_rssi_filter = require("./rssi-filter");
 var import_walks = require("./walks");
 var import_walk_places = require("./walk-places");
+var import_room_quality = require("./room-quality");
 const RECORD_MS = 3e4;
 const MAX_POINTS = 500;
 const MAX_ROOMS = 100;
@@ -216,6 +217,10 @@ class Learning {
   models = /* @__PURE__ */ new Map();
   /** factor of the uncertainty, see calibrate() */
   uncertaintyScale = 1;
+  /** how well the rooms are found again, see calibrate(); empty until that ran */
+  quality = /* @__PURE__ */ new Map();
+  /** learned points that are found in another room without themselves -> that room */
+  conflicts = /* @__PURE__ */ new Map();
   calibration = "idle";
   /** result of the last recording, for the admin: the point is already stored */
   last;
@@ -425,6 +430,41 @@ class Learning {
     room.receiver = true;
     this.store();
     return true;
+  }
+  /**
+   * The receiver was removed. A learned room with points or walks goes on without receiver, any other one goes.
+   *
+   * @param id cleaned room id
+   * @returns the room if it stays, its objects have to be created again
+   */
+  receiverRemoved(id) {
+    var _a;
+    if (!this.ready) {
+      return void 0;
+    }
+    const { data } = this;
+    const room = data.rooms.find((r) => r.id === id && r.receiver);
+    const used = !!room && [...data.points, ...this.storedWalks, data.pending, data.recording, this.recording, this.walking].some(
+      (p) => (p == null ? void 0 : p.room) === id
+    );
+    if (room && used) {
+      room.receiver = false;
+      this.host.log.info(`The learned room ${id} has no receiver any more`);
+    } else if (room) {
+      data.rooms = data.rooms.filter((r) => r !== room);
+      if (((_a = data.session) == null ? void 0 : _a.room) === id) {
+        data.session.room = void 0;
+      }
+      this.pruneRoutes();
+    }
+    if (room) {
+      this.store();
+    } else {
+      this.revision++;
+      this.rebuild();
+    }
+    this.host.changed();
+    return used ? room : void 0;
   }
   /**
    * The room of a receiver got another id.
@@ -732,6 +772,8 @@ class Learning {
     this.model.uncertaintyScale = this.uncertaintyScale;
     this.models.clear();
     this.rooms.clear();
+    this.quality.clear();
+    this.conflicts.clear();
     if (this.ready) {
       this.calibrateLater();
     }
@@ -753,32 +795,63 @@ class Learning {
   /**
    * Every learned point is left out once and found with the others. The uncertainty is scaled so that the error lies
    * within it in two of three cases. Calibrated with the own flat, own receivers and own devices.
+   *
+   * The same run tells how well each room is found again, with the places of the walks if they are used.
    */
   async calibrate() {
     this.calibration = "running";
     const points = this.groupedPoints;
     const house = this.host.house();
-    const all = [...points, ...this.walkPoints];
+    const walked = this.walkPoints;
+    const all = [...points, ...walked];
+    const full = this.model;
     const plain = house ? void 0 : new import_fingerprint.FingerprintModel(all);
     const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
     const ratios = [];
+    const checks = [];
+    const conflicts = /* @__PURE__ */ new Map();
+    const note = (room, result) => {
+      if (!(result == null ? void 0 : result.rooms.some((r) => r.room === room))) {
+        return void 0;
+      }
+      const found = result.rooms[0].room;
+      checks.push({ room, found });
+      return found;
+    };
     for (const [i, p] of points.entries()) {
-      if (i % every || this.changedMeanwhile) {
-        continue;
+      if (this.changedMeanwhile) {
+        break;
       }
       await new Promise((resolve) => setImmediate(resolve));
       const result = house ? this.createModel(all.filter((o) => o !== p)).match(p.signals) : plain == null ? void 0 : plain.match(p.signals, p.id);
+      const found = note(p.room, result);
+      if (found !== void 0 && found !== p.room) {
+        conflicts.set(p.id, found);
+      }
       const best = result == null ? void 0 : result.rooms[0];
-      const estimate = best && result.estimate(best.room);
+      const estimate = best && i % every === 0 ? result.estimate(best.room) : void 0;
       if (estimate) {
         ratios.push(Math.hypot(estimate.x - p.x, estimate.y - p.y) / Math.max(estimate.raw, 0.1));
       }
+    }
+    const nth = Math.max(Math.ceil(walked.length / import_room_quality.CHECK_WALK_PLACES), 1);
+    for (const [i, p] of walked.entries()) {
+      if (i % nth || this.changedMeanwhile) {
+        continue;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+      note(p.room, full.match(p.signals, (0, import_room_quality.neighboursOf)(p)));
     }
     const again = this.changedMeanwhile;
     this.calibration = "idle";
     if (again) {
       this.calibrateLater();
       return;
+    }
+    this.quality = (0, import_room_quality.roomQuality)(checks);
+    this.conflicts = conflicts;
+    if (checks.length) {
+      this.revision++;
     }
     ratios.sort((a, b) => a - b);
     const scale = ratios.length < CALIBRATE_MIN ? 1 : Math.min(Math.max(ratios[Math.ceil(ratios.length * CALIBRATE_SHARE) - 1], 0.3), 5);
@@ -1183,10 +1256,15 @@ class Learning {
       walkPlaces: this.walkPoints.length,
       usable: this.learned,
       needed: { points: import_fingerprint.MIN_POINTS, rooms: import_fingerprint.MIN_ROOMS, receivers: import_fingerprint.MIN_RECEIVERS },
-      rooms: data.rooms.map((r) => ({ ...r, enumId: this.host.enumOf(r.id), floor: this.floorOf(r.id) })),
+      rooms: data.rooms.map((r) => ({
+        ...r,
+        enumId: this.host.enumOf(r.id),
+        floor: this.floorOf(r.id),
+        quality: this.quality.get(this.canonical(r.id))
+      })),
       // the points can be many: only if they changed
       ...msg.rev === this.revision ? {} : {
-        points: data.points.map((p) => this.onFloor(p)),
+        points: data.points.map((p) => ({ ...this.onFloor(p), conflict: this.conflicts.get(p.id) })),
         routes: (_a = data.routes) != null ? _a : [],
         walks: this.storedWalks.map(import_walks.walkInfo)
       },

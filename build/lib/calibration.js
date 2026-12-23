@@ -125,6 +125,18 @@ class Calibrations {
     }
     run.status = "done";
   }
+  /**
+   * The receiver was removed.
+   *
+   * @param room cleaned room id
+   */
+  forget(room) {
+    for (const [key, run] of this.runs) {
+      if (run.room === room) {
+        this.runs.delete(key);
+      }
+    }
+  }
   prune() {
     for (const [key, run] of this.runs) {
       if (run.status !== "running" && (this.now() - run.end > KEEP_MS || this.runs.size > MAX_KEPT)) {

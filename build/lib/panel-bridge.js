@@ -344,6 +344,14 @@ class PanelBridge extends import_library.BaseClass {
     return this.manager.holdBonus(room, ts, validMs);
   }
   /**
+   * The node was removed, a panel may take its room name.
+   *
+   * @param room cleaned room id
+   */
+  forgetNode(room) {
+    this.nodes.delete(room.toLowerCase());
+  }
+  /**
    * Message of the first connection: device settings and the names of real nodes.
    *
    * @param topic the topic

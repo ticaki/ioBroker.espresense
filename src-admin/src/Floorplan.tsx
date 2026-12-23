@@ -11,6 +11,7 @@ import {
     DialogTitle,
     FormControlLabel,
     Grid,
+    IconButton,
     MenuItem,
     Paper,
     Select,
@@ -23,6 +24,7 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
+import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
 import CalibrateDialog from './CalibrateDialog';
 import FloorplanCanvas, {
     NODE_PALETTE,
@@ -70,7 +72,7 @@ import {
     insidePolygon,
 } from '../../src/lib/house-plan';
 import { PointHeight } from './HeightField';
-import LearnWizard, { toCanvasPoints, type LearnCanvas } from './LearnWizard';
+import LearnWizard, { toCanvasPoints, toRoomQuality, type LearnCanvas } from './LearnWizard';
 import NumberInput from './NumberInput';
 import RoomSelect from './RoomSelect';
 import SketchBar from './SketchBar';
@@ -118,6 +120,8 @@ interface FloorplanState extends ConfigGenericState {
     /** rooms of NSPanels */
     panelRooms: string[];
     calibrate?: { device: string; room: string; error?: string };
+    /** receiver the user wants to remove */
+    removeNode?: string;
 }
 
 const POLL_MS = 1000;
@@ -749,6 +753,59 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         }
     };
 
+    private removeReceiver = async (id: string): Promise<void> => {
+        this.setState({ removeNode: undefined });
+        try {
+            await ask(this.socket, this.ns, 'receiverRemove', { id });
+            if (this.mounted) {
+                this.setState({
+                    error: undefined,
+                    selectedNode: this.state.selectedNode === id ? undefined : this.state.selectedNode,
+                    placingNode: this.state.placingNode === id ? undefined : this.state.placingNode,
+                });
+            }
+        } catch (e) {
+            if (this.mounted) {
+                this.setState({ error: this.getText((e as Error).message) });
+            }
+            return;
+        }
+        // it may stay as a learned room without receiver
+        await this.load();
+        await this.pollLearn();
+    };
+
+    private renderRemoveDialog(): React.JSX.Element | null {
+        const id = this.state.removeNode;
+        if (!id) {
+            return null;
+        }
+        const close = (): void => this.setState({ removeNode: undefined });
+        return (
+            <Dialog
+                open
+                onClose={close}
+            >
+                <DialogContent>{this.tr('fpRemoveConfirm', { name: this.state.nodeNames[id] ?? id })}</DialogContent>
+                <DialogActions>
+                    <Button
+                        autoFocus
+                        onClick={close}
+                    >
+                        {this.tr('fpSketchCancel')}
+                    </Button>
+                    <Button
+                        color="error"
+                        data-testid="remove-node-confirm"
+                        onClick={() => void this.removeReceiver(id)}
+                    >
+                        {this.tr('fpRemove')}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+        );
+    }
+
     private placedHouse: { key: string; house: House } | undefined;
 
     /** Floors of the plan, empty if there is only one. */
@@ -993,6 +1050,11 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 {t(`flQuality_${point.quality}`)} · x {formatNumber(point.x, lang, 2, 2)} m, y{' '}
                                 {formatNumber(point.y, lang, 2, 2)} m
                             </Typography>
+                            {point.conflict && (
+                                <Typography color="warning.main">
+                                    {t('flPointConflict', { room: this.roomName(point.conflict) })}
+                                </Typography>
+                            )}
                             <PointHeight
                                 key={point.id}
                                 lang={lang}
@@ -1111,6 +1173,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 devices={[]}
                 // while learning only the points of the device in use, the others would only confuse
                 points={this.shownPoints(learn, learnDevice(learn))}
+                roomQuality={learn && toRoomQuality(learn, this.tr, this.roomName, this.language)}
+                lang={this.language}
                 // also while the next place is chosen, but not during a recording or while a point is being changed
                 onSelectPoint={
                     learn?.recording || learn?.walking || learn?.pending || learn?.interrupted || this.state.learnRepeat
@@ -1321,6 +1385,25 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                             title={n.online ? 'online' : 'offline'}
                                         />
                                         {n.name}
+                                        {!n.online && !this.state.panelRooms.includes(n.id) && (
+                                            <Tooltip title={t('fpRemove')}>
+                                                <span>
+                                                    <IconButton
+                                                        size="small"
+                                                        sx={{ ml: 0.5 }}
+                                                        aria-label={t('fpRemove')}
+                                                        disabled={!this.props.alive}
+                                                        data-testid={`remove-node-${n.id}`}
+                                                        onClick={e => {
+                                                            e.stopPropagation();
+                                                            this.setState({ removeNode: n.id });
+                                                        }}
+                                                    >
+                                                        <DeleteOutlined fontSize="small" />
+                                                    </IconButton>
+                                                </span>
+                                            </Tooltip>
+                                        )}
                                         {!n.pos && (
                                             <Button
                                                 size="small"
@@ -1595,6 +1678,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     </Alert>
                 )}
                 {this.renderPointDialog()}
+                {this.renderRemoveDialog()}
                 {calibrate && (
                     <CalibrateDialog
                         key={`${calibrate.device}.${calibrate.room}`}
@@ -1692,6 +1776,12 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             nodes={this.onFloor(nodes)}
                             devices={this.onFloor(devices)}
                             points={this.state.learnPointsVisible ? this.shownPoints(learn) : []}
+                            roomQuality={
+                                learn && this.state.learnPointsVisible
+                                    ? toRoomQuality(learn, this.tr, this.roomName, this.language)
+                                    : undefined
+                            }
+                            lang={this.language}
                             onSelectPoint={id => this.setState({ learnPoint: id })}
                             measuredBetween={this.measuredBetween}
                             levelBetween={learn?.enabled ? this.levelBetween : undefined}

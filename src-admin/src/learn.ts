@@ -1,6 +1,7 @@
 /** Answers of the adapter about learned points, see src/lib/learning.ts and src/lib/calibration.ts */
 
 import type { House, HousePlacement } from '../../src/lib/house-plan';
+import type { RoomQuality } from '../../src/lib/room-quality';
 import type { ObstacleLevel } from '../../src/lib/wall-model';
 
 export type RoomSize = 'small' | 'medium' | 'large';
@@ -17,6 +18,8 @@ export interface LearnRoom {
     /** room of ioBroker */
     enumId?: string;
     floor?: string;
+    /** how well the room is found again, missing until checked */
+    quality?: RoomQuality;
 }
 
 export type Signals = Record<string, { heard: true; rssi: number; sd: number; n: number } | { heard: false }>;
@@ -33,6 +36,8 @@ export interface LearnPoint {
     time: number;
     device: string;
     quality: Quality;
+    /** without this point its place is taken for this room */
+    conflict?: string;
 }
 
 interface Place {

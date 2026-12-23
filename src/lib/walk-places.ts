@@ -208,8 +208,8 @@ export function walkPlaces(walk: Walk, fallback: Position): LearnedPoint[] {
         if (Object.values(signals).filter(s => s.heard).length < MIN_HEARD) {
             return undefined;
         }
-        const place = { id: `${walk.id}:${index}`, room: walk.room, walk: walk.id, signals };
         const middle = (from + Math.min(from + width, duration)) / 2;
+        const place = { id: `${walk.id}:${index}`, room: walk.room, walk: walk.id, at: middle, signals };
         const round = rounds.find(r => middle >= r.from && middle <= r.to);
         if (round && anchor) {
             const [x, y] = along(round.path, (middle - round.from) / (round.to - round.from));

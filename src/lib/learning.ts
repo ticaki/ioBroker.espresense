@@ -60,6 +60,7 @@ import {
     type WalkStepKind,
 } from './walks';
 import { walkPlaces } from './walk-places';
+import { CHECK_WALK_PLACES, neighboursOf, roomQuality, type RoomCheck, type RoomQuality } from './room-quality';
 
 /** Duration of a recording: the mean of a lying device is exact to a few tenths of a dB after 30 s already */
 export const RECORD_MS = 30_000;
@@ -480,6 +481,10 @@ export class Learning {
     private models = new Map<string, FingerprintModel>();
     /** factor of the uncertainty, see calibrate() */
     private uncertaintyScale = 1;
+    /** how well the rooms are found again, see calibrate(); empty until that ran */
+    private quality = new Map<string, RoomQuality>();
+    /** learned points that are found in another room without themselves -> that room */
+    private conflicts = new Map<string, string>();
     private calibration: 'idle' | 'due' | 'running' | 'again' = 'idle';
     /** result of the last recording, for the admin: the point is already stored */
     private last: { id: string; room: string; quality: Quality; signals: Signals; replaced: boolean } | undefined;
@@ -734,6 +739,43 @@ export class Learning {
         room.receiver = true;
         this.store();
         return true;
+    }
+
+    /**
+     * The receiver was removed. A learned room with points or walks goes on without receiver, any other one goes.
+     *
+     * @param id cleaned room id
+     * @returns the room if it stays, its objects have to be created again
+     */
+    receiverRemoved(id: string): LearnRoom | undefined {
+        if (!this.ready) {
+            return undefined;
+        }
+        const { data } = this;
+        const room = data.rooms.find(r => r.id === id && r.receiver);
+        const used =
+            !!room &&
+            [...data.points, ...this.storedWalks, data.pending, data.recording, this.recording, this.walking].some(
+                p => p?.room === id,
+            );
+        if (room && used) {
+            room.receiver = false;
+            this.host.log.info(`The learned room ${id} has no receiver any more`);
+        } else if (room) {
+            data.rooms = data.rooms.filter(r => r !== room);
+            if (data.session?.room === id) {
+                data.session.room = undefined;
+            }
+            this.pruneRoutes();
+        }
+        if (room) {
+            this.store();
+        } else {
+            this.revision++;
+            this.rebuild();
+        }
+        this.host.changed();
+        return used ? room : undefined;
     }
 
     /**
@@ -1061,6 +1103,8 @@ export class Learning {
         this.model.uncertaintyScale = this.uncertaintyScale;
         this.models.clear();
         this.rooms.clear();
+        this.quality.clear();
+        this.conflicts.clear();
         if (this.ready) {
             this.calibrateLater();
         }
@@ -1085,35 +1129,69 @@ export class Learning {
     /**
      * Every learned point is left out once and found with the others. The uncertainty is scaled so that the error lies
      * within it in two of three cases. Calibrated with the own flat, own receivers and own devices.
+     *
+     * The same run tells how well each room is found again, with the places of the walks if they are used.
      */
     private async calibrate(): Promise<void> {
         this.calibration = 'running';
         const points = this.groupedPoints;
         const house = this.host.house();
+        const walked = this.walkPoints;
         // only real points are checked, but with everything the model compares with
-        const all = [...points, ...this.walkPoints];
+        const all = [...points, ...walked];
+        const full = this.model;
         const plain = house ? undefined : new FingerprintModel(all);
         const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
         const ratios: number[] = [];
+        const checks: RoomCheck[] = [];
+        const conflicts = new Map<string, string>();
+        const note = (room: string, result: FingerprintResult | undefined): string | undefined => {
+            // nothing left of its own room to compare with: no statement
+            if (!result?.rooms.some(r => r.room === room)) {
+                return undefined;
+            }
+            const found = result.rooms[0].room;
+            checks.push({ room, found });
+            return found;
+        };
         for (const [i, p] of points.entries()) {
-            if (i % every || this.changedMeanwhile) {
-                continue;
+            if (this.changedMeanwhile) {
+                break;
             }
             await new Promise(resolve => setImmediate(resolve));
             const result = house
                 ? this.createModel(all.filter(o => o !== p)).match(p.signals)
                 : plain?.match(p.signals, p.id);
+            const found = note(p.room, result);
+            if (found !== undefined && found !== p.room) {
+                conflicts.set(p.id, found);
+            }
             const best = result?.rooms[0];
-            const estimate = best && result.estimate(best.room);
+            const estimate = best && i % every === 0 ? result.estimate(best.room) : undefined;
             if (estimate) {
                 ratios.push(Math.hypot(estimate.x - p.x, estimate.y - p.y) / Math.max(estimate.raw, 0.1));
             }
+        }
+        const nth = Math.max(Math.ceil(walked.length / CHECK_WALK_PLACES), 1);
+        for (const [i, p] of walked.entries()) {
+            if (i % nth || this.changedMeanwhile) {
+                continue;
+            }
+            await new Promise(resolve => setImmediate(resolve));
+            // the walls are estimated without walks: one model serves all of them
+            note(p.room, full.match(p.signals, neighboursOf(p)));
         }
         const again = this.changedMeanwhile;
         this.calibration = 'idle';
         if (again) {
             this.calibrateLater();
             return;
+        }
+        this.quality = roomQuality(checks);
+        this.conflicts = conflicts;
+        if (checks.length) {
+            // the admin asks for the points again
+            this.revision++;
         }
         ratios.sort((a, b) => a - b);
         const scale =
@@ -1566,12 +1644,17 @@ export class Learning {
             walkPlaces: this.walkPoints.length,
             usable: this.learned,
             needed: { points: MIN_POINTS, rooms: MIN_ROOMS, receivers: MIN_RECEIVERS },
-            rooms: data.rooms.map(r => ({ ...r, enumId: this.host.enumOf(r.id), floor: this.floorOf(r.id) })),
+            rooms: data.rooms.map(r => ({
+                ...r,
+                enumId: this.host.enumOf(r.id),
+                floor: this.floorOf(r.id),
+                quality: this.quality.get(this.canonical(r.id)),
+            })),
             // the points can be many: only if they changed
             ...(msg.rev === this.revision
                 ? {}
                 : {
-                      points: data.points.map(p => this.onFloor(p)),
+                      points: data.points.map(p => ({ ...this.onFloor(p), conflict: this.conflicts.get(p.id) })),
                       routes: data.routes ?? [],
                       walks: this.storedWalks.map(walkInfo),
                   }),
