@@ -42,6 +42,8 @@ const MIN_UNCERTAINTY = 0.3;
 const SIGMA_DB = 5;
 const OFFSET_SIGMA_DB = 5;
 const OFFSET_MAX_DB = 10;
+const WALK_OFFSET_SIGMA_DB = 2;
+const WALK_OFFSET_MAX_DB = 6;
 const MAX_DEVIATION = 3;
 const FLOOR_MIN = -95;
 const FLOOR_MAX = -70;
@@ -90,7 +92,7 @@ class FingerprintModel {
       });
       return Math.min(Math.max(values.length ? Math.min(...values) : FLOOR_MIN, FLOOR_MIN), FLOOR_MAX);
     });
-    const single = points.filter((p) => !spread.has(p.room)).map((p) => ({
+    const single = points.filter((p) => p.walk || !spread.has(p.room)).map((p) => ({
       room: p.room,
       x: p.x,
       y: p.y,
@@ -106,13 +108,15 @@ class FingerprintModel {
         var _a;
         return (_a = p.signals[r]) == null ? void 0 : _a.floor;
       }) } : {},
+      ...p.walk ? { dense: true } : {},
+      ...p.vague ? { vague: true } : {},
       parts: [[p, 1]]
     }));
     this.references.push(...single, ...places.map((p) => this.fromPlace(p)));
     for (let i = 0; i < single.length; i++) {
       for (let j = i + 1; j < single.length; j++) {
         const [a, b] = [single[i], single[j]];
-        if (a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
+        if (!a.dense && !b.dense && a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
           this.references.push(...STEPS.map((share) => this.between(a, b, share)));
         }
       }
@@ -127,7 +131,7 @@ class FingerprintModel {
   uncertaintyScale = 1;
   fromPlace(place) {
     const expected = this.receivers.map((r) => place.expected[r]);
-    const near = this.points.filter((p) => p.room === place.room).map((p) => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)]).sort((a, b) => b[1] - a[1]).slice(0, 2);
+    const near = this.points.filter((p) => p.room === place.room && !p.walk).map((p) => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)]).sort((a, b) => b[1] - a[1]).slice(0, 2);
     const total = near.reduce((sum, [, w]) => sum + w, 0);
     return {
       room: place.room,
@@ -231,6 +235,7 @@ class FingerprintModel {
         oneSided.push([then, this.floorAt(r, limits[r], (_d = reference.floor) == null ? void 0 : _d[r]), -1]);
       }
     }
+    const [sigma, max] = reference.dense ? [WALK_OFFSET_SIGMA_DB, WALK_OFFSET_MAX_DB] : [OFFSET_SIGMA_DB, OFFSET_MAX_DB];
     const cost = (offset) => {
       let sum = 0;
       for (const { diff, weight, weaker, vague } of heard) {
@@ -241,10 +246,10 @@ class FingerprintModel {
         const above = Math.max(value - sign * offset - floor, 0);
         sum += Math.min((above / SIGMA_DB) ** 2, MAX_DEVIATION ** 2);
       }
-      return sum + (offset / OFFSET_SIGMA_DB) ** 2;
+      return sum + (offset / sigma) ** 2;
     };
     let best = cost(0);
-    for (let offset = 1; offset <= OFFSET_MAX_DB; offset++) {
+    for (let offset = 1; offset <= max; offset++) {
       best = Math.min(best, cost(offset), cost(-offset));
     }
     return { deviation: Math.sqrt((best + PRIOR) / (used + PRIOR)), used };
@@ -296,7 +301,7 @@ class FingerprintModel {
       return { rooms, receivers, estimate: (room) => this.finish(this.estimate(all, room, receivers)) };
     }
     this.addUp(all, rooms, receivers);
-    const spots = this.points.filter((p) => p.id !== exclude).map((point) => ({ point, match: this.sameSpot(point, live, limits) })).filter((s) => s.match > 0.05);
+    const spots = this.points.filter((p) => p.id !== exclude && !p.walk).map((point) => ({ point, match: this.sameSpot(point, live, limits) })).filter((s) => s.match > 0.05);
     const best = spots.reduce(
       (a, b) => a && a.match >= b.match ? a : b,
       void 0
@@ -471,7 +476,12 @@ class FingerprintModel {
     const evidence = receivers / 2;
     for (const entry of rooms) {
       const own = all.filter((a) => a.reference.room === entry.room);
-      const mean = own.reduce((sum, a) => sum + Math.exp(-evidence * (a.deviation ** 2 - best)), 0) / own.length;
+      const likelihood = (walked) => {
+        const list = own.filter((a) => !!a.reference.dense === walked);
+        const sum = list.reduce((s, a) => s + Math.exp(-evidence * (a.deviation ** 2 - best)), 0);
+        return list.length ? sum / list.length : 0;
+      };
+      const mean = Math.max(likelihood(false), likelihood(true));
       entry.deviation = Math.sqrt(best - Math.log(Math.max(mean, 1e-300)) / evidence);
     }
     rooms.sort((a, b) => a.deviation - b.deviation);
@@ -495,9 +505,10 @@ class FingerprintModel {
     }
     const best = candidates[0].deviation;
     const evidence = receivers * SHARPNESS;
-    const weights = candidates.map((c) => Math.exp(-evidence * (c.deviation ** 2 - best ** 2) / 2));
+    const placed = candidates.some((c) => !c.reference.vague) ? candidates.filter((c) => !c.reference.vague) : candidates;
+    const weights = placed.map((c) => Math.exp(-evidence * (c.deviation ** 2 - best ** 2) / 2));
     const total = weights.reduce((sum2, w) => sum2 + w, 0);
-    const mean = (value) => candidates.reduce((sum2, c, i) => sum2 + weights[i] * value(c.reference), 0) / total;
+    const mean = (value) => placed.reduce((sum2, c, i) => sum2 + weights[i] * value(c.reference), 0) / total;
     const x = mean((r) => r.x);
     const y = mean((r) => r.y);
     let spread = 0;
@@ -508,7 +519,7 @@ class FingerprintModel {
       sum += weight;
     }
     const shares = /* @__PURE__ */ new Map();
-    candidates.forEach(({ reference, deviation }, i) => {
+    placed.forEach(({ reference, deviation }, i) => {
       var _a;
       for (const [point, share] of reference.parts) {
         const entry = (_a = shares.get(point)) != null ? _a : { point, deviation, weight: 0 };

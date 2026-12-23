@@ -336,7 +336,7 @@ taken over automatically.
 home3d plan the height of the furniture is preset. The same place at another height is another point: the pattern of the
 signals differs. If the points behind a position know their height, it becomes the height in `position` and `positionHome3d`.
 
-**Walks (recorded only, not used yet):** below the points, *Prepare a walk* records every single report of all receivers while
+**Walks:** below the points, *Prepare a walk* records every single report of all receivers while
 the device is carried through one room. During a walk the NSPanels report every 500 ms, the ESPresense nodes too if a tuning
 profile is chosen; afterwards the normal rate is back.
 - *Free walk:* move the device through the whole room, also into the corners and at different heights, and put it down where
@@ -348,8 +348,10 @@ profile is chosen; afterwards the normal rate is back.
   round (it is asked for before the start), except below sloping ceilings. Started from a PC nothing has to be tapped on the way.
 - While a walk runs, a tap into the plan marks where the device is right now.
 
-Walks are stored one file each in the files of the instance (`learning/walks/<id>.json`). They do not change rooms or positions
-yet: they are the measurements for choosing the method that will.
+Walks are stored one file each in the files of the instance (`learning/walks/<id>.json`). With *Use walks for recognition*
+every walk is split into places of 5 s that rooms and positions are compared with, in addition to the learned points; switched
+off they change nothing. Guided rounds with a tap at the start point (or *Back at the point*) also tell the position, as do
+taps into the plan; everything else only tells the room.
 
 **Points of one device for another:** while learning, the points of the other devices are shown as diamonds. Tap one and record
 there without moving the marker: this point is a *base*. From it the difference between the two devices is known, and the other
@@ -688,6 +690,7 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (ticaki) Learning: new switch *Use walks for recognition*: the recorded walks are split into many places to compare with, rooms are recognised more reliably
 - (ticaki) When learned rooms are switched on, the adapter sets `max_distance` of each ESPresense node to 0 once, so that the nodes report weak devices too; it can be limited again
 - (ticaki) Learned points and walks remember below which signal level a node did not report the device (`max_distance`): silence below it no longer counts against a place
 - (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
@@ -713,7 +716,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself
 - (ticaki) Learning: a learned point can have a height above the floor, preset on furniture of the floor plan; it is used for the height in `position` and `positionHome3d`
-- (ticaki) Learning: walks record every single report of all receivers while a device is carried through a room, freely or guided: from a learned point along a route drawn into the plan, there and back. Positions can be tapped into the plan meanwhile. The receivers report faster during a walk. Walks are only recorded for now and not used for rooms or positions yet
+- (ticaki) Learning: walks record every single report of all receivers while a device is carried through a room, freely or guided: from a learned point along a route drawn into the plan, there and back. Positions can be tapped into the plan meanwhile. The receivers report faster during a walk. Walks are only used for rooms and positions if switched on
 - (ticaki) Floor plan: all furniture of the home3d plan is drawn
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes

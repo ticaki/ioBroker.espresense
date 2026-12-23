@@ -53,8 +53,9 @@ function difference(target: Signals, source: Signals): { [receiver: string]: num
  */
 export function basesOf(points: DevicePoint[], source: string, target: string): Base[] {
     const bases: Base[] = [];
-    for (const t of points.filter(p => p.device === target)) {
-        const s = points.find(p => p.device === source && same(p, t));
+    // places of walks are too coarse to be a base
+    for (const t of points.filter(p => p.device === target && !p.walk)) {
+        const s = points.find(p => p.device === source && !p.walk && same(p, t));
         if (s) {
             const diff = difference(t.signals, s.signals);
             if (Object.keys(diff).length) {
@@ -157,7 +158,7 @@ export function pointsFor(points: DevicePoint[], target: string): { points: Devi
             continue;
         }
         // a real measurement at the same place wins
-        if (own.some(o => same(o, p))) {
+        if (!p.walk && own.some(o => !o.walk && same(o, p))) {
             continue;
         }
         if (!conversions.has(p.device)) {

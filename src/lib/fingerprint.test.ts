@@ -331,6 +331,83 @@ describe('fingerprint: receivers that do not report weak devices', () => {
     });
 });
 
+describe('fingerprint: places of a recorded walk', () => {
+    const base = [
+        point('a', 'a', 0, 0, { k: -60, l: -70, m: -75, x: -80 }),
+        point('b', 'b', 8, 0, { k: -75, l: -60, m: -70, x: -85 }),
+        point('c', 'c', 8, 8, { k: -85, l: -80, m: -55, x: -70 }),
+    ];
+    const walked = (
+        id: string,
+        x: number,
+        y: number,
+        values: Record<string, number | null>,
+        vague = false,
+    ): LearnedPoint => ({
+        ...point(id, 'a', x, y, values),
+        walk: 'w1',
+        ...(vague ? { vague: true } : {}),
+    });
+
+    it('a place of a walk recognises the room where the single point does not fit', () => {
+        // the other end of room a sounds more like room b
+        const live = sig({ k: -70, l: -63, m: -72, x: -84 });
+        expect(new FingerprintModel(base).match(live)?.rooms[0].room).to.equal('b');
+        const model = new FingerprintModel([...base, walked('w1:0', 3, 0, { k: -69, l: -64, m: -72, x: -83 })]);
+        const result = model.match(live)!;
+        expect(result.rooms[0].room).to.equal('a');
+        expect(result.estimate('a')!.x).to.be.greaterThan(2);
+    });
+
+    it('a place without a known position tells the room, the position comes from the others', () => {
+        const live = sig({ k: -70, l: -63, m: -72, x: -84 });
+        const model = new FingerprintModel([...base, walked('w1:0', 4, 4, { k: -69, l: -64, m: -72, x: -83 }, true)]);
+        const result = model.match(live)!;
+        expect(result.rooms[0].room).to.equal('a');
+        const estimate = result.estimate('a')!;
+        // the only place with a position in room a is the learned point
+        expect([estimate.x, estimate.y]).to.deep.equal([0, 0]);
+        expect(estimate.points.map(p => p.point.id)).to.deep.equal(['a']);
+        // only places without a position: better than nothing
+        const only = new FingerprintModel([
+            ...base.slice(1),
+            walked('w1:0', 4, 4, { k: -69, l: -64, m: -72, x: -83 }, true),
+        ]);
+        expect(only.match(live)!.estimate('a')!.x).to.equal(4);
+    });
+
+    it('a place of a walk allows less of a common offset than a learned point', () => {
+        const values = { k: -60, l: -70, m: -75, x: -80 };
+        const quieter = sig({ k: -68, l: -78, m: -83, x: -88 });
+        const others = base.slice(1);
+        const asPoint = new FingerprintModel([point('a', 'a', 0, 0, values), ...others]).match(quieter)!;
+        const asPlace = new FingerprintModel([walked('w1:0', 0, 0, values), ...others]).match(quieter)!;
+        const deviation = (result: typeof asPoint): number => result.rooms.find(r => r.room === 'a')!.deviation;
+        // 8 dB quieter everywhere: a pocket for a point, rather another place for a walk
+        expect(deviation(asPlace)).to.be.greaterThan(deviation(asPoint) * 1.5);
+        // the same level fits both alike
+        const same = sig(values);
+        expect(deviation(new FingerprintModel([walked('w1:0', 0, 0, values), ...others]).match(same)!)).to.be.closeTo(
+            deviation(new FingerprintModel([point('a', 'a', 0, 0, values), ...others]).match(same)!),
+            0.05,
+        );
+    });
+
+    it('the places of a walk are not interpolated with each other or with points', () => {
+        const places = Array.from({ length: 40 }, (_, i) =>
+            walked(`w1:${i}`, i / 10, 0, { k: -60 - i / 4, l: -70, m: -75, x: -80 }),
+        );
+        const started = Date.now();
+        const model = new FingerprintModel([...base, ...places]);
+        const result = model.match(sig({ k: -65, l: -70, m: -75, x: -80 }))!;
+        expect(result.rooms[0].room).to.equal('a');
+        expect(result.estimate('a')!.x).to.be.within(1.5, 2.5);
+        // a device lying still is only compared with real points
+        expect(result.estimate('a')!.points.every(p => p.point.walk === 'w1' || p.point.id === 'a')).to.equal(true);
+        expect(Date.now() - started).to.be.lessThan(500);
+    });
+});
+
 describe('fingerprint: height', () => {
     const values = { kueche: -55, flur: -70, schlafen: -86, wohnen: -70 };
     const share = (weight: number, z?: number): PointMatch => ({
@@ -356,5 +433,29 @@ describe('fingerprint: height', () => {
         expect(before).to.not.have.property('z');
         expect(after.z).to.be.closeTo(0.75, 1e-9);
         expect([after.x, after.y]).to.deep.equal([before.x, before.y]);
+    });
+});
+
+describe('fingerprint: places of a walk beside expected places', () => {
+    const cell = (room: string, x: number, k: number, l: number, m: number): ExpectedPlace => ({
+        room,
+        x,
+        y: 0,
+        expected: {
+            k: { rssi: k, variance: 4, hidden: 0 },
+            l: { rssi: l, variance: 4, hidden: 0 },
+            m: { rssi: m, variance: 4, hidden: 0 },
+        },
+    });
+    const places = [cell('a', 0, -55, -75, -80), cell('b', 8, -75, -55, -80)];
+    const points = [point('p', 'a', 0, 0, { k: -55, l: -75, m: -80 })];
+
+    it('they take part, although their room has expected places', () => {
+        const live = sig({ k: -72, l: -58, m: -62 });
+        expect(new FingerprintModel(points, places, true).match(live)?.rooms[0].room).to.equal('b');
+        const walked: LearnedPoint = { ...point('w1:0', 'a', 3, 0, { k: -72, l: -58, m: -62 }), walk: 'w1' };
+        const result = new FingerprintModel([...points, walked], places, true).match(live)!;
+        expect(result.rooms[0].room).to.equal('a');
+        expect(result.estimate('a')!.x).to.be.closeTo(3, 0.5);
     });
 });

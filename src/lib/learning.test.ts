@@ -1176,3 +1176,57 @@ describe('routes', () => {
         expect(w.send('routeSuggest', { room: 'Eins', anchor: point.id }).suggestion.points).to.deep.equal([]);
     });
 });
+
+describe('walks: used for recognising', () => {
+    /** a walk in the kitchen with signals that fit none of the learned points */
+    const world = (): World => {
+        const w = new World();
+        w.learnAll();
+        expect(w.send('learnEnable', { enabled: true })).to.not.have.property('error');
+        PLACES.kueche_ecke = [-78, -60, -84, -58];
+        expect(w.send('walkStart', { room: 'kueche' })).to.not.have.property('error');
+        w.stay('kueche_ecke', 40);
+        expect(w.send('walkStop')).to.not.have.property('error');
+        return w;
+    };
+    const there = (w: World): string | undefined => {
+        w.stay('flur', 60);
+        w.stay('kueche_ecke', 60);
+        return w.room();
+    };
+
+    it('only with the switch, which is kept over a restart', () => {
+        const w = world();
+        expect(w.send('learnGet')).to.include({ useWalks: false, walkPlaces: 0 });
+        expect(there(w)).to.not.equal('kueche');
+        expect(w.send('learnUseWalks', { on: true })).to.include({ useWalks: true, walkPlaces: 8 });
+        expect(there(w)).to.equal('kueche');
+        w.restart();
+        expect(w.send('learnGet')).to.include({ useWalks: true, walkPlaces: 8 });
+        // the places are formed from the walks, never stored or listed as learned points
+        expect(w.data.points).to.have.length(7);
+        expect(w.send('learnGet').points).to.have.length(7);
+        expect(w.send('learnUseWalks', { on: false })).to.include({ useWalks: false, walkPlaces: 0 });
+        expect(there(w)).to.not.equal('kueche');
+    });
+
+    it('a new walk adds its places, a deleted one takes them away', () => {
+        const w = world();
+        w.send('learnUseWalks', { on: true });
+        w.send('walkStart', { room: 'flur' });
+        w.stay('flur', 30);
+        expect(w.send('walkStop').walkPlaces).to.equal(14);
+        expect(w.send('walkDelete', { id: w.learning.walks[1].id }).walkPlaces).to.equal(8);
+        expect(w.send('walkDelete', { id: w.learning.walks[0].id }).walkPlaces).to.equal(0);
+        expect(there(w)).to.not.equal('kueche');
+    });
+
+    it('places of walks alone are nothing learned', () => {
+        const w = world();
+        w.send('learnUseWalks', { on: true });
+        for (const point of w.data.points) {
+            w.send('learnPointDelete', { id: point.id });
+        }
+        expect(w.learning.active).to.equal(false);
+    });
+});

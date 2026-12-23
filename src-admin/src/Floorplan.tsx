@@ -879,6 +879,27 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             label={this.getText('flUse')}
                             data-testid="learn-use"
                         />
+                        {learn.walks.length > 0 && (
+                            <Tooltip title={this.getText('flUseWalksHelp')}>
+                                <FormControlLabel
+                                    control={
+                                        <Switch
+                                            checked={learn.useWalks}
+                                            disabled={this.state.learnBusy}
+                                            onChange={e =>
+                                                void this.learnCommand('learnUseWalks', { on: e.target.checked })
+                                            }
+                                        />
+                                    }
+                                    label={
+                                        learn.useWalks
+                                            ? `${this.getText('flUseWalks')} ${this.tr('flWalkPlaces', { n: learn.walkPlaces })}`
+                                            : this.getText('flUseWalks')
+                                    }
+                                    data-testid="learn-use-walks"
+                                />
+                            </Tooltip>
+                        )}
                         {learn.usable && !learn.enabled && (
                             <Alert
                                 severity="warning"

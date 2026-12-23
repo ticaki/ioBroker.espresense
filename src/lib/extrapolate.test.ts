@@ -72,3 +72,21 @@ describe('extrapolate', () => {
         expect(conversionOf(noisy.slice(0, 4), 'phone', 'tab')?.method).to.equal('room');
     });
 });
+
+describe('extrapolate: places of walks', () => {
+    it('are no base, are converted and are not replaced by a measurement at the same place', () => {
+        const walked = (id: string, device: string, x: number): DevicePoint => ({
+            ...point(id, device, 'living', x, [-50, -60, -70]),
+            walk: 'w1',
+        });
+        const points = [
+            point('a1', 'phone', 'living', 1, [-60, -70, -80]),
+            point('t1', 'tab', 'living', 1, [-65, -75, -85]),
+            walked('w1:0', 'phone', 1),
+            walked('w2:0', 'tab', 3),
+        ];
+        expect(basesOf(points, 'phone', 'tab')).to.have.length(1);
+        expect(rssi(pointsFor(points, 'tab').points.find(p => p.id === 'w1:0~tab'))).to.deep.equal([-55, -65, -75]);
+        expect(basesOf([points[0], points[3]], 'phone', 'tab')).to.deep.equal([]);
+    });
+});

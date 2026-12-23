@@ -1,6 +1,6 @@
 /**
- * Walks: every report of every receiver while a device is carried around one room. For now they are only recorded and
- * kept, nothing is decided with them.
+ * Walks: every report of every receiver while a device is carried around one room. If the user wants it, places for the
+ * comparison are taken from them, see walk-places.ts.
  */
 
 import { ROUTE_MAX, ROUTE_MIN } from './route';

@@ -127,6 +127,10 @@ export interface HouseStatus {
 export interface LearnStatus {
     rev: number;
     enabled: boolean;
+    /** also compare with places taken from the recorded walks */
+    useWalks: boolean;
+    /** number of these places in the models */
+    walkPlaces: number;
     usable: boolean;
     needed: { points: number; rooms: number; receivers: number };
     rooms: LearnRoom[];

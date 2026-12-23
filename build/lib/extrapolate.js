@@ -38,8 +38,8 @@ function difference(target, source) {
 }
 function basesOf(points, source, target) {
   const bases = [];
-  for (const t of points.filter((p) => p.device === target)) {
-    const s = points.find((p) => p.device === source && same(p, t));
+  for (const t of points.filter((p) => p.device === target && !p.walk)) {
+    const s = points.find((p) => p.device === source && !p.walk && same(p, t));
     if (s) {
       const diff = difference(t.signals, s.signals);
       if (Object.keys(diff).length) {
@@ -105,7 +105,7 @@ function pointsFor(points, target) {
     if (p.device === target) {
       continue;
     }
-    if (own.some((o) => same(o, p))) {
+    if (!p.walk && own.some((o) => !o.walk && same(o, p))) {
       continue;
     }
     if (!conversions.has(p.device)) {

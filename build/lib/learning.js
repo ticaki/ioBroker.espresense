@@ -33,6 +33,7 @@ var import_learned_room = require("./learned-room");
 var import_room_assignment = require("./room-assignment");
 var import_rssi_filter = require("./rssi-filter");
 var import_walks = require("./walks");
+var import_walk_places = require("./walk-places");
 const RECORD_MS = 3e4;
 const MAX_POINTS = 500;
 const MAX_ROOMS = 100;
@@ -72,6 +73,9 @@ function parseLearnData(raw) {
   }
   const data = emptyData();
   data.enabled = raw.enabled === true;
+  if (raw.useWalks === true) {
+    data.useWalks = true;
+  }
   for (const r of raw.rooms) {
     if (isRecord(r) && text(r.id) && !data.rooms.some((o) => o.id === r.id)) {
       data.rooms.push({
@@ -206,6 +210,8 @@ class Learning {
   recording;
   walking;
   storedWalks = [];
+  /** places of the walks in the models, empty if they are not used; never stored */
+  walkPoints = [];
   /** models with the points of other devices converted for one device, see extrapolate.ts */
   models = /* @__PURE__ */ new Map();
   /** factor of the uncertainty, see calibrate() */
@@ -269,7 +275,8 @@ class Learning {
   }
   /** Learned points decide on rooms and positions. */
   get active() {
-    return this.model.usable && (this.data.enabled || this.withoutPoints && !this.learned);
+    const { learned } = this;
+    return this.model.usable && (this.data.enabled && learned || this.withoutPoints && !learned);
   }
   /** Enough was learned to do without the plan. */
   get learned() {
@@ -428,8 +435,11 @@ class Learning {
   renameReceiver(from, to) {
     const { rooms, points, pending, recording, session } = this.data;
     this.tracker.removeReceiver(from);
-    this.renameInWalks(from, to);
+    const walked = this.renameInWalks(from, to);
     if (!rooms.some((r) => r.id === from) && !points.some((p) => p.signals[from])) {
+      if (walked) {
+        this.walksChanged();
+      }
       return;
     }
     if (rooms.some((r) => r.id === to)) {
@@ -462,6 +472,7 @@ class Learning {
    *
    * @param from old id of the receiver
    * @param to new id
+   * @returns true if a stored walk knew the receiver
    */
   renameInWalks(from, to) {
     var _a;
@@ -474,7 +485,7 @@ class Learning {
     }
     const walking = this.walking;
     if (!walking) {
-      return;
+      return changed.length > 0;
     }
     (0, import_walks.renameDecisions)(walking.decisions, from, to);
     const list = walking.samples.get(from);
@@ -488,6 +499,7 @@ class Learning {
     if (walking.smoothed.delete(from)) {
       walking.smoothed.add(to);
     }
+    return changed.length > 0;
   }
   /**
    * The walks of a room go to another id, also what was decided during all walks.
@@ -582,6 +594,8 @@ class Learning {
       this.reset();
     } else if (command === "learnEnable") {
       error = this.enable(msg.enabled === true);
+    } else if (command === "learnUseWalks") {
+      this.useWalks(msg.on === true);
     } else if (command !== "learnGet") {
       error = "invalid";
     }
@@ -614,7 +628,7 @@ class Learning {
   modelFor(device) {
     let model = this.models.get(device);
     if (!model) {
-      const { points, converted } = (0, import_extrapolate.pointsFor)(this.groupedPoints, device);
+      const { points, converted } = (0, import_extrapolate.pointsFor)(this.modelPoints, device);
       model = converted ? this.createModel(points) : this.model;
       model.uncertaintyScale = this.uncertaintyScale;
       if (converted) {
@@ -663,8 +677,58 @@ class Learning {
     const floor = (_d = (_c = (_b = this.planRoomOf(p.room)) == null ? void 0 : _b.floor) != null ? _c : known) != null ? _d : house.base;
     return floor === void 0 ? p : { ...p, floor };
   }
+  /** Everything the models compare with: the learned points and, if wanted, the places of the walks. */
+  get modelPoints() {
+    return [...this.groupedPoints, ...this.walkPoints];
+  }
+  placesOfWalks() {
+    if (!this.data.useWalks) {
+      return [];
+    }
+    const points = this.groupedPoints;
+    return this.storedWalks.flatMap((walk) => {
+      var _a;
+      if (!this.data.rooms.some((r) => r.id === walk.room)) {
+        return [];
+      }
+      const room = this.canonical(walk.room);
+      const own = points.filter((p) => p.room === room);
+      const mean = (value) => own.reduce((sum, p) => sum + value(p), 0) / own.length;
+      const mark = (_a = walk.marks) == null ? void 0 : _a[0];
+      let at = own.length ? [mean((p) => p.x), mean((p) => p.y)] : walk.anchor ? [walk.anchor.x, walk.anchor.y] : mark && [mark[1], mark[2]];
+      if (!at) {
+        return [];
+      }
+      const outline = this.planRoomOf(room);
+      if (outline) {
+        at = (0, import_house_plan.clampIntoRoom)(at, outline);
+      }
+      return (0, import_walk_places.walkPlaces)(walk, { x: at[0], y: at[1] }).map((p) => ({
+        ...this.onFloor({ ...p, room }),
+        device: walk.device,
+        time: walk.start,
+        quality: "good"
+      }));
+    });
+  }
+  /** A walk was added, deleted or changed: that only matters if walks are used. */
+  walksChanged() {
+    if (this.data.useWalks) {
+      this.rebuild();
+      this.host.changed();
+    }
+  }
+  useWalks(on) {
+    if (on !== (this.data.useWalks === true)) {
+      this.data.useWalks = on;
+      this.host.log.info(`Recorded walks are ${on ? "used" : "no longer used"} for rooms and positions`);
+      this.store();
+      this.host.changed();
+    }
+  }
   rebuild() {
-    this.model = this.createModel(this.groupedPoints);
+    this.walkPoints = this.placesOfWalks();
+    this.model = this.createModel(this.modelPoints);
     this.model.uncertaintyScale = this.uncertaintyScale;
     this.models.clear();
     this.rooms.clear();
@@ -694,7 +758,8 @@ class Learning {
     this.calibration = "running";
     const points = this.groupedPoints;
     const house = this.host.house();
-    const plain = house ? void 0 : new import_fingerprint.FingerprintModel(points);
+    const all = [...points, ...this.walkPoints];
+    const plain = house ? void 0 : new import_fingerprint.FingerprintModel(all);
     const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
     const ratios = [];
     for (const [i, p] of points.entries()) {
@@ -702,7 +767,7 @@ class Learning {
         continue;
       }
       await new Promise((resolve) => setImmediate(resolve));
-      const result = house ? this.createModel(points.filter((o) => o !== p)).match(p.signals) : plain == null ? void 0 : plain.match(p.signals, p.id);
+      const result = house ? this.createModel(all.filter((o) => o !== p)).match(p.signals) : plain == null ? void 0 : plain.match(p.signals, p.id);
       const best = result == null ? void 0 : result.rooms[0];
       const estimate = best && result.estimate(best.room);
       if (estimate) {
@@ -982,19 +1047,20 @@ class Learning {
     } : void 0;
     this.openFloor = false;
     const withoutPoints = this.withoutPoints;
-    if (this.host.houseOptions().onlyPoints && points.length >= import_fingerprint.MIN_POINTS) {
+    const measured = points.filter((p) => !p.walk);
+    if (this.host.houseOptions().onlyPoints && measured.length >= import_fingerprint.MIN_POINTS) {
       return new import_fingerprint.FingerprintModel(points, [], false, floorOf);
     }
     this.modelReceivers = this.tracker.receiverIds.length;
-    if (!house || !rooms.length || !(points.length || withoutPoints)) {
+    if (!house || !rooms.length || !(measured.length || withoutPoints)) {
       return new import_fingerprint.FingerprintModel(points);
     }
-    const ids = new Set(points.flatMap((p) => Object.keys(p.signals)));
+    const ids = new Set(measured.flatMap((p) => Object.keys(p.signals)));
     if (withoutPoints) {
       this.tracker.receiverIds.forEach((id) => ids.add(id));
     }
     const known = new Set(rooms.map((r) => r.room.floor));
-    const learned = new Set(points.map((p) => {
+    const learned = new Set(measured.map((p) => {
       var _a2;
       return (_a2 = p.floor) != null ? _a2 : house.base;
     }));
@@ -1018,12 +1084,12 @@ class Learning {
       const [x, y] = (0, import_house_plan.clampIntoRoom)([place.x, place.y], room);
       return { id, place: { ...place, x, y } };
     });
-    walls || (walls = points.length < import_fingerprint.MIN_POINTS);
+    walls || (walls = measured.length < import_fingerprint.MIN_POINTS);
     const plan = walls ? house : { ...house, walls: [], openings: [], obstacles: [] };
     const model = new import_wall_model.WallModel(
       plan,
-      receivers.filter((r) => r.place || points.length),
-      points,
+      receivers.filter((r) => r.place || measured.length),
+      measured,
       this.host.houseOptions().levels,
       walls ? this.features : /* @__PURE__ */ new Map()
     );
@@ -1113,6 +1179,8 @@ class Learning {
     return {
       rev: this.revision,
       enabled: data.enabled,
+      useWalks: data.useWalks === true,
+      walkPlaces: this.walkPoints.length,
       usable: this.learned,
       needed: { points: import_fingerprint.MIN_POINTS, rooms: import_fingerprint.MIN_ROOMS, receivers: import_fingerprint.MIN_RECEIVERS },
       rooms: data.rooms.map((r) => ({ ...r, enumId: this.host.enumOf(r.id), floor: this.floorOf(r.id) })),
@@ -1181,7 +1249,7 @@ class Learning {
       trust: state.trust,
       ...positionOf(state.estimate),
       rooms: result && shares(result),
-      points: (_a = state.estimate) == null ? void 0 : _a.points.slice(0, 4).map((p) => p.point.id)
+      points: (_a = state.estimate) == null ? void 0 : _a.points.filter((p) => !p.point.walk).slice(0, 4).map((p) => p.point.id)
     };
   }
   setSession(msg) {
@@ -1306,6 +1374,7 @@ class Learning {
     this.data.pending = void 0;
     this.data.session = void 0;
     this.data.enabled = false;
+    this.data.useWalks = void 0;
     this.host.log.info(`All learned points deleted (${this.data.points.length})`);
     this.dropRooms([...this.data.rooms]);
   }
@@ -1774,6 +1843,7 @@ class Learning {
     };
     this.storedWalks.push(walk);
     this.host.saveWalk(walk);
+    this.walksChanged();
     this.host.log.debug(
       `Walk in ${room} with ${device}: ${count} reports in ${Math.round((end - start) / 1e3)} s`
     );
@@ -1783,6 +1853,7 @@ class Learning {
       return "invalid";
     }
     this.deleteWalks((w) => w.id === msg.id);
+    this.walksChanged();
     return void 0;
   }
   deleteWalks(which) {
@@ -1834,7 +1905,8 @@ class Learning {
     const count = (room) => points.filter((p) => p.room === room).length;
     const places = !this.host.houseOptions().onlyPoints;
     const checkable = (room) => count(room) > 1 || places && !!this.planRoomOf(room);
-    const plain = house ? void 0 : new import_fingerprint.FingerprintModel(points);
+    const all = [...points, ...this.walkPoints];
+    const plain = house ? void 0 : new import_fingerprint.FingerprintModel(all);
     const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
     const pairs = /* @__PURE__ */ new Map();
     const note = (a, b, kind) => {
@@ -1851,7 +1923,7 @@ class Learning {
       if (checkable(p.room) && i % every === 0) {
         if (house) {
           await new Promise((resolve) => setImmediate(resolve));
-          const others = points.filter((o) => o !== p);
+          const others = all.filter((o) => o !== p);
           match = this.createModel(others, walls, CHECK_CELL_SIZE).match(p.signals);
         } else {
           match = plain == null ? void 0 : plain.match(p.signals, p.id);
