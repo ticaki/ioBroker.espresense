@@ -118,6 +118,8 @@ export type additionalDevice = {
     convert: number;
     distanceConverted: number;
     convertFactor: number;
+    rssiHour: number;
+    rssiHourCount: number;
 } & device;
 
 export type settings = {

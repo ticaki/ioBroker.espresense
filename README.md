@@ -512,6 +512,12 @@ enrolled phones come from there.
    shared by many devices.
 4. Optional: room names. Without an entry the name of the panel is used. A room must not have the name of a real node.
 
+With the scanner on, the panels also send a BLE signal every 30 seconds (setting *Panels send a BLE signal
+themselves*, 0 = off; the panel firmware must support it). Nodes and panels hear it, a panel appears as
+`devices.node_<panel room>.<receiver>`. Panels also report the ESPresense nodes they hear (`devices.node_<node>.<panel room>`). For all links between receivers, also between nodes, the adapter writes once per
+hour `rssiHour` (dBm without receiver offset, mean of the middle half of the readings) and `rssiHourCount`; hours with
+fewer than 12 readings are skipped. Slow changes show e.g. humidity or moved furniture.
+
 To stop, switch off the scanner and save **before** you disable the connection or delete the instance, otherwise the panels
 go on scanning.
 
@@ -676,6 +682,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
 - (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
+- (ticaki) NSPanels can send a BLE signal themselves and report the nodes they hear, so all receivers measure each other: new states `devices.node_<sender>.<receiver>.rssiHour` and `rssiHourCount` per link
 - (ticaki) The tuning profile now covers nodes, NSPanels and the collecting interval of the adapter (with a profile the setting "MQTT handle interval" is only used for "Custom"); new instances start with "Balanced"
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation

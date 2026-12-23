@@ -126,7 +126,8 @@ class PanelBridge extends import_library.BaseClass {
         rssiWindowMs: positive((_d = tuning == null ? void 0 : tuning.windowMs) != null ? _d : config.panelsRssiWindowMs, import_panel_manager.defaultPanelOptions.rssiWindowMs),
         skipMs: tuning ? Math.max(tuning.skipMs, 1e3) : positive(config.panelsSkipMs, import_panel_manager.defaultPanelOptions.skipMs),
         skipDistance: positive((_e = tuning == null ? void 0 : tuning.distance) != null ? _e : config.panelsSkipDistance, import_panel_manager.defaultPanelOptions.skipDistance),
-        reportMs: (0, import_panel_manager.panelReportMs)(tuning == null ? void 0 : tuning.skipMs)
+        reportMs: (0, import_panel_manager.panelReportMs)(tuning == null ? void 0 : tuning.skipMs),
+        beaconS: (0, import_panel_manager.panelBeaconS)(config.panelsBeacon)
       },
       new import_ble_identify.DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
       Number.isFinite(lastEpoch) ? lastEpoch : 0,
@@ -311,6 +312,15 @@ class PanelBridge extends import_library.BaseClass {
   }
   isPanelRoom(room) {
     return this.manager.isPanelRoom(room);
+  }
+  /**
+   * Room of the panel that sends a beacon.
+   *
+   * @param id device id of the beacon
+   * @returns undefined if it is no beacon of a panel in use
+   */
+  beaconRoom(id) {
+    return this.manager.beaconRoom(id);
   }
   isScanning(room) {
     return this.manager.isScanning(room);

@@ -18,17 +18,22 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var panel_manager_exports = {};
 __export(panel_manager_exports, {
+  PANEL_BEACON_UUID: () => PANEL_BEACON_UUID,
   PANEL_PREFIX: () => PANEL_PREFIX,
   PanelManager: () => PanelManager,
   buildRuleMessages: () => buildRuleMessages,
   defaultPanelOptions: () => defaultPanelOptions,
   defaultPanelSettings: () => defaultPanelSettings,
+  panelBeaconKey: () => panelBeaconKey,
+  panelBeaconS: () => panelBeaconS,
   panelReportMs: () => panelReportMs
 });
 module.exports = __toCommonJS(panel_manager_exports);
 var import_ble_identify = require("./ble-identify");
 var import_rssi_filter = require("./rssi-filter");
 const PANEL_PREFIX = "nlui-ble";
+const PANEL_BEACON_UUID = "6e6c7569-2d62-6c65-2d70-616e656c7631";
+const PANEL_BEACON_ID = new RegExp(`^iBeacon:${PANEL_BEACON_UUID}-(\\d{1,5})-(\\d{1,5})$`);
 const PROTOCOL_VERSION = 1;
 const MAX_MESSAGE_BYTES = 1e3;
 const PANEL_TIMEOUT_MS = 15e4;
@@ -41,6 +46,7 @@ const PUSH_RECENT_MS = 15 * 6e4;
 const REPEAT_MS = 3e4;
 const UNKNOWN_TTL_S = 3600;
 const MIN_REPORT_MS = 1e3;
+const RECEIVER_REPORT_MS = 2e4;
 const CLOSE_ON_DBM = -40;
 const CLOSE_OFF_DBM = -50;
 const ADDRESS_SILENT_MS = 15e3;
@@ -60,10 +66,26 @@ const defaultPanelOptions = {
   rssiWindowMs: 15e3,
   skipMs: 5e3,
   skipDistance: 0.5,
-  reportMs: 1e3
+  reportMs: 1e3,
+  beaconS: 30
 };
 function panelReportMs(skipMs) {
   return skipMs === void 0 ? defaultPanelOptions.reportMs : Math.min(Math.max(skipMs, 500), 1e4);
+}
+function panelBeaconS(value) {
+  const seconds = typeof value === "number" || typeof value === "string" && value.trim() ? Number(value) : NaN;
+  if (!Number.isFinite(seconds)) {
+    return defaultPanelOptions.beaconS;
+  }
+  return seconds === 0 ? 0 : Math.min(Math.max(Math.round(seconds), 2), 3600);
+}
+function panelBeaconKey(id) {
+  const match = PANEL_BEACON_ID.exec(id);
+  if (!match) {
+    return void 0;
+  }
+  const [major, minor] = [Number(match[1]), Number(match[2])];
+  return major > 65535 || minor > 65535 ? void 0 : major.toString(16).padStart(4, "0") + minor.toString(16).padStart(4, "0");
 }
 class Panel {
   constructor(mac) {
@@ -266,7 +288,8 @@ class PanelManager {
       lwt: text(message.lwt),
       fw: text(message.fw),
       boot: num(message.boot),
-      slots: num(message.slots)
+      slots: num(message.slots),
+      adv: message.adv === 1
     };
     const before = panel.info;
     panel.info = info;
@@ -281,7 +304,7 @@ class PanelManager {
     if (!retained) {
       this.alive(panel);
     }
-    if (!before) {
+    if (!before || before.adv !== info.adv) {
       this.sendCfg(panel);
     }
   }
@@ -542,7 +565,8 @@ class PanelManager {
         quiet: this.boosted ? this.reportMs : Math.max(3e3, this.reportMs),
         minrssi: -95,
         hits: 2,
-        forget: 150
+        forget: 150,
+        ...panel.info.adv ? { adv: this.options.beaconS } : {}
       }),
       retain && !this.boosted
     );
@@ -632,12 +656,41 @@ class PanelManager {
     return !!this.search && this.now() < this.search.until;
   }
   identity(address) {
-    return address.identify(this.directory, this.options.refRssi);
+    const identity = address.identify(this.directory, this.options.refRssi);
+    const beacon = identity && address.candidateId((id) => panelBeaconKey(id) !== void 0);
+    return beacon ? { ...identity, id: beacon, source: beacon, name: void 0, ambiguous: false, secret: false } : identity;
+  }
+  /**
+   * Room of the panel that sends a beacon.
+   *
+   * @param id device id of the beacon
+   * @returns undefined if it is no beacon of a panel in use
+   */
+  beaconRoom(id) {
+    var _a;
+    const key = panelBeaconKey(id);
+    return key === void 0 ? void 0 : (_a = [...this.panels.values()].find((p) => !p.rejected && p.room !== void 0 && p.mac.endsWith(key))) == null ? void 0 : _a.room;
+  }
+  /**
+   * Receivers hear each other: a node (it names its own beacon `node:<name>` in its settings) or the beacon of a panel.
+   *
+   * @param id device id
+   * @returns undefined for an ordinary device, else whether the sender is a receiver in use
+   */
+  receiver(id) {
+    if (id.startsWith("node:")) {
+      return true;
+    }
+    return panelBeaconKey(id) === void 0 ? void 0 : this.beaconRoom(id) !== void 0;
   }
   wanted(address) {
     const identity = this.identity(address);
     if (!identity) {
       return 0;
+    }
+    const receiver = this.receiver(identity.id);
+    if (receiver !== void 0) {
+      return receiver ? 1 : 0;
     }
     return this.options.selected.has(identity.id) && !identity.secret || this.searching() ? 1 : 0;
   }
@@ -649,7 +702,7 @@ class PanelManager {
     let ttl = 0;
     if (!identity) {
       ttl = UNKNOWN_TTL_S;
-    } else if (wanted && !this.options.selected.has(identity.id) && this.search) {
+    } else if (wanted && !this.options.selected.has(identity.id) && this.receiver(identity.id) === void 0 && this.search) {
       ttl = Math.max(1, Math.ceil((this.search.until - this.now()) / 1e3));
     }
     this.host.log.debug(
@@ -721,7 +774,7 @@ class PanelManager {
     this.sync();
   }
   onRssi(panel, message) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const epoch = num(message.e);
     if (epoch === void 0 || !Array.isArray(message.d)) {
       return;
@@ -755,9 +808,10 @@ class PanelManager {
       }
       const identity = this.identity(address);
       this.noteHit(panel, address, median, now - age);
-      if (identity && !identity.secret && this.options.selected.has(identity.id)) {
+      const report = identity && ((_c = this.receiver(identity.id)) != null ? _c : !identity.secret && this.options.selected.has(identity.id));
+      if (identity && report) {
         this.feed(panel, address, identity, { t: now - age, rssi: median, n: Math.min(n, 1e3) }, reportMs);
-      } else if (mayAnswer && !this.wanted(address) && now - ((_c = entry.sentAt) != null ? _c : -Infinity) >= REPEAT_MS) {
+      } else if (mayAnswer && !this.wanted(address) && now - ((_d = entry.sentAt) != null ? _d : -Infinity) >= REPEAT_MS) {
         rules.push(this.rule(panel, address, entry));
       }
     }
@@ -765,6 +819,7 @@ class PanelManager {
   }
   /** Send changed decisions without being asked. */
   sync() {
+    var _a, _b;
     if (!this.options.scanner || !this.connected) {
       return;
     }
@@ -780,7 +835,8 @@ class PanelManager {
           continue;
         }
         const wanted = this.wanted(address);
-        if (wanted ? entry.sent !== 1 && now - entry.last < PUSH_RECENT_MS : entry.sent === 1) {
+        const recent = now - entry.last < PUSH_RECENT_MS || this.receiver((_b = (_a = this.identity(address)) == null ? void 0 : _a.id) != null ? _b : "") !== void 0;
+        if (wanted ? entry.sent !== 1 && recent : entry.sent === 1) {
           rules.push(this.rule(panel, address, entry));
         }
       }
@@ -841,12 +897,13 @@ class PanelManager {
     const toDistance = (rssi2) => (0, import_rssi_filter.rssiToDistance)(identity.rssi1m, rssi2 + rxOffset, absorption);
     const raw = series.filter.value;
     const distance = toDistance(raw);
-    if (now - series.lastEmit < this.options.skipMs && Math.abs(distance - series.lastDistance) < this.options.skipDistance) {
+    const fixed = this.receiver(id) !== void 0;
+    if (fixed ? now - series.lastEmit < RECEIVER_REPORT_MS : now - series.lastEmit < this.options.skipMs && Math.abs(distance - series.lastDistance) < this.options.skipDistance) {
       return;
     }
     const rssi = raw + rxOffset;
     series.close = series.close ? rssi >= CLOSE_OFF_DBM : rssi > CLOSE_ON_DBM;
-    const outOfRange = maxDistance > 0 && distance > maxDistance;
+    const outOfRange = !fixed && maxDistance > 0 && distance > maxDistance;
     this.host.log.debug(
       `Panel ${panel.room}: ${id} ${distance.toFixed(2)} m${outOfRange ? ` > max_distance ${maxDistance}, not reported` : ""} (address ${series.address.key}, ${series.n} packets, median ${series.filter.median} smoothed ${raw.toFixed(1)} offset ${rxOffset} dB, rssi@1m ${identity.rssi1m} from ${identity.rssi1mSource}, absorption ${absorption})`
     );
@@ -968,6 +1025,9 @@ class PanelManager {
       return;
     }
     const identity = this.identity(address);
+    if (identity && this.receiver(identity.id) !== void 0) {
+      return;
+    }
     if (!identity) {
       if (this.unknownHits.size < MAX_ADDRESSES) {
         this.unknownHits.add(address.key);
@@ -1118,11 +1178,14 @@ class PanelManager {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  PANEL_BEACON_UUID,
   PANEL_PREFIX,
   PanelManager,
   buildRuleMessages,
   defaultPanelOptions,
   defaultPanelSettings,
+  panelBeaconKey,
+  panelBeaconS,
   panelReportMs
 });
 //# sourceMappingURL=panel-manager.js.map

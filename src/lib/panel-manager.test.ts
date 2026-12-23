@@ -4,7 +4,10 @@ import { DeviceDirectory } from './ble-identify';
 import {
     buildRuleMessages,
     defaultPanelOptions,
+    panelBeaconKey,
+    panelBeaconS,
     panelReportMs,
+    PANEL_BEACON_UUID,
     PanelManager,
     type PanelHost,
     type PanelOptions,
@@ -855,5 +858,142 @@ describe('panel-manager: walk', () => {
         w.drop = () => false;
         await w.run(20);
         expect(w.panels[0].cfgs.at(-1)).to.include({ iv: 2000 });
+    });
+});
+
+describe('panel-manager: beacons of the panels', () => {
+    // beacon of a panel as it is sent over the air
+    const beacon = (mac: string): string =>
+        ad(0x01, '1a') + ad(0xff, `4c000215${PANEL_BEACON_UUID.replace(/-/g, '')}${mac.slice(4)}c5`);
+    const beaconId = (mac: string): string =>
+        `iBeacon:${PANEL_BEACON_UUID}-${parseInt(mac.slice(4, 8), 16)}-${parseInt(mac.slice(8), 16)}`;
+    const KNOWN = 'c00000000003' + '1';
+    const FOREIGN = 'c00000000004' + '1';
+
+    // like a panel with a firmware that can send: info announces adv
+    const flash = (w: World, i: number): void => {
+        const p = w.panels[i];
+        p.sendInfo = () =>
+            p.send(
+                'info',
+                { v: 1, mac: p.mac, name: p.name, lwt: p.lwt, boot: p.bootTime, adv: 1, badr: `${p.mac}0` },
+                true,
+            );
+        p.sendInfo();
+    };
+
+    it('the id of a beacon gives the end of the MAC', () => {
+        const id = `iBeacon:${PANEL_BEACON_UUID}-25940-47952`;
+        expect(panelBeaconKey(id)).to.equal('6554bb50');
+        expect(beaconId('a0b76554bb50')).to.equal(id);
+        expect(panelBeaconKey(IBEACON_ID)).to.equal(undefined);
+        expect(panelBeaconKey(`iBeacon:${PANEL_BEACON_UUID}-70000-1`)).to.equal(undefined);
+    });
+
+    it('interval of the setting', () => {
+        for (const [value, seconds] of [
+            [undefined, 30],
+            [null, 30],
+            ['', 30],
+            ['x', 30],
+            [0, 0],
+            ['0', 0],
+            [1, 2],
+            [45, 45],
+            [99_999, 3600],
+        ]) {
+            expect(panelBeaconS(value), String(value)).to.equal(seconds);
+        }
+    });
+
+    it('adv only in the cfg of panels that can send', async () => {
+        const w = await world();
+        await w.run(2);
+        expect(w.panels[0].cfg).to.not.have.property('adv');
+        const before = w.panels[0].cfgs.length;
+        w.panels[0].sendInfo();
+        expect(w.panels[0].cfgs.length).to.equal(before);
+        // flashed: cfg is sent again with the interval
+        flash(w, 0);
+        expect(w.panels[0].cfgs.length).to.equal(before + 1);
+        expect(w.panels[0].cfg.adv).to.equal(30);
+        flash(w, 0);
+        expect(w.panels[0].cfgs.length).to.equal(before + 1);
+
+        const off = await world({ beaconS: 0 });
+        flash(off, 0);
+        expect(off.panels[0].cfg.adv).to.equal(0);
+    });
+
+    it('a beacon of a known panel is reported without being selected, a foreign one is not', async () => {
+        const w = await world({}, 2);
+        w.air = () => {
+            w.panels[0].advertise(KNOWN, -60, beacon(MACS[1]));
+            w.panels[0].advertise(FOREIGN, -60, beacon('ffffffffffff'));
+        };
+        await w.run(20);
+        expect(w.manager.beaconRoom(beaconId(MACS[1]))).to.equal('Raum2');
+        expect(w.manager.beaconRoom(beaconId('ffffffffffff'))).to.equal(undefined);
+        expect(w.rules()).to.deep.include([KNOWN, 1, 0]);
+        expect(w.rules()).to.deep.include([FOREIGN, 0, 0]);
+        expect(w.devices().length).to.be.greaterThan(0);
+        expect(w.devices().every(d => d.topic === `espresense/devices/${beaconId(MACS[1])}/Raum1`)).to.equal(true);
+        expect(w.calibration.length).to.be.greaterThan(0);
+        expect(w.calibration.every(c => c[0] === beaconId(MACS[1]) && c[1] === 'Raum1')).to.equal(true);
+    });
+
+    it('the decision follows as soon as the sending panel has its room', async () => {
+        const w = new World(2);
+        w.panels[0].online();
+        await w.startAdapter({ scanner: true });
+        w.air = () => w.panels[0].advertise(KNOWN, -60, beacon(MACS[1]));
+        // longer than decisions are pushed for ordinary addresses
+        await w.run(20 * 60);
+        expect(w.panels[0].action(KNOWN)).to.equal(0);
+        w.panels[1].online();
+        await w.settle();
+        await w.run(5);
+        expect(w.panels[0].action(KNOWN)).to.equal(1);
+        expect(w.devices().length).to.be.greaterThan(0);
+    });
+
+    it('a node heard by a panel is reported as that node, at a low rate', async () => {
+        const w = await world();
+        const NODE = 'c00000000005' + '0';
+        // every node publishes the alias of its own beacon in its settings
+        w.directory.set('iBeacon:e5ca1ade-f007-ba11-0000-000000000000-176-11977', { id: 'node:test1', name: 'test1' });
+        await w.run(2);
+        expect(w.manager.startSearch(30)).to.equal(undefined);
+        w.air = () =>
+            w.panels[0].advertise(
+                NODE,
+                -70,
+                ad(0x01, '04') + ad(0xff, '4c000215e5ca1adef007ba1100000000000000000' + '0b02ec9c5'),
+            );
+        await w.run(100);
+        expect(w.rules()).to.deep.include([NODE, 1, 0]);
+        const reports = w.devices();
+        expect(reports.every(d => d.topic === 'espresense/devices/node:test1/Raum1')).to.equal(true);
+        // the node does not move: far fewer reports than readings
+        expect(reports.length).to.be.within(3, 6);
+        expect(w.calibration.filter(c => c[0] === 'node:test1').length).to.be.greaterThan(20);
+        expect(w.manager.searchResult.hits).to.deep.equal([]);
+    });
+
+    it('beacons are no result of the device search', async () => {
+        const w = await world({}, 2);
+        await w.run(2);
+        expect(w.manager.startSearch(30)).to.equal(undefined);
+        w.air = () => {
+            w.panels[0].advertise(KNOWN, -60, beacon(MACS[1]));
+            w.panels[0].advertise(FOREIGN, -60, beacon('ffffffffffff'));
+            w.panels[0].advertise(TV, -60, name('TV'));
+        };
+        await w.run(10);
+        const result = w.manager.searchResult;
+        expect(result.hits.map(h => h.id)).to.deep.equal(['name:tv']);
+        expect(result.unknown).to.equal(0);
+        expect(w.rules()).to.deep.include([KNOWN, 1, 0]);
+        expect(w.rules()).to.deep.include([FOREIGN, 0, 0]);
     });
 });

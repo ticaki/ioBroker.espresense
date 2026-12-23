@@ -563,6 +563,16 @@ export class BleAddress {
     }
 
     /**
+     * One of the ids found in the packets of this address.
+     *
+     * @param match the wanted id
+     * @returns the id, undefined if none matches
+     */
+    candidateId(match: (id: string) => boolean): string | undefined {
+        return this.candidates.find(c => match(c.id))?.id;
+    }
+
+    /**
      * The device behind this address.
      *
      * @param directory known devices

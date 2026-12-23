@@ -421,6 +421,16 @@ class BleAddress {
     return true;
   }
   /**
+   * One of the ids found in the packets of this address.
+   *
+   * @param match the wanted id
+   * @returns the id, undefined if none matches
+   */
+  candidateId(match) {
+    var _a;
+    return (_a = this.candidates.find((c) => match(c.id))) == null ? void 0 : _a.id;
+  }
+  /**
    * The device behind this address.
    *
    * @param directory known devices

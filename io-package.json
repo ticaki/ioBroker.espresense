@@ -200,6 +200,7 @@
     "panelsTls": true,
     "panelsVerifyTls": true,
     "panelsScanner": false,
+    "panelsBeacon": 30,
     "panels": [],
     "panelsKnownMacs": "",
     "panelsIrks": "",

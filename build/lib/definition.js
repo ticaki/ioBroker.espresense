@@ -1589,6 +1589,33 @@ const statesObjects = {
       },
       native: {}
     },
+    rssiHour: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.rssiHour",
+        type: "number",
+        role: "value",
+        unit: "dBm",
+        read: true,
+        write: false
+      },
+      // written once per hour
+      native: { noReset: true }
+    },
+    rssiHourCount: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.rssiHourCount",
+        type: "number",
+        role: "value",
+        read: true,
+        write: false
+      },
+      // written once per hour
+      native: { noReset: true }
+    },
     rssiVar: {
       _id: "",
       type: "state",

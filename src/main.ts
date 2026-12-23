@@ -22,7 +22,8 @@ import { defaultPresenceOptions, Presence } from './lib/presence.js';
 import { maskIrk } from './lib/ble-identify.js';
 import { fetchPanelAccess } from './lib/panel-access.js';
 import { PanelBridge, roomId } from './lib/panel-bridge.js';
-import type { PanelValue } from './lib/panel-manager.js';
+import { panelBeaconKey, type PanelValue } from './lib/panel-manager.js';
+import { LinkStats, type LinkHour } from './lib/link-stats.js';
 import { Calibrations, type CalibrationError } from './lib/calibration.js';
 import { Learning, parseLearnData, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
 import type { LearnedRoomState } from './lib/learned-room.js';
@@ -113,6 +114,8 @@ export class Espresense extends utils.Adapter {
     private roomInterval: ioBroker.Interval | undefined = undefined;
     /** NSPanels as BLE receivers, only if the panel connection is enabled */
     private panels: PanelBridge | undefined;
+    /** hourly signal level between the receivers */
+    private readonly linkStats = new LinkStats();
 
     public constructor(options: Partial<utils.AdapterOptions> = {}) {
         super({
@@ -349,6 +352,9 @@ export class Espresense extends utils.Adapter {
         // re-evaluate rooms regularly so devices that stopped reporting become not_home
         this.roomInterval = this.setInterval(() => {
             this.checkReceivers();
+            for (const hour of this.linkStats.take(Date.now())) {
+                this.writeLinkHour(hour).catch(e => this.log.warn(`Link ${hour.sender} ${hour.receiver}: ${e}`));
+            }
             for (const device of Object.keys(this.roomAssignments)) {
                 this.updateRoom(device).catch(e => this.log.warn(`Room update ${device} failed: ${e}`));
             }
@@ -925,12 +931,16 @@ export class Espresense extends utils.Adapter {
         }
         const device = this.library.cleandp(key, false, true);
         this.calibrations.add(device, room, rssi, 1, message['rssi@1m']);
-        const selected = this.config.selectedDevices ?? [];
-        if (key.startsWith('node:') || (selected.length && !selected.some(d => d.id === key))) {
-            return;
-        }
         const offset = this.library.readdb(`rooms.${room}.rx_offset_rssi`)?.val;
         const raw = typeof rawRssi === 'number' ? rawRssi : rssi - (typeof offset === 'number' ? offset : 0);
+        if (key.startsWith('node:')) {
+            this.linkStats.add(device, room, raw, Date.now());
+            return;
+        }
+        const selected = this.config.selectedDevices ?? [];
+        if (selected.length && !selected.some(d => d.id === key)) {
+            return;
+        }
         if (raw < 20 && raw >= -127) {
             this.learning.add(device, room, { rssi: raw, n: 1, t: Date.now() }, true);
         }
@@ -1025,6 +1035,19 @@ export class Espresense extends utils.Adapter {
         if (!topic || message == undefined || this.unload) {
             return;
         }
+        // the beacon of a panel is that panel as a sender, like a node heard by another node
+        const parts = topic.split('/');
+        if (parts.length === 4 && parts[1] === 'devices' && panelBeaconKey(parts[2]) !== undefined) {
+            const room = this.panels?.beaconRoom(parts[2]);
+            if (!room || typeof message !== 'object' || message === null) {
+                this.log.debug(`Ignoring beacon of an unknown panel on ${topic}`);
+                return;
+            }
+            const id = `node:${room}`;
+            message = { ...message, id, name: this.namedDevices[id] || room };
+            parts[2] = id;
+            topic = parts.join('/');
+        }
         if (delayed && !fromPanel) {
             this.panels?.onNodeMessage(topic, message);
         }
@@ -1040,7 +1063,6 @@ export class Espresense extends utils.Adapter {
             maskIrk(`${topic}: ${typeof message} - ${typeof message == 'object' ? JSON.stringify(message) : message}`),
         );
 
-        const parts = topic.split('/');
         parts.shift();
         if (parts[0] !== 'rooms' && parts[0] !== 'settings' && parts[0] !== 'devices') {
             return;
@@ -1343,9 +1365,47 @@ export class Espresense extends utils.Adapter {
      * @param value the value
      */
     onPanelValue(device: string, room: string, value: PanelValue): void {
-        const id = this.library.cleandp(device, false, true);
+        // a receiver heard by a panel (a node, or the beacon of a panel) counts like a node heard by a node:
+        // nothing to learn from it
+        const beacon = panelBeaconKey(device) !== undefined;
+        const sender = beacon ? this.panels?.beaconRoom(device) : undefined;
+        if (beacon && !sender) {
+            return;
+        }
+        const id = this.library.cleandp(sender ? `node:${sender}` : device, false, true);
         this.calibrations.add(id, room, value.rssi, value.n, value.rssi1m);
-        this.learning.add(id, room, { rssi: value.raw, n: value.n, t: value.t }, false);
+        if (beacon || device.startsWith('node:')) {
+            this.linkStats.add(id, room, value.raw, value.t);
+        } else {
+            this.learning.add(id, room, { rssi: value.raw, n: value.n, t: value.t }, false);
+        }
+    }
+
+    /**
+     * Signal level of a link in a past hour. Written every hour, also if the value did not change.
+     *
+     * @param hour the values
+     */
+    private async writeLinkHour(hour: LinkHour): Promise<void> {
+        const channel = `devices.${hour.sender}.${hour.receiver}`;
+        if (!this.library.readdb(channel)) {
+            return;
+        }
+        for (const [state, val] of [
+            ['rssiHour', hour.rssi],
+            ['rssiHourCount', hour.n],
+        ] as const) {
+            const id = `${channel}.${state}`;
+            const unchanged = this.library.readdb(id)?.val === val;
+            await this.library.writedp(
+                id,
+                val,
+                this.library.cloneGenericObject(statesObjects.devices[state]) as ioBroker.StateObject,
+            );
+            if (unchanged) {
+                await this.setState(id, { val, ack: true });
+            }
+        }
     }
 
     /**

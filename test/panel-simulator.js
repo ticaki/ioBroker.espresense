@@ -7,11 +7,13 @@
  */
 class PanelSimulator {
     /**
-     * @param {{mac: string, name?: string, lwt?: string, now: () => number, send: (topic: string, payload: string, retain: boolean) => void}} options
+     * @param {{mac: string, name?: string, adv?: boolean, lwt?: string, now: () => number, send: (topic: string, payload: string, retain: boolean) => void}} options
      */
     constructor(options) {
         this.mac = options.mac;
         this.name = options.name ?? 'Tasmota';
+        /** the firmware can send its own beacon */
+        this.adv = !!options.adv;
         this.lwt = options.lwt ?? `sim/${options.mac}/tele/LWT`;
         this.now = options.now;
         this.transport = options.send;
@@ -46,7 +48,18 @@ class PanelSimulator {
     sendInfo() {
         this.send(
             'info',
-            { v: 1, mac: this.mac, ip: '10.0.0.1', name: this.name, lwt: this.lwt, fw: '15.2.0', drv: 1, boot: this.bootTime, slots: 512 },
+            {
+                v: 1,
+                mac: this.mac,
+                ip: '10.0.0.1',
+                name: this.name,
+                lwt: this.lwt,
+                fw: '15.2.0',
+                drv: 1,
+                boot: this.bootTime,
+                slots: 512,
+                ...(this.adv ? { adv: 1 } : {}),
+            },
             true,
         );
     }

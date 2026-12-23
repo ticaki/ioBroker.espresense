@@ -42,6 +42,8 @@ var import_presence = require("./lib/presence.js");
 var import_ble_identify = require("./lib/ble-identify.js");
 var import_panel_access = require("./lib/panel-access.js");
 var import_panel_bridge = require("./lib/panel-bridge.js");
+var import_panel_manager = require("./lib/panel-manager.js");
+var import_link_stats = require("./lib/link-stats.js");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
 var import_walks = require("./lib/walks.js");
@@ -117,6 +119,8 @@ class Espresense extends utils.Adapter {
   roomInterval = void 0;
   /** NSPanels as BLE receivers, only if the panel connection is enabled */
   panels;
+  /** hourly signal level between the receivers */
+  linkStats = new import_link_stats.LinkStats();
   constructor(options = {}) {
     super({
       ...options,
@@ -321,6 +325,9 @@ class Espresense extends utils.Adapter {
     this.doDelayedMessage();
     this.roomInterval = this.setInterval(() => {
       this.checkReceivers();
+      for (const hour of this.linkStats.take(Date.now())) {
+        this.writeLinkHour(hour).catch((e) => this.log.warn(`Link ${hour.sender} ${hour.receiver}: ${e}`));
+      }
       for (const device of Object.keys(this.roomAssignments)) {
         this.updateRoom(device).catch((e) => this.log.warn(`Room update ${device} failed: ${e}`));
       }
@@ -862,12 +869,16 @@ class Espresense extends utils.Adapter {
     }
     const device = this.library.cleandp(key, false, true);
     this.calibrations.add(device, room, rssi, 1, message["rssi@1m"]);
-    const selected = (_a = this.config.selectedDevices) != null ? _a : [];
-    if (key.startsWith("node:") || selected.length && !selected.some((d) => d.id === key)) {
+    const offset = (_a = this.library.readdb(`rooms.${room}.rx_offset_rssi`)) == null ? void 0 : _a.val;
+    const raw = typeof rawRssi === "number" ? rawRssi : rssi - (typeof offset === "number" ? offset : 0);
+    if (key.startsWith("node:")) {
+      this.linkStats.add(device, room, raw, Date.now());
       return;
     }
-    const offset = (_b = this.library.readdb(`rooms.${room}.rx_offset_rssi`)) == null ? void 0 : _b.val;
-    const raw = typeof rawRssi === "number" ? rawRssi : rssi - (typeof offset === "number" ? offset : 0);
+    const selected = (_b = this.config.selectedDevices) != null ? _b : [];
+    if (selected.length && !selected.some((d) => d.id === key)) {
+      return;
+    }
     if (raw < 20 && raw >= -127) {
       this.learning.add(device, room, { rssi: raw, n: 1, t: Date.now() }, true);
     }
@@ -954,12 +965,24 @@ class Espresense extends utils.Adapter {
    * @param fromPanel created by the adapter from the data of a panel
    */
   async handleMessage(topic, message, delayed = true, fromPanel = false) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g;
     if (!topic || message == void 0 || this.unload) {
       return;
     }
+    const parts = topic.split("/");
+    if (parts.length === 4 && parts[1] === "devices" && (0, import_panel_manager.panelBeaconKey)(parts[2]) !== void 0) {
+      const room = (_a = this.panels) == null ? void 0 : _a.beaconRoom(parts[2]);
+      if (!room || typeof message !== "object" || message === null) {
+        this.log.debug(`Ignoring beacon of an unknown panel on ${topic}`);
+        return;
+      }
+      const id = `node:${room}`;
+      message = { ...message, id, name: this.namedDevices[id] || room };
+      parts[2] = id;
+      topic = parts.join("/");
+    }
     if (delayed && !fromPanel) {
-      (_a = this.panels) == null ? void 0 : _a.onNodeMessage(topic, message);
+      (_b = this.panels) == null ? void 0 : _b.onNodeMessage(topic, message);
     }
     if (delayed) {
       this.noteSignals(topic, message, fromPanel);
@@ -971,7 +994,6 @@ class Espresense extends utils.Adapter {
     this.log.debug(
       (0, import_ble_identify.maskIrk)(`${topic}: ${typeof message} - ${typeof message == "object" ? JSON.stringify(message) : message}`)
     );
-    const parts = topic.split("/");
     parts.shift();
     if (parts[0] !== "rooms" && parts[0] !== "settings" && parts[0] !== "devices") {
       return;
@@ -1075,7 +1097,7 @@ class Espresense extends utils.Adapter {
           }
           const data = {};
           const t = parts.join(".");
-          const numbered = /^(input|output|led|ds18b20_temperature)_(\d+)$/.exec((_b = parts[0]) != null ? _b : "");
+          const numbered = /^(input|output|led|ds18b20_temperature)_(\d+)$/.exec((_c = parts[0]) != null ? _c : "");
           if (numbered && parts.length === 1 && device !== "*") {
             const defKey = numbered[1] === "led" ? "led_1" : numbered[1];
             try {
@@ -1092,7 +1114,7 @@ class Espresense extends utils.Adapter {
           }
           data[t] = message;
           try {
-            if (!((_c = this.panels) == null ? void 0 : _c.isPanelRoom(device))) {
+            if (!((_d = this.panels) == null ? void 0 : _d.isPanelRoom(device))) {
               data.restart = false;
             }
             await this.library.writeFromJson(path, typ, import_definition.statesObjects, data);
@@ -1111,7 +1133,7 @@ class Espresense extends utils.Adapter {
             if (message.id) {
               this.settingsKeyByAlias[message.id] = rawDevice;
             }
-            message.rssi_at_1m = (_d = message["rssi@1m"]) != null ? _d : null;
+            message.rssi_at_1m = (_e = message["rssi@1m"]) != null ? _e : null;
             delete message["rssi@1m"];
           }
           data[parts.join(".")] = message;
@@ -1173,7 +1195,7 @@ class Espresense extends utils.Adapter {
         );
         if (!rawDevice.startsWith("node:")) {
           if (typeof message.distanceConverted === "number" && message.distanceConverted >= 0) {
-            ((_f = (_e = this.roomReadings)[device]) != null ? _f : _e[device] = {})[subDevice] = {
+            ((_g = (_f = this.roomReadings)[device]) != null ? _g : _f[device] = {})[subDevice] = {
               distance: message.distanceConverted,
               ts: Date.now()
             };
@@ -1243,9 +1265,46 @@ class Espresense extends utils.Adapter {
    * @param value the value
    */
   onPanelValue(device, room, value) {
-    const id = this.library.cleandp(device, false, true);
+    var _a;
+    const beacon = (0, import_panel_manager.panelBeaconKey)(device) !== void 0;
+    const sender = beacon ? (_a = this.panels) == null ? void 0 : _a.beaconRoom(device) : void 0;
+    if (beacon && !sender) {
+      return;
+    }
+    const id = this.library.cleandp(sender ? `node:${sender}` : device, false, true);
     this.calibrations.add(id, room, value.rssi, value.n, value.rssi1m);
-    this.learning.add(id, room, { rssi: value.raw, n: value.n, t: value.t }, false);
+    if (beacon || device.startsWith("node:")) {
+      this.linkStats.add(id, room, value.raw, value.t);
+    } else {
+      this.learning.add(id, room, { rssi: value.raw, n: value.n, t: value.t }, false);
+    }
+  }
+  /**
+   * Signal level of a link in a past hour. Written every hour, also if the value did not change.
+   *
+   * @param hour the values
+   */
+  async writeLinkHour(hour) {
+    var _a;
+    const channel = `devices.${hour.sender}.${hour.receiver}`;
+    if (!this.library.readdb(channel)) {
+      return;
+    }
+    for (const [state, val] of [
+      ["rssiHour", hour.rssi],
+      ["rssiHourCount", hour.n]
+    ]) {
+      const id = `${channel}.${state}`;
+      const unchanged = ((_a = this.library.readdb(id)) == null ? void 0 : _a.val) === val;
+      await this.library.writedp(
+        id,
+        val,
+        this.library.cloneGenericObject(import_definition.statesObjects.devices[state])
+      );
+      if (unchanged) {
+        await this.setState(id, { val, ack: true });
+      }
+    }
   }
   /**
    * Re-evaluate the room of a device (with hysteresis) and write device/room states on change.

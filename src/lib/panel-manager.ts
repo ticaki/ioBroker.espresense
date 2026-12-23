@@ -9,6 +9,9 @@ import { BleAddress, maskIrk, type DeviceDirectory, type Identity } from './ble-
 import { RssiFilter, rssiToDistance } from './rssi-filter';
 
 export const PANEL_PREFIX = 'nlui-ble';
+/** iBeacon the panels send themselves: the same UUID for all, major and minor are the end of their MAC */
+export const PANEL_BEACON_UUID = '6e6c7569-2d62-6c65-2d70-616e656c7631';
+const PANEL_BEACON_ID = new RegExp(`^iBeacon:${PANEL_BEACON_UUID}-(\\d{1,5})-(\\d{1,5})$`);
 const PROTOCOL_VERSION = 1;
 /** Upper limit of a message to a panel in bytes */
 const MAX_MESSAGE_BYTES = 1000;
@@ -29,6 +32,8 @@ const PUSH_RECENT_MS = 15 * 60_000;
 const REPEAT_MS = 30_000;
 const UNKNOWN_TTL_S = 3600;
 const MIN_REPORT_MS = 1000;
+/** A receiver heard by a panel does not move: its level is written at most this often, every reading still counts */
+const RECEIVER_REPORT_MS = 20_000;
 const CLOSE_ON_DBM = -40;
 const CLOSE_OFF_DBM = -50;
 /** Of two addresses with the same id the newer one counts, unless it is silent for this long */
@@ -65,6 +70,8 @@ export type PanelOptions = {
     skipDistance: number;
     /** how often a panel reports (ms): one message with all devices */
     reportMs: number;
+    /** interval in which the panels send their own beacon (s), 0 = off */
+    beaconS: number;
 };
 
 export const defaultPanelOptions: PanelOptions = {
@@ -75,6 +82,7 @@ export const defaultPanelOptions: PanelOptions = {
     skipMs: 5000,
     skipDistance: 0.5,
     reportMs: 1000,
+    beaconS: 30,
 };
 
 /**
@@ -85,6 +93,37 @@ export const defaultPanelOptions: PanelOptions = {
  */
 export function panelReportMs(skipMs: number | undefined): number {
     return skipMs === undefined ? defaultPanelOptions.reportMs : Math.min(Math.max(skipMs, 500), 10_000);
+}
+
+/**
+ * Beacon interval of the panels, in the range they accept.
+ *
+ * @param value the setting
+ * @returns interval in s, 0 = off
+ */
+export function panelBeaconS(value: unknown): number {
+    const seconds = typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : NaN;
+    if (!Number.isFinite(seconds)) {
+        return defaultPanelOptions.beaconS;
+    }
+    return seconds === 0 ? 0 : Math.min(Math.max(Math.round(seconds), 2), 3600);
+}
+
+/**
+ * The panel a beacon belongs to.
+ *
+ * @param id a device id
+ * @returns the last 8 hex characters of the MAC of the panel, undefined if it is no panel beacon
+ */
+export function panelBeaconKey(id: string): string | undefined {
+    const match = PANEL_BEACON_ID.exec(id);
+    if (!match) {
+        return undefined;
+    }
+    const [major, minor] = [Number(match[1]), Number(match[2])];
+    return major > 0xffff || minor > 0xffff
+        ? undefined
+        : major.toString(16).padStart(4, '0') + minor.toString(16).padStart(4, '0');
 }
 
 /** Values shown below panels.<mac> */
@@ -129,7 +168,16 @@ export type PanelValue = {
     rssi1m: number;
 };
 
-type PanelInfo = { name: string; ip: string; lwt: string; fw: string; boot?: number; slots?: number };
+type PanelInfo = {
+    name: string;
+    ip: string;
+    lwt: string;
+    fw: string;
+    boot?: number;
+    slots?: number;
+    /** the panel can send its own beacon */
+    adv: boolean;
+};
 
 type Series = {
     filter: RssiFilter;
@@ -409,6 +457,7 @@ export class PanelManager {
             fw: text(message.fw),
             boot: num(message.boot),
             slots: num(message.slots),
+            adv: message.adv === 1,
         };
         const before = panel.info;
         panel.info = info;
@@ -423,7 +472,8 @@ export class PanelManager {
         if (!retained) {
             this.alive(panel);
         }
-        if (!before) {
+        // a new firmware may be able to send: tell it the interval
+        if (!before || before.adv !== info.adv) {
             this.sendCfg(panel);
         }
     }
@@ -711,6 +761,7 @@ export class PanelManager {
                 minrssi: -95,
                 hits: 2,
                 forget: 150,
+                ...(panel.info.adv ? { adv: this.options.beaconS } : {}),
             }),
             retain && !this.boosted,
         );
@@ -805,13 +856,48 @@ export class PanelManager {
     }
 
     private identity(address: BleAddress): Identity | undefined {
-        return address.identify(this.directory, this.options.refRssi);
+        const identity = address.identify(this.directory, this.options.refRssi);
+        // a panel beacon keeps its own id, whatever alias or known address there is
+        const beacon = identity && address.candidateId(id => panelBeaconKey(id) !== undefined);
+        return beacon
+            ? { ...identity, id: beacon, source: beacon, name: undefined, ambiguous: false, secret: false }
+            : identity;
+    }
+
+    /**
+     * Room of the panel that sends a beacon.
+     *
+     * @param id device id of the beacon
+     * @returns undefined if it is no beacon of a panel in use
+     */
+    beaconRoom(id: string): string | undefined {
+        const key = panelBeaconKey(id);
+        return key === undefined
+            ? undefined
+            : [...this.panels.values()].find(p => !p.rejected && p.room !== undefined && p.mac.endsWith(key))?.room;
+    }
+
+    /**
+     * Receivers hear each other: a node (it names its own beacon `node:<name>` in its settings) or the beacon of a panel.
+     *
+     * @param id device id
+     * @returns undefined for an ordinary device, else whether the sender is a receiver in use
+     */
+    private receiver(id: string): boolean | undefined {
+        if (id.startsWith('node:')) {
+            return true;
+        }
+        return panelBeaconKey(id) === undefined ? undefined : this.beaconRoom(id) !== undefined;
     }
 
     private wanted(address: BleAddress): 0 | 1 {
         const identity = this.identity(address);
         if (!identity) {
             return 0;
+        }
+        const receiver = this.receiver(identity.id);
+        if (receiver !== undefined) {
+            return receiver ? 1 : 0;
         }
         return (this.options.selected.has(identity.id) && !identity.secret) || this.searching() ? 1 : 0;
     }
@@ -824,7 +910,12 @@ export class PanelManager {
         let ttl = 0;
         if (!identity) {
             ttl = UNKNOWN_TTL_S;
-        } else if (wanted && !this.options.selected.has(identity.id) && this.search) {
+        } else if (
+            wanted &&
+            !this.options.selected.has(identity.id) &&
+            this.receiver(identity.id) === undefined &&
+            this.search
+        ) {
             ttl = Math.max(1, Math.ceil((this.search.until - this.now()) / 1000));
         }
         this.host.log.debug(
@@ -945,7 +1036,10 @@ export class PanelManager {
             }
             const identity = this.identity(address);
             this.noteHit(panel, address, median, now - age);
-            if (identity && !identity.secret && this.options.selected.has(identity.id)) {
+            const report =
+                identity &&
+                (this.receiver(identity.id) ?? (!identity.secret && this.options.selected.has(identity.id)));
+            if (identity && report) {
                 this.feed(panel, address, identity, { t: now - age, rssi: median, n: Math.min(n, 1000) }, reportMs);
             } else if (mayAnswer && !this.wanted(address) && now - (entry.sentAt ?? -Infinity) >= REPEAT_MS) {
                 // decision got lost or the search is over
@@ -972,7 +1066,10 @@ export class PanelManager {
                     continue;
                 }
                 const wanted = this.wanted(address);
-                if (wanted ? entry.sent !== 1 && now - entry.last < PUSH_RECENT_MS : entry.sent === 1) {
+                // an ignored receiver is never heard of again: push it however long ago it was asked
+                const recent =
+                    now - entry.last < PUSH_RECENT_MS || this.receiver(this.identity(address)?.id ?? '') !== undefined;
+                if (wanted ? entry.sent !== 1 && recent : entry.sent === 1) {
                     rules.push(this.rule(panel, address, entry));
                 }
             }
@@ -1041,16 +1138,20 @@ export class PanelManager {
         const toDistance = (rssi: number): number => rssiToDistance(identity.rssi1m, rssi + rxOffset, absorption);
         const raw = series.filter.value;
         const distance = toDistance(raw);
+        const fixed = this.receiver(id) !== undefined;
         // the comparison is written so that the first report (NaN) is always sent
         if (
-            now - series.lastEmit < this.options.skipMs &&
-            Math.abs(distance - series.lastDistance) < this.options.skipDistance
+            fixed
+                ? now - series.lastEmit < RECEIVER_REPORT_MS
+                : now - series.lastEmit < this.options.skipMs &&
+                  Math.abs(distance - series.lastDistance) < this.options.skipDistance
         ) {
             return;
         }
         const rssi = raw + rxOffset;
         series.close = series.close ? rssi >= CLOSE_OFF_DBM : rssi > CLOSE_ON_DBM;
-        const outOfRange = maxDistance > 0 && distance > maxDistance;
+        // between receivers the signal level is measured, however far apart they are
+        const outOfRange = !fixed && maxDistance > 0 && distance > maxDistance;
         this.host.log.debug(
             `Panel ${panel.room}: ${id} ${distance.toFixed(2)} m${outOfRange ? ` > max_distance ${maxDistance}, not reported` : ''} (address ${series.address.key}, ${series.n} packets, median ${series.filter.median} smoothed ${raw.toFixed(1)} offset ${rxOffset} dB, rssi@1m ${identity.rssi1m} from ${identity.rssi1mSource}, absorption ${absorption})`,
         );
@@ -1179,6 +1280,9 @@ export class PanelManager {
             return;
         }
         const identity = this.identity(address);
+        if (identity && this.receiver(identity.id) !== undefined) {
+            return;
+        }
         if (!identity) {
             if (this.unknownHits.size < MAX_ADDRESSES) {
                 this.unknownHits.add(address.key);

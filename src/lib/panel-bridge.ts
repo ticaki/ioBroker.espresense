@@ -6,6 +6,7 @@ import { BaseClass } from './library';
 import { PanelConnection } from './panel-mqtt';
 import {
     defaultPanelOptions,
+    panelBeaconS,
     panelReportMs,
     defaultPanelSettings,
     PanelManager,
@@ -142,6 +143,7 @@ export class PanelBridge extends BaseClass {
                     : positive(config.panelsSkipMs, defaultPanelOptions.skipMs),
                 skipDistance: positive(tuning?.distance ?? config.panelsSkipDistance, defaultPanelOptions.skipDistance),
                 reportMs: panelReportMs(tuning?.skipMs),
+                beaconS: panelBeaconS(config.panelsBeacon),
             },
             new DeviceDirectory(parseMacs(config.panelsKnownMacs), irks),
             Number.isFinite(lastEpoch) ? lastEpoch : 0,
@@ -351,6 +353,16 @@ export class PanelBridge extends BaseClass {
 
     isPanelRoom(room: string): boolean {
         return this.manager.isPanelRoom(room);
+    }
+
+    /**
+     * Room of the panel that sends a beacon.
+     *
+     * @param id device id of the beacon
+     * @returns undefined if it is no beacon of a panel in use
+     */
+    beaconRoom(id: string): string | undefined {
+        return this.manager.beaconRoom(id);
     }
 
     isScanning(room: string): boolean {

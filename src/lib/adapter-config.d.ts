@@ -33,6 +33,7 @@ declare global {
             panelsVerifyTls: boolean;
             panelsSource: string;
             panelsScanner: boolean;
+            panelsBeacon: number;
             panels: { mac: string; name: string }[];
             panelsKnownMacs: string;
             panelsIrks: string;

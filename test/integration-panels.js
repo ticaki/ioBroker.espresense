@@ -82,7 +82,7 @@ function panelSuite(suite, name, native, defineTests) {
         const ctx = { air: () => {}, port: 0 };
         ctx.connectPanels = () => {
             ctx.panels = [
-                { mac: KITCHEN, name: 'NSPanel Küche' },
+                { mac: KITCHEN, name: 'NSPanel Küche', adv: true },
                 { mac: HALL, name: 'NSPanel Flur' },
             ].map(p => {
                 const client = mqtt.connect(`mqtts://127.0.0.1:${ctx.second.port}`, {
@@ -231,6 +231,28 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(ctx.panels[0].action(TV)).to.equal(0);
                     expect(await ctx.ids('devices.name')).to.deep.equal([]);
                     expect([...ctx.second.clients]).to.include('espresense.0_panels');
+                });
+
+                it('beacon of a panel: the other panel hears it like a node', async function () {
+                    this.timeout(40000);
+                    expect(ctx.panels[0].cfg.adv).to.equal(30);
+                    expect(ctx.panels[1].cfg).to.not.have.property('adv');
+                    const air = ctx.air;
+                    const beacon = ad(0xff, `4c0002156e6c75692d626c652d70616e656c7631${KITCHEN.slice(4)}c5`);
+                    ctx.air = panels => {
+                        air(panels);
+                        panels[1].advertise('c000000000031', -70, beacon);
+                    };
+                    await ctx.until(
+                        async () => (await ctx.state('devices.node_NSPanel_Kueche.NSPanel_Flur.rawRssi')) === -70,
+                        'beacon',
+                    );
+                    expect(await ctx.state('devices.node_NSPanel_Kueche.NSPanel_Flur.friendlyRoomName')).to.equal(
+                        'NSPanel Flur',
+                    );
+                    expect(await ctx.state('devices.node_NSPanel_Kueche.room')).to.equal(undefined);
+                    expect((await ctx.ids('devices.')).filter(id => id.includes('iBeacon'))).to.deep.equal([]);
+                    ctx.air = air;
                 });
 
                 it('states of a panel room and of the panel', async function () {
