@@ -314,10 +314,10 @@
     "nodeSkipMs": "Min. tijd tussen rapporten (ms)",
     "nodeSkipMsHelp": "skip_ms: rapporteer een apparaat maximaal zo vaak (firmware standaard 5000)",
     "nodeTuning": "Profiel voor nodes, NSPanels en adapter",
-    "nodeTuningBalanced": "Gebalanceerd: na ongeveer 10-12 s (3 s / 8 s / 0,5 m / 3 s)",
+    "nodeTuningBalanced": "Gebalanceerd: na ongeveer 15 s (3 s / 9 s / 0,5 m / 6 s)",
     "nodeTuningCustom": "Aangepast",
     "nodeTuningDefault": "Rustig: positie volgt na ongeveer 25-30 s (5 s / 15 s / 0,5 m / 10 s)",
-    "nodeTuningFast": "Snel: na ongeveer 6 s, onrustiger (2 s / 5 s / 0,3 m / 1 s)",
+    "nodeTuningFast": "Snel: na ongeveer 10 s, onrustiger (2 s / 6 s / 0,3 m / 4 s)",
     "nodeTuningHeader": "Snelheid",
     "nodeTuningHelp": "Tussen haakjes: meldfrequentie / afvlakking / minimale wijziging / verzamelinterval van de adapter. Wordt bij het starten van de adapter naar alle nodes en NSPanels gestuurd.",
     "nodeTuningInfo": "Snellere instellingen zorgen ervoor dat kamerveranderingen en posities sneller reageren, maar verhogen het MQTT-verkeer en de ruis. iPhones bepalen zelf hoe vaak ze zenden; een vergrendelde telefoon in rust zendt minder vaak uit. Waarden die u naar global.skip_ms / rssi_window_ms / skip_distance schrijft, worden overschreven bij de volgende start van de adapter terwijl een profiel actief is.",
@@ -603,6 +603,11 @@
     "learnError_otherDevice": "Een punt kan alleen opnieuw worden opgenomen met het apparaat waarmee het geleerd is.",
     "statePositionLive": "Positie en nauwkeurigheid doorlopend schrijven",
     "statePositionLiveHelp": "Aan (standaard): de positie wordt geschreven zodra het apparaat een kwart van de nauwkeurigheid is verplaatst, minstens 0,1 m; de nauwkeurigheid vanaf 0,3 m verandering. Een liggend apparaat schrijft nauwelijks, een gedragen apparaat doorlopend. Uit: pas vanaf 0,25 m, hooguit elke 5 seconden.",
+    "stateDetails": "Afzonderlijke waarden per ontvanger schrijven (signaalsterkte, afstand, statistiek)",
+    "stateDetailsHelp": "De waarden van elk apparaat bij elke ontvanger en tussen de ontvangers onderling. Ze zijn bedoeld voor eigen scripts en om fouten te zoeken; kamer, positie en aanwezigheid hangen er niet van af, intern rekent de adapter altijd met elke waarde. Uitschakelen: deze toestanden worden verwijderd; van de verbindingen tussen de ontvangers blijft de uurwaarde. Actueel: vanaf 2 dB of 20 % verandering, nooit vaker dan elke 4 seconden.",
+    "stateDetailsLive": "Actueel (bij verandering, hooguit elke 4 seconden)",
+    "stateDetailsOff": "Uitschakelen",
+    "stateDetailsSlow": "Af en toe (elke 10 minuten)",
     "stateFullRate": "Waarden en positie van de apparaten bij elk bericht schrijven (hoge schrijfbelasting)",
-    "stateFullRateHelp": "Uit (aanbevolen): signaalsterkte en afstand per ontvanger worden pas geschreven na een verandering van 2 dB of 0,5 m, de positie na 0,25 m, hooguit elke 5 seconden en uiterlijk na een minuut. Intern rekent de adapter toch met elke waarde. Aan: bij een snel profiel enkele honderden schrijfacties per seconde. Dat brengt kleine computers zoals een Raspberry Pi aan hun grens en belast alle andere adapters."
+    "stateFullRateHelp": "Uit (aanbevolen). Aan: de positie en, bij het niveau ‘Actueel’, de afzonderlijke waarden per ontvanger worden bij elk verwerkt bericht geschreven in plaats van begrensd. Met een kort verzamelinterval zijn dat enkele honderden schrijfacties per seconde. Dat brengt kleine computers zoals een Raspberry Pi aan hun grens en belast alle andere adapters."
 }

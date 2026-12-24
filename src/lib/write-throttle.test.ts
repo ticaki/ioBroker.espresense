@@ -1,7 +1,8 @@
 import { expect } from 'chai';
 import {
-    DISTANCE_DELTA_M,
+    DISTANCE_DELTA_SHARE,
     FAST_WRITE_MS,
+    OCCASIONAL_WRITE_MS,
     LEVEL_DELTA_DB,
     planeDistance,
     SLOW_WRITE_MS,
@@ -140,8 +141,19 @@ describe('write rules', () => {
             });
         }
         for (const id of ['devices.phone.kitchen.distance', 'devices.phone.kitchen.distanceConverted']) {
-            expect(writeRule(id), id).to.deep.include({ delta: DISTANCE_DELTA_M, minMs: FAST_WRITE_MS });
+            expect(writeRule(id), id).to.deep.include({ delta: DISTANCE_DELTA_SHARE, minMs: FAST_WRITE_MS });
         }
+        // a share of the distance: 1.5 m more are much at 3 m and nothing at 12 m
+        const far = writeRule('devices.phone.kitchen.distance')!;
+        const d = new WriteThrottle();
+        d.offer('near', 3, 0, far);
+        d.offer('far', 12, 0, far);
+        expect(d.offer('near', 4.5, 10_000, far)).to.equal(true);
+        expect(d.offer('far', 13.5, 10_000, far)).to.equal(false);
+        expect(d.offer('far', 14.5, 10_000, far)).to.equal(true);
+        // beside the receiver centimetres do not count
+        d.offer('close', 0.2, 0, far);
+        expect(d.offer('close', 0.3, 10_000, far)).to.equal(false);
         expect(writeRule('devices.phone.position')?.minMs).to.equal(FAST_WRITE_MS);
         // live, that is what the adapter is started with: by a quarter of the expected error, at least 0.1 m
         expect(writeRule('devices.phone.position', false, true)).to.deep.include({ delta: 0.1 });
@@ -171,14 +183,51 @@ describe('write rules', () => {
         expect(t.offer('r', -60, 0, rule)).to.equal(true);
         // a clear change, but too early: held back, written as soon as 5 s are over
         expect(t.offer('r', -70, 1000, rule)).to.equal(false);
-        expect(t.due(4999)).to.deep.equal([]);
-        expect(t.due(5000)).to.deep.equal([['r', -70]]);
+        expect(t.due(FAST_WRITE_MS - 1)).to.deep.equal([]);
+        expect(t.due(FAST_WRITE_MS)).to.deep.equal([['r', -70]]);
         // a small change waits for the slow interval
         expect(t.offer('r', -71, 20_000, rule)).to.equal(false);
         expect(t.due(30_000)).to.deep.equal([]);
-        expect(t.due(5000 + SLOW_WRITE_MS)).to.deep.equal([['r', -71]]);
+        expect(t.due(FAST_WRITE_MS + SLOW_WRITE_MS)).to.deep.equal([['r', -71]]);
         // late enough: at once
         expect(t.offer('r', -60, 200_000, rule)).to.equal(true);
+    });
+
+    it('single values per receiver: off, now and then, or by their change', () => {
+        const ids = [
+            'devices.phone.kitchen.rssi',
+            'devices.phone.kitchen.distance',
+            'devices.phone.kitchen.var',
+            'devices.node_a.b.rawRssi',
+            'devices.node_a.b.int',
+        ];
+        for (const id of ids) {
+            expect(writeRule(id, false, true, undefined, 'off'), id).to.deep.include({ never: true });
+            expect(writeRule(id, false, true, undefined, 'slow'), id).to.deep.equal({ everyMs: OCCASIONAL_WRITE_MS });
+            expect(writeRule(id, false, true, undefined, 'live')?.everyMs, id).to.equal(SLOW_WRITE_MS);
+            // the full rate needs the values to be written at all
+            expect(writeRule(id, true, true, undefined, 'off'), id).to.deep.include({ never: true });
+        }
+        // what tells something stays as it is; of a link only the hourly value is left
+        for (const id of ['devices.phone.kitchen.presense', 'devices.node_a.b.rssiHour', 'devices.phone.position']) {
+            expect(writeRule(id, false, true, undefined, 'off')?.never, id).to.equal(undefined);
+        }
+        for (const id of ['devices.node_a.b.presense', 'devices.node_a.b.calibrate2m', 'devices.node_a.b.mac']) {
+            expect(writeRule(id, false, true, undefined, 'off')?.never, id).to.equal(true);
+            expect(writeRule(id, false, true, undefined, 'slow')?.never, id).to.equal(undefined);
+        }
+        expect(writeRule('devices.node_a.b', false, true, undefined, 'off'), 'the channel').to.equal(undefined);
+        const off = writeRule('devices.phone.kitchen.rssi', false, true, undefined, 'off')!;
+        const t = new WriteThrottle();
+        expect(t.offer('r', -60, 0, off)).to.equal(false);
+        expect(t.offer('r', -90, 1e9, off)).to.equal(false);
+        expect(t.offer('r', -1, 2e9, off, { reset: true })).to.equal(false);
+        expect(t.offer('r', -50, 3e9, off, { force: true })).to.equal(false);
+        expect(t.due(4e9)).to.deep.equal([]);
+        const slowly = writeRule('devices.phone.kitchen.rssi', false, true, undefined, 'slow')!;
+        expect(t.offer('s', -60, 0, slowly)).to.equal(true);
+        expect(t.offer('s', -90, 599_000, slowly)).to.equal(false);
+        expect(t.due(600_000)).to.deep.equal([['s', -90]]);
     });
 
     it('leaves everything else alone', () => {

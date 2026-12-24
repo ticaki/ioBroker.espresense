@@ -314,10 +314,10 @@
     "nodeSkipMs": "Tiempo mín. entre informes (ms)",
     "nodeSkipMsHelp": "skip_ms: informa un dispositivo como máximo con esta frecuencia (firmware predeterminado 5000)",
     "nodeTuning": "Perfil para nodos, NSPanel y adaptador",
-    "nodeTuningBalanced": "Equilibrado: en unos 10-12 s (3 s / 8 s / 0,5 m / 3 s)",
+    "nodeTuningBalanced": "Equilibrado: en unos 15 s (3 s / 9 s / 0,5 m / 6 s)",
     "nodeTuningCustom": "Personalizado",
     "nodeTuningDefault": "Tranquilo: la posición sigue en unos 25-30 s (5 s / 15 s / 0,5 m / 10 s)",
-    "nodeTuningFast": "Rápido: en unos 6 s, menos estable (2 s / 5 s / 0,3 m / 1 s)",
+    "nodeTuningFast": "Rápido: en unos 10 s, menos estable (2 s / 6 s / 0,3 m / 4 s)",
     "nodeTuningHeader": "Velocidad",
     "nodeTuningHelp": "Entre paréntesis: frecuencia de envío / suavizado / cambio mínimo / intervalo de recogida del adaptador. Se envía a todos los nodos y NSPanel al iniciar el adaptador.",
     "nodeTuningInfo": "Las configuraciones más rápidas hacen que los cambios de habitación y las posiciones reaccionen más rápido, pero aumentan el tráfico y el ruido MQTT. Los iPhone deciden por sí mismos con qué frecuencia transmiten; un teléfono bloqueado en reposo transmite con menos frecuencia. Los valores que escribe en global.skip_ms/rssi_window_ms/skip_distance se sobrescriben en el siguiente inicio del adaptador mientras un perfil está activo.",
@@ -603,6 +603,11 @@
     "learnError_otherDevice": "Un punto solo puede grabarse de nuevo con el dispositivo con el que se aprendió.",
     "statePositionLive": "Escribir posición y precisión de forma continua",
     "statePositionLiveHelp": "Activado (predeterminado): la posición se escribe en cuanto el dispositivo se ha movido una cuarta parte de su precisión, al menos 0,1 m; la precisión a partir de un cambio de 0,3 m. Un dispositivo en reposo apenas escribe, uno en movimiento de forma continua. Desactivado: solo a partir de 0,25 m, como máximo cada 5 segundos.",
+    "stateDetails": "Escribir los valores individuales por receptor (intensidad de señal, distancia, estadística)",
+    "stateDetailsHelp": "Los valores de cada dispositivo en cada receptor y entre los receptores. Están pensados para scripts propios y para buscar errores; la habitación, la posición y la presencia no dependen de ellos, internamente el adaptador siempre calcula con cada valor. Desactivar: estos estados se eliminan; de los enlaces entre receptores queda el valor por hora. Actual: a partir de un cambio de 2 dB o del 20 %, nunca más de una vez cada 4 segundos.",
+    "stateDetailsLive": "Actual (al cambiar, como máximo cada 4 segundos)",
+    "stateDetailsOff": "Desactivar",
+    "stateDetailsSlow": "De vez en cuando (cada 10 minutos)",
     "stateFullRate": "Escribir los valores y la posición de los dispositivos con cada mensaje (alta carga de escritura)",
-    "stateFullRateHelp": "Desactivado (recomendado): la intensidad de señal y la distancia por receptor solo se escriben tras un cambio de 2 dB o 0,5 m, la posición tras 0,25 m, como máximo cada 5 segundos y a más tardar tras un minuto. Internamente el adaptador sigue calculando con cada valor. Activado: con un perfil rápido, varios cientos de escrituras por segundo. Eso lleva al límite a equipos pequeños como una Raspberry Pi y carga a todos los demás adaptadores."
+    "stateFullRateHelp": "Desactivado (recomendado). Activado: la posición y, en el nivel «Actual», los valores individuales por receptor se escriben con cada mensaje procesado en lugar de limitarse. Con un intervalo de recogida corto son varios cientos de escrituras por segundo. Eso lleva al límite a equipos pequeños como una Raspberry Pi y carga a todos los demás adaptadores."
 }

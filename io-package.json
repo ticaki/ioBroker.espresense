@@ -179,6 +179,7 @@
     "unseenTime": 20,
     "selectedDevices": [],
     "MQTTHandleInterval": 10,
+    "stateDetails": "slow",
     "stateFullRate": false,
     "statePositionLive": true,
     "retainGlobal": false,

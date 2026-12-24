@@ -304,6 +304,23 @@
                     "hidden": "!!data.nodeTuning && data.nodeTuning !== 'custom'",
                     "newLine": true
                 },
+                "stateDetails": {
+                    "type": "select",
+                    "label": "stateDetails",
+                    "help": "stateDetailsHelp",
+                    "default": "slow",
+                    "options": [
+                        { "label": "stateDetailsOff", "value": "off" },
+                        { "label": "stateDetailsSlow", "value": "slow" },
+                        { "label": "stateDetailsLive", "value": "live" }
+                    ],
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 6,
+                    "lg": 6,
+                    "xl": 6,
+                    "newLine": true
+                },
                 "statePositionLive": {
                     "type": "checkbox",
                     "label": "statePositionLive",

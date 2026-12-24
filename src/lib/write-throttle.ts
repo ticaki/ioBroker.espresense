@@ -22,11 +22,25 @@ export const LIVE_DELTA_M = 0.1;
  * fastest rate of a throttled state, however much it changes: nothing has to be written every second or two, on a
  * small computer that alone brings the system to its limit
  */
-export const FAST_WRITE_MS = 5000;
+export const FAST_WRITE_MS = 4000;
+/** rate of the single values per receiver while they are only written occasionally */
+export const OCCASIONAL_WRITE_MS = 600_000;
+
+/**
+ * What is written of the single values per receiver (signal level, distance, statistics; of devices and between the
+ * receivers). They are of use for own scripts and for searching errors, the adapter itself never reads the states.
+ * off: nothing; slow: now and then; live: by their change, still never every second
+ */
+export type DetailLevel = 'off' | 'slow' | 'live';
 /** a signal level is written if it changed this much (dB) */
 export const LEVEL_DELTA_DB = 2;
-/** a distance to a receiver is written if it changed this much (m) */
-export const DISTANCE_DELTA_M = 0.5;
+/**
+ * a distance to a receiver is written if it changed by this share: that is what 2 dB do to it. A fixed number of
+ * metres does not fit, far away the calculated distance jumps by more than a metre with every dB
+ */
+export const DISTANCE_DELTA_SHARE = 0.2;
+/** ... of at least this distance, so that a device beside the receiver does not write with every centimetre (m) */
+const DISTANCE_FLOOR_M = 1;
 
 export type WriteRule = {
     /** a changed value is written at the latest after this time */
@@ -35,6 +49,8 @@ export type WriteRule = {
     delta?: number;
     /** ... but not earlier than this after the last write */
     minMs?: number;
+    /** the state does not exist: it is neither created nor written, the value is only kept in memory */
+    never?: boolean;
     /** size of a change of a value that is no number */
     distance?: (before: ioBroker.StateValue, after: ioBroker.StateValue) => number;
 };
@@ -63,6 +79,8 @@ export function planeDistance(before: ioBroker.StateValue, after: ioBroker.State
 }
 
 const slow: WriteRule = { everyMs: SLOW_WRITE_MS };
+const occasional: WriteRule = { everyMs: OCCASIONAL_WRITE_MS };
+const never: WriteRule = { everyMs: Infinity, never: true };
 const position: WriteRule = {
     everyMs: SLOW_WRITE_MS,
     delta: POSITION_DELTA_M,
@@ -72,7 +90,15 @@ const position: WriteRule = {
 const quality: WriteRule = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M, minMs: FAST_WRITE_MS };
 const liveQuality: WriteRule = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M };
 const level: WriteRule = { everyMs: SLOW_WRITE_MS, delta: LEVEL_DELTA_DB, minMs: FAST_WRITE_MS };
-const distance: WriteRule = { everyMs: SLOW_WRITE_MS, delta: DISTANCE_DELTA_M, minMs: FAST_WRITE_MS };
+const distance: WriteRule = {
+    everyMs: SLOW_WRITE_MS,
+    delta: DISTANCE_DELTA_SHARE,
+    minMs: FAST_WRITE_MS,
+    distance: (before, after) =>
+        typeof before === 'number' && typeof after === 'number'
+            ? Math.abs(after - before) / Math.max(Math.min(before, after), DISTANCE_FLOOR_M)
+            : Infinity,
+};
 /** values of a device at a receiver that change with every report */
 const LEVELS = ['rssi', 'rawRssi'];
 const DISTANCES = ['distance', 'distanceConverted'];
@@ -81,6 +107,8 @@ const DISTANCES = ['distance', 'distanceConverted'];
 const STATISTICS = ['rssiVar', 'var', 'int'];
 /** states between receivers that are written as usual */
 const LINK_UNTHROTTLED = ['presense', 'rssiHour', 'rssiHourCount', 'calibrate2m'];
+/** all that is left of a link if the single values are switched off */
+const LINK_HOURLY = ['rssiHour', 'rssiHourCount'];
 
 /**
  * Rule of a state of this adapter.
@@ -89,6 +117,7 @@ const LINK_UNTHROTTLED = ['presense', 'rssiHour', 'rssiHourCount', 'calibrate2m'
  * @param fullRate the user asked for the values and the position of the devices with every report
  * @param positionLive position and its quality are written as soon as they changed clearly, without a slowest rate
  * @param accuracy expected error of the position of a device in m, see LIVE_ACCURACY_SHARE
+ * @param details what is written of the single values per receiver
  * @returns undefined if the state is written with every change
  */
 export function writeRule(
@@ -96,7 +125,11 @@ export function writeRule(
     fullRate = false,
     positionLive = false,
     accuracy?: (device: string) => number | undefined,
+    details: DetailLevel = 'live',
 ): WriteRule | undefined {
+    // a single value per receiver: by the level the user chose, else by the rule given
+    const detail = (rule: WriteRule | undefined): WriteRule | undefined =>
+        details === 'off' ? never : details === 'slow' ? occasional : rule;
     const [root, device, key, state] = id.split('.');
     if (root !== 'devices' || !key) {
         return undefined;
@@ -120,15 +153,18 @@ export function writeRule(
     }
     // receivers are mounted: what they hear of each other hardly changes
     if (device.startsWith('node_')) {
-        return LINK_UNTHROTTLED.includes(state) ? undefined : slow;
+        if (details === 'off') {
+            return LINK_HOURLY.includes(state) ? undefined : never;
+        }
+        return LINK_UNTHROTTLED.includes(state) ? undefined : detail(slow);
     }
     if (STATISTICS.includes(state)) {
-        return slow;
+        return detail(slow);
     }
-    if (fullRate) {
-        return undefined;
+    if (LEVELS.includes(state)) {
+        return detail(fullRate ? undefined : level);
     }
-    return LEVELS.includes(state) ? level : DISTANCES.includes(state) ? distance : undefined;
+    return DISTANCES.includes(state) ? detail(fullRate ? undefined : distance) : undefined;
 }
 
 /**
@@ -179,6 +215,11 @@ export class WriteThrottle {
     ): boolean {
         const entry = this.entries.get(id);
         const reset = !!options.reset || isResetValue(val);
+        if (rule.never) {
+            this.entries.delete(id);
+            this.waiting.delete(id);
+            return false;
+        }
         if (entry && !options.force) {
             entry.rule = rule;
             if (Object.is(entry.val, val)) {

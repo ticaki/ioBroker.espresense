@@ -314,10 +314,10 @@
     "nodeSkipMs": "Min. temps entre les rapports (ms)",
     "nodeSkipMsHelp": "skip_ms : signale un appareil au plus souvent cette fois (micrologiciel par défaut 5 000)",
     "nodeTuning": "Profil pour nœuds, NSPanel et adaptateur",
-    "nodeTuningBalanced": "Équilibré : après environ 10-12 s (3 s / 8 s / 0,5 m / 3 s)",
+    "nodeTuningBalanced": "Équilibré : après environ 15 s (3 s / 9 s / 0,5 m / 6 s)",
     "nodeTuningCustom": "Personnalisé",
     "nodeTuningDefault": "Calme : la position suit après environ 25-30 s (5 s / 15 s / 0,5 m / 10 s)",
-    "nodeTuningFast": "Rapide : après environ 6 s, moins stable (2 s / 5 s / 0,3 m / 1 s)",
+    "nodeTuningFast": "Rapide : après environ 10 s, moins stable (2 s / 6 s / 0,3 m / 4 s)",
     "nodeTuningHeader": "Vitesse",
     "nodeTuningHelp": "Entre parenthèses : fréquence d'envoi / lissage / changement minimal / intervalle de collecte de l'adaptateur. Envoyé à tous les nœuds et NSPanel au démarrage de l'adaptateur.",
     "nodeTuningInfo": "Des paramètres plus rapides permettent aux changements de pièce et aux positions de réagir plus rapidement, mais augmentent le trafic et le bruit MQTT. Les iPhones décident eux-mêmes de la fréquence à laquelle ils transmettent ; un téléphone verrouillé au repos transmet moins souvent. Les valeurs que vous écrivez dans global.skip_ms / rssi_window_ms / skip_distance sont écrasées au prochain démarrage de l'adaptateur lorsqu'un profil est actif.",
@@ -603,6 +603,11 @@
     "learnError_otherDevice": "Un point ne peut être réenregistré qu’avec l’appareil avec lequel il a été appris.",
     "statePositionLive": "Écrire la position et la précision en continu",
     "statePositionLiveHelp": "Activé (par défaut) : la position est écrite dès que l’appareil s’est déplacé d’un quart de sa précision, au moins 0,1 m ; la précision à partir d’un changement de 0,3 m. Un appareil posé n’écrit presque pas, un appareil porté en continu. Désactivé : seulement à partir de 0,25 m, au plus toutes les 5 secondes.",
+    "stateDetails": "Écrire les valeurs individuelles par récepteur (niveau du signal, distance, statistiques)",
+    "stateDetailsHelp": "Les valeurs de chaque appareil à chaque récepteur et entre les récepteurs. Elles servent aux scripts personnels et à la recherche d’erreurs ; la pièce, la position et la présence n’en dépendent pas, en interne l’adaptateur calcule toujours avec chaque valeur. Désactiver : ces états sont supprimés ; des liaisons entre récepteurs il reste la valeur horaire. Actuel : à partir d’un changement de 2 dB ou de 20 %, jamais plus souvent que toutes les 4 secondes.",
+    "stateDetailsLive": "Actuel (en cas de changement, au plus toutes les 4 secondes)",
+    "stateDetailsOff": "Désactiver",
+    "stateDetailsSlow": "De temps en temps (toutes les 10 minutes)",
     "stateFullRate": "Écrire les valeurs et la position des appareils à chaque message (forte charge d’écriture)",
-    "stateFullRateHelp": "Désactivé (recommandé) : la puissance du signal et la distance par récepteur ne sont écrites qu’après un changement de 2 dB ou 0,5 m, la position après 0,25 m, au plus toutes les 5 secondes et au plus tard après une minute. En interne, l’adaptateur calcule toujours avec chaque valeur. Activé : avec un profil rapide, plusieurs centaines d’écritures par seconde. Cela pousse les petits ordinateurs comme un Raspberry Pi à leur limite et charge tous les autres adaptateurs."
+    "stateFullRateHelp": "Désactivé (recommandé). Activé : la position et, au niveau « Actuel », les valeurs individuelles par récepteur sont écrites à chaque message traité au lieu d’être limitées. Avec un intervalle de collecte court, cela fait plusieurs centaines d’écritures par seconde. Cela pousse les petits ordinateurs comme un Raspberry Pi à leur limite et charge tous les autres adaptateurs."
 }

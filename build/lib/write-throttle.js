@@ -18,11 +18,12 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var write_throttle_exports = {};
 __export(write_throttle_exports, {
-  DISTANCE_DELTA_M: () => DISTANCE_DELTA_M,
+  DISTANCE_DELTA_SHARE: () => DISTANCE_DELTA_SHARE,
   FAST_WRITE_MS: () => FAST_WRITE_MS,
   LEVEL_DELTA_DB: () => LEVEL_DELTA_DB,
   LIVE_ACCURACY_SHARE: () => LIVE_ACCURACY_SHARE,
   LIVE_DELTA_M: () => LIVE_DELTA_M,
+  OCCASIONAL_WRITE_MS: () => OCCASIONAL_WRITE_MS,
   POSITION_DELTA_M: () => POSITION_DELTA_M,
   QUALITY_DELTA_M: () => QUALITY_DELTA_M,
   SLOW_WRITE_MS: () => SLOW_WRITE_MS,
@@ -36,9 +37,11 @@ const POSITION_DELTA_M = 0.25;
 const QUALITY_DELTA_M = 0.3;
 const LIVE_ACCURACY_SHARE = 0.25;
 const LIVE_DELTA_M = 0.1;
-const FAST_WRITE_MS = 5e3;
+const FAST_WRITE_MS = 4e3;
+const OCCASIONAL_WRITE_MS = 6e5;
 const LEVEL_DELTA_DB = 2;
-const DISTANCE_DELTA_M = 0.5;
+const DISTANCE_DELTA_SHARE = 0.2;
+const DISTANCE_FLOOR_M = 1;
 function planeDistance(before, after) {
   const point = (value) => {
     try {
@@ -54,6 +57,8 @@ function planeDistance(before, after) {
   return a && b && a.reference === b.reference ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity;
 }
 const slow = { everyMs: SLOW_WRITE_MS };
+const occasional = { everyMs: OCCASIONAL_WRITE_MS };
+const never = { everyMs: Infinity, never: true };
 const position = {
   everyMs: SLOW_WRITE_MS,
   delta: POSITION_DELTA_M,
@@ -63,12 +68,19 @@ const position = {
 const quality = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M, minMs: FAST_WRITE_MS };
 const liveQuality = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M };
 const level = { everyMs: SLOW_WRITE_MS, delta: LEVEL_DELTA_DB, minMs: FAST_WRITE_MS };
-const distance = { everyMs: SLOW_WRITE_MS, delta: DISTANCE_DELTA_M, minMs: FAST_WRITE_MS };
+const distance = {
+  everyMs: SLOW_WRITE_MS,
+  delta: DISTANCE_DELTA_SHARE,
+  minMs: FAST_WRITE_MS,
+  distance: (before, after) => typeof before === "number" && typeof after === "number" ? Math.abs(after - before) / Math.max(Math.min(before, after), DISTANCE_FLOOR_M) : Infinity
+};
 const LEVELS = ["rssi", "rawRssi"];
 const DISTANCES = ["distance", "distanceConverted"];
 const STATISTICS = ["rssiVar", "var", "int"];
 const LINK_UNTHROTTLED = ["presense", "rssiHour", "rssiHourCount", "calibrate2m"];
-function writeRule(id, fullRate = false, positionLive = false, accuracy) {
+const LINK_HOURLY = ["rssiHour", "rssiHourCount"];
+function writeRule(id, fullRate = false, positionLive = false, accuracy, details = "live") {
+  const detail = (rule) => details === "off" ? never : details === "slow" ? occasional : rule;
   const [root, device, key, state] = id.split(".");
   if (root !== "devices" || !key) {
     return void 0;
@@ -91,15 +103,18 @@ function writeRule(id, fullRate = false, positionLive = false, accuracy) {
     return key === "positionQuality" ? positionLive ? liveQuality : quality : void 0;
   }
   if (device.startsWith("node_")) {
-    return LINK_UNTHROTTLED.includes(state) ? void 0 : slow;
+    if (details === "off") {
+      return LINK_HOURLY.includes(state) ? void 0 : never;
+    }
+    return LINK_UNTHROTTLED.includes(state) ? void 0 : detail(slow);
   }
   if (STATISTICS.includes(state)) {
-    return slow;
+    return detail(slow);
   }
-  if (fullRate) {
-    return void 0;
+  if (LEVELS.includes(state)) {
+    return detail(fullRate ? void 0 : level);
   }
-  return LEVELS.includes(state) ? level : DISTANCES.includes(state) ? distance : void 0;
+  return DISTANCES.includes(state) ? detail(fullRate ? void 0 : distance) : void 0;
 }
 function isResetValue(value) {
   return value === -1 || value === false || value === "" || value === "{}" || value === "[]" || value === null;
@@ -123,6 +138,11 @@ class WriteThrottle {
   offer(id, val, now, rule, options = {}) {
     const entry = this.entries.get(id);
     const reset = !!options.reset || isResetValue(val);
+    if (rule.never) {
+      this.entries.delete(id);
+      this.waiting.delete(id);
+      return false;
+    }
     if (entry && !options.force) {
       entry.rule = rule;
       if (Object.is(entry.val, val)) {
@@ -232,11 +252,12 @@ class WriteThrottle {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  DISTANCE_DELTA_M,
+  DISTANCE_DELTA_SHARE,
   FAST_WRITE_MS,
   LEVEL_DELTA_DB,
   LIVE_ACCURACY_SHARE,
   LIVE_DELTA_M,
+  OCCASIONAL_WRITE_MS,
   POSITION_DELTA_M,
   QUALITY_DELTA_M,
   SLOW_WRITE_MS,

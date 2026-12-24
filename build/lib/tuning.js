@@ -24,8 +24,8 @@ __export(tuning_exports, {
 module.exports = __toCommonJS(tuning_exports);
 const PROFILES = {
   default: { skipMs: 5e3, windowMs: 15e3, distance: 0.5, handleS: 10 },
-  balanced: { skipMs: 3e3, windowMs: 8e3, distance: 0.5, handleS: 3 },
-  fast: { skipMs: 2e3, windowMs: 5e3, distance: 0.3, handleS: 1 }
+  balanced: { skipMs: 3e3, windowMs: 9e3, distance: 0.5, handleS: 6 },
+  fast: { skipMs: 2e3, windowMs: 6e3, distance: 0.3, handleS: 4 }
 };
 const limit = (value, def, min, max) => Math.min(Math.max(Number.isFinite(Number(value)) ? Number(value) : def, min), max);
 function tuningOf(config) {

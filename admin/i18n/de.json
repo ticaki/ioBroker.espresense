@@ -314,10 +314,10 @@
     "nodeSkipMs": "Min. Zeit zwischen Meldungen (ms)",
     "nodeSkipMsHelp": "skip_ms: ein Gerät höchstens so oft melden (Firmware-Standard 5000)",
     "nodeTuning": "Profil für Nodes, NSPanels und Adapter",
-    "nodeTuningBalanced": "Ausgewogen: nach etwa 10-12 s (3 s / 8 s / 0,5 m / 3 s)",
+    "nodeTuningBalanced": "Ausgewogen: nach etwa 15 s (3 s / 9 s / 0,5 m / 6 s)",
     "nodeTuningCustom": "Benutzerdefiniert",
     "nodeTuningDefault": "Ruhig: Position folgt nach etwa 25-30 s (5 s / 15 s / 0,5 m / 10 s)",
-    "nodeTuningFast": "Schnell: nach etwa 6 s, unruhiger (2 s / 5 s / 0,3 m / 1 s)",
+    "nodeTuningFast": "Schnell: nach etwa 10 s, unruhiger (2 s / 6 s / 0,3 m / 4 s)",
     "nodeTuningHeader": "Geschwindigkeit",
     "nodeTuningHelp": "In Klammern: Melderate / Glättung / Mindeständerung / Sammelintervall des Adapters. Wird beim Adapterstart an alle Nodes und NSPanels gesendet.",
     "nodeTuningInfo": "Schnellere Einstellungen lassen Raumwechsel und Position schneller reagieren, erhöhen aber MQTT-Last und Rauschen. iPhones bestimmen selbst, wie oft sie senden; ein gesperrtes, ruhendes Handy sendet seltener. Werte, die du in global.skip_ms / rssi_window_ms / skip_distance schreibst, werden beim nächsten Adapterstart überschrieben, solange ein Profil aktiv ist.",
@@ -603,6 +603,11 @@
     "learnError_otherDevice": "Ein Punkt kann nur mit dem Gerät neu aufgenommen werden, mit dem er gelernt wurde.",
     "statePositionLive": "Position und Genauigkeit laufend schreiben",
     "statePositionLiveHelp": "Ein (Vorgabe): Die Position wird geschrieben, sobald sich das Gerät um ein Viertel ihrer Genauigkeit bewegt hat, mindestens 0,1 m; die Genauigkeit ab 0,3 m Änderung. Ein liegendes Gerät schreibt so kaum, ein getragenes laufend. Aus: erst ab 0,25 m, höchstens alle 5 Sekunden.",
+    "stateDetails": "Einzelwerte je Empfänger schreiben (Signalstärke, Abstand, Statistik)",
+    "stateDetailsHelp": "Die Werte jedes Geräts an jedem Empfänger und der Empfänger untereinander. Sie sind für eigene Skripte und zur Fehlersuche gedacht; Raum, Position und Anwesenheit hängen nicht daran, der Adapter rechnet intern immer mit jedem Wert. Abschalten: diese Zustände werden entfernt; von den Strecken zwischen den Empfängern bleibt der Stundenwert. Aktuell: ab 2 dB bzw. 20 % Änderung, nie öfter als alle 4 Sekunden.",
+    "stateDetailsLive": "Aktuell (bei Änderung, frühestens alle 4 Sekunden)",
+    "stateDetailsOff": "Abschalten",
+    "stateDetailsSlow": "Gelegentlich (alle 10 Minuten)",
     "stateFullRate": "Werte und Position der Geräte mit jeder Meldung schreiben (hohe Schreiblast)",
-    "stateFullRateHelp": "Aus (empfohlen): Signalstärke und Abstand je Empfänger werden erst ab 2 dB bzw. 0,5 m Änderung geschrieben, die Position ab 0,25 m, jeweils höchstens alle 5 Sekunden und spätestens nach einer Minute. Der Adapter rechnet intern trotzdem mit jedem Wert. Ein: bei schnellem Profil mehrere hundert Schreibvorgänge pro Sekunde. Das bringt kleine Rechner wie einen Raspberry Pi an die Grenze und belastet alle anderen Adapter mit."
+    "stateFullRateHelp": "Aus (empfohlen). Ein: Die Position und, in der Stufe „Aktuell“, die Einzelwerte je Empfänger werden mit jeder verarbeiteten Meldung geschrieben statt gedrosselt. Mit einem kurzen Sammelintervall sind das mehrere hundert Schreibvorgänge pro Sekunde. Das bringt kleine Rechner wie einen Raspberry Pi an die Grenze und belastet alle anderen Adapter mit."
 }

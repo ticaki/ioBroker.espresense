@@ -282,7 +282,8 @@ export class Library extends BaseClass {
     ): Promise<void> {
         dp = this.cleandp(dp);
         let node = this.readdb(dp);
-        const del = !this.isDirAllowed(dp);
+        // a state the user switched off exists in memory only
+        const del = !this.isDirAllowed(dp) || this.writeRule(dp)?.never === true;
 
         if (node === undefined) {
             if (!obj || !obj.common || !obj.type) {
@@ -354,6 +355,27 @@ export class Library extends BaseClass {
                 });
             }
         }
+    }
+
+    /**
+     * Remove the states that are not written any more, see WriteRule.never. Their values stay in memory.
+     *
+     * @returns number of removed states
+     */
+    async removeUnwritten(): Promise<number> {
+        let removed = 0;
+        for (const [id, node] of Object.entries(this.stateDataBase)) {
+            if (node?.type === 'state' && this.writeRule(id)?.never) {
+                try {
+                    await this.adapter.delObjectAsync(id);
+                    removed++;
+                } catch {
+                    // gone already
+                }
+                this.throttle.delete(id);
+            }
+        }
+        return removed;
     }
 
     /** Write the throttled values that were held back long enough. */

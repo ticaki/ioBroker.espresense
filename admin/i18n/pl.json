@@ -314,10 +314,10 @@
     "nodeSkipMs": "Min. czas pomiędzy raportami (ms)",
     "nodeSkipMsHelp": "skip_ms: maksymalnie tak często zgłaszaj urządzenie (domyślne oprogramowanie sprzętowe 5000)",
     "nodeTuning": "Profil dla węzłów, NSPaneli i adaptera",
-    "nodeTuningBalanced": "Zrównoważony: po ok. 10-12 s (3 s / 8 s / 0,5 m / 3 s)",
+    "nodeTuningBalanced": "Zrównoważony: po ok. 15 s (3 s / 9 s / 0,5 m / 6 s)",
     "nodeTuningCustom": "Niestandardowy",
     "nodeTuningDefault": "Spokojny: pozycja zmienia się po ok. 25-30 s (5 s / 15 s / 0,5 m / 10 s)",
-    "nodeTuningFast": "Szybki: po ok. 6 s, mniej stabilny (2 s / 5 s / 0,3 m / 1 s)",
+    "nodeTuningFast": "Szybki: po ok. 10 s, mniej stabilny (2 s / 6 s / 0,3 m / 4 s)",
     "nodeTuningHeader": "Szybkość",
     "nodeTuningHelp": "W nawiasie: częstotliwość wysyłania / wygładzanie / minimalna zmiana / interwał zbierania adaptera. Wysyłane do wszystkich węzłów i NSPaneli przy starcie adaptera.",
     "nodeTuningInfo": "Szybsze ustawienia powodują, że zmiany pomieszczeń i pozycje reagują szybciej, ale zwiększają ruch i hałas MQTT. iPhone'y same decydują, jak często transmitują; zablokowany telefon w stanie spoczynku transmituje rzadziej. Wartości zapisane w pliku global.skip_ms / rssi_window_ms / skip_distance zostaną nadpisane przy następnym uruchomieniu adaptera, gdy profil jest aktywny.",
@@ -603,6 +603,11 @@
     "learnError_otherDevice": "Punkt można nagrać ponownie tylko urządzeniem, którym został nauczony.",
     "statePositionLive": "Zapisuj pozycję i dokładność na bieżąco",
     "statePositionLiveHelp": "Włączone (domyślnie): pozycja jest zapisywana, gdy urządzenie przesunie się o jedną czwartą jej dokładności, co najmniej 0,1 m; dokładność od zmiany o 0,3 m. Leżące urządzenie prawie nie zapisuje, noszone na bieżąco. Wyłączone: dopiero od 0,25 m, najwyżej co 5 sekund.",
+    "stateDetails": "Zapisuj pojedyncze wartości dla każdego odbiornika (siła sygnału, odległość, statystyki)",
+    "stateDetailsHelp": "Wartości każdego urządzenia przy każdym odbiorniku oraz między odbiornikami. Służą do własnych skryptów i szukania błędów; pomieszczenie, pozycja i obecność od nich nie zależą, wewnętrznie adapter zawsze liczy z każdą wartością. Wyłącz: te stany są usuwane; z połączeń między odbiornikami zostaje wartość godzinowa. Na bieżąco: od zmiany o 2 dB lub 20 %, nigdy częściej niż co 4 sekundy.",
+    "stateDetailsLive": "Na bieżąco (przy zmianie, najwyżej co 4 sekundy)",
+    "stateDetailsOff": "Wyłącz",
+    "stateDetailsSlow": "Od czasu do czasu (co 10 minut)",
     "stateFullRate": "Zapisuj wartości i pozycję urządzeń przy każdym komunikacie (duże obciążenie zapisem)",
-    "stateFullRateHelp": "Wyłączone (zalecane): siła sygnału i odległość dla każdego odbiornika są zapisywane dopiero po zmianie o 2 dB lub 0,5 m, pozycja po 0,25 m, najwyżej co 5 sekund i najpóźniej po minucie. Wewnętrznie adapter nadal liczy z każdą wartością. Włączone: przy szybkim profilu kilkaset zapisów na sekundę. To doprowadza małe komputery, takie jak Raspberry Pi, do granic możliwości i obciąża wszystkie inne adaptery."
+    "stateFullRateHelp": "Wyłączone (zalecane). Włączone: pozycja oraz, na poziomie „Na bieżąco”, pojedyncze wartości dla każdego odbiornika są zapisywane przy każdym przetworzonym komunikacie zamiast z ograniczeniem. Przy krótkim interwale zbierania to kilkaset zapisów na sekundę. To doprowadza małe komputery, takie jak Raspberry Pi, do granic możliwości i obciąża wszystkie inne adaptery."
 }

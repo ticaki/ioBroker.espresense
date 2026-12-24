@@ -113,7 +113,7 @@ See [Coming home](#coming-home).
 
 | Option | Default | Description |
 |---|---|---|
-| Profile for nodes, NSPanels and adapter (`nodeTuning`) | Balanced (new instances) | How quickly positions follow: report rate, RSSI smoothing, minimum change and the collecting interval of the adapter. Sent on adapter start to all nodes (retained on `espresense/rooms/*/<key>/set`, so rebooting and new nodes get it too) and to the NSPanels. *Calm* (5 s / 15 s / 0.5 m / 10 s; values of the node firmware, removes the values set by the adapter), *Balanced* (3 s / 8 s / 0.5 m / 3 s), *Fast* (2 s / 5 s / 0.3 m / 1 s), *Custom*, *not managed*: nothing is sent, NSPanels and collecting interval have their own settings. |
+| Profile for nodes, NSPanels and adapter (`nodeTuning`) | Balanced (new instances) | How quickly positions follow: report rate, RSSI smoothing, minimum change and the collecting interval of the adapter. Sent on adapter start to all nodes (retained on `espresense/rooms/*/<key>/set`, so rebooting and new nodes get it too) and to the NSPanels. *Calm* (5 s / 15 s / 0.5 m / 10 s; values of the node firmware, removes the values set by the adapter), *Balanced* (3 s / 9 s / 0.5 m / 6 s), *Fast* (2 s / 6 s / 0.3 m / 4 s), *Custom*, *not managed*: nothing is sent, NSPanels and collecting interval have their own settings. |
 | `nodeSkipMs`, `nodeRssiWindowMs`, `nodeSkipDistance` | 3000 / 8000 / 0.5 | Values for the *Custom* profile |
 
 How fast positions and rooms react depends mostly on the nodes: they smooth the RSSI over `rssi_window_ms` and report a
@@ -715,6 +715,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
 - (ticaki) NSPanels can send a BLE signal themselves and report the nodes they hear, so all receivers measure each other: new states `devices.node_<sender>.<receiver>.rssiHour` and `rssiHourCount` per link
 - (ticaki) The tuning profile now covers nodes, NSPanels and the collecting interval of the adapter (with a profile the setting "MQTT handle interval" is only used for "Custom"); new instances start with "Balanced"
+- (ticaki) Profiles *Balanced* and *Fast* keep the proportions of the firmware values: three reports per smoothing window, the adapter calculates after every second report (3 s / 9 s / 6 s and 2 s / 6 s / 4 s)
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
 - (ticaki) Learn rooms and positions: guided recording of points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver

@@ -314,10 +314,10 @@
     "nodeSkipMs": "Min. time between reports (ms)",
     "nodeSkipMsHelp": "skip_ms: report a device at most this often (firmware default 5000)",
     "nodeTuning": "Profile for nodes, NSPanels and adapter",
-    "nodeTuningBalanced": "Balanced: after about 10-12 s (3 s / 8 s / 0.5 m / 3 s)",
+    "nodeTuningBalanced": "Balanced: after about 15 s (3 s / 9 s / 0.5 m / 6 s)",
     "nodeTuningCustom": "Custom",
     "nodeTuningDefault": "Calm: position follows after about 25-30 s (5 s / 15 s / 0.5 m / 10 s)",
-    "nodeTuningFast": "Fast: after about 6 s, less steady (2 s / 5 s / 0.3 m / 1 s)",
+    "nodeTuningFast": "Fast: after about 10 s, less steady (2 s / 6 s / 0.3 m / 4 s)",
     "nodeTuningHeader": "Speed",
     "nodeTuningHelp": "In brackets: report rate / smoothing / minimum change / collecting interval of the adapter. Sent to all nodes and NSPanels when the adapter starts.",
     "nodeTuningInfo": "Faster settings make room changes and positions react quicker but increase MQTT traffic and noise. iPhones decide themselves how often they transmit; a locked phone at rest transmits less often. Values you write to global.skip_ms / rssi_window_ms / skip_distance are overwritten on the next adapter start while a profile is active.",
@@ -603,6 +603,11 @@
     "learnError_otherDevice": "A point can only be recorded again with the device it was learned with.",
     "statePositionLive": "Write position and accuracy continuously",
     "statePositionLiveHelp": "On (default): the position is written as soon as the device moved by a quarter of its accuracy, at least 0.1 m; the accuracy after a change of 0.3 m. A device lying still hardly writes, a carried one continuously. Off: only after 0.25 m, at most every 5 seconds.",
+    "stateDetails": "Write the single values per receiver (signal level, distance, statistics)",
+    "stateDetailsHelp": "The values of every device at every receiver and between the receivers. They are meant for own scripts and for searching errors; room, position and presence do not depend on them, internally the adapter always calculates with every value. Off: these states are removed; of the links between the receivers the hourly value stays. Current: after a change of 2 dB or 20 %, never more often than every 4 seconds.",
+    "stateDetailsLive": "Current (on change, at most every 4 seconds)",
+    "stateDetailsOff": "Off",
+    "stateDetailsSlow": "Now and then (every 10 minutes)",
     "stateFullRate": "Write the values and the position of the devices with every report (high write load)",
-    "stateFullRateHelp": "Off (recommended): signal strength and distance per receiver are only written after a change of 2 dB or 0.5 m, the position after 0.25 m, at most every 5 seconds and at the latest after a minute. Internally the adapter still calculates with every value. On: with a fast profile several hundred writes per second. That brings small computers like a Raspberry Pi to their limit and burdens all other adapters."
+    "stateFullRateHelp": "Off (recommended). On: the position and, with the level \"Current\", the single values per receiver are written with every processed report instead of throttled. With a short collecting interval that is several hundred writes per second. That brings small computers like a Raspberry Pi to their limit and burdens all other adapters."
 }

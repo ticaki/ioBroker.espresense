@@ -15,11 +15,15 @@ export type Tuning = {
     handleS: number;
 };
 
-/** `default` are the values of the node firmware, the nodes are reset to them. */
+/**
+ * `default` are the values of the node firmware, the nodes are reset to them. The other profiles keep its proportions:
+ * the smoothing window holds three reports, the adapter calculates after every second one. With other numbers a window
+ * holds two or three reports in turns, which makes the values unsteady by itself.
+ */
 const PROFILES: Record<string, Tuning> = {
     default: { skipMs: 5000, windowMs: 15_000, distance: 0.5, handleS: 10 },
-    balanced: { skipMs: 3000, windowMs: 8000, distance: 0.5, handleS: 3 },
-    fast: { skipMs: 2000, windowMs: 5000, distance: 0.3, handleS: 1 },
+    balanced: { skipMs: 3000, windowMs: 9000, distance: 0.5, handleS: 6 },
+    fast: { skipMs: 2000, windowMs: 6000, distance: 0.3, handleS: 4 },
 };
 
 const limit = (value: unknown, def: number, min: number, max: number): number =>

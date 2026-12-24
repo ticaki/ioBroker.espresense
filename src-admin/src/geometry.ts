@@ -71,6 +71,10 @@ export const deviationColor: Record<Deviation, string> = {
  */
 export function linkLevel(hour: number | undefined, raw: number | undefined): number | undefined {
     const valid = (v: number | undefined): v is number => v !== undefined && Number.isFinite(v) && v < 0 && v !== -1;
+    // the single values are switched off: only the value of the last hour exists
+    if (raw === undefined) {
+        return valid(hour) ? Math.round(hour) : undefined;
+    }
     // a silent link is reset to -1, the value of its last hour stays: it is outdated then
     if (!valid(raw)) {
         return undefined;

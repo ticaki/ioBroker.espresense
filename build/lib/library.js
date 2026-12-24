@@ -267,10 +267,10 @@ class Library extends BaseClass {
    * @returns void
    */
   async writedp(dp, val, obj = null, ack = true, options = {}) {
-    var _a;
+    var _a, _b;
     dp = this.cleandp(dp);
     let node = this.readdb(dp);
-    const del = !this.isDirAllowed(dp);
+    const del = !this.isDirAllowed(dp) || ((_a = this.writeRule(dp)) == null ? void 0 : _a.never) === true;
     if (node === void 0) {
       if (!obj || !obj.common || !obj.type) {
         this.log.warn(`writedp try to create a state without object informations, skipping ${dp}!`);
@@ -313,7 +313,7 @@ class Library extends BaseClass {
       if (rule && !this.throttle.has(dp) && node.val === val && node.ack && !options.force) {
         this.throttle.seed(
           dp,
-          this.convertToType(val, (_a = node.stateTyp) != null ? _a : typeof val),
+          this.convertToType(val, (_b = node.stateTyp) != null ? _b : typeof val),
           rule
         );
         return;
@@ -336,6 +336,26 @@ class Library extends BaseClass {
         });
       }
     }
+  }
+  /**
+   * Remove the states that are not written any more, see WriteRule.never. Their values stay in memory.
+   *
+   * @returns number of removed states
+   */
+  async removeUnwritten() {
+    var _a;
+    let removed = 0;
+    for (const [id, node] of Object.entries(this.stateDataBase)) {
+      if ((node == null ? void 0 : node.type) === "state" && ((_a = this.writeRule(id)) == null ? void 0 : _a.never)) {
+        try {
+          await this.adapter.delObjectAsync(id);
+          removed++;
+        } catch {
+        }
+        this.throttle.delete(id);
+      }
+    }
+    return removed;
   }
   /** Write the throttled values that were held back long enough. */
   async writeDue() {

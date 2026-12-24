@@ -148,11 +148,19 @@ export class Espresense extends utils.Adapter {
         });
         this.library = new Library(this);
         // the configuration is not known yet here, it is read with every value
-        this.library.writeRule = id =>
-            writeRule(id, this.config?.stateFullRate === true, this.config?.statePositionLive !== false, device => {
-                const quality = this.library.readdb(`devices.${device}.positionQuality`)?.val;
-                return typeof quality === 'number' ? quality : undefined;
-            });
+        this.library.writeRule = id => {
+            const details = this.config?.stateDetails;
+            return writeRule(
+                id,
+                this.config?.stateFullRate === true,
+                this.config?.statePositionLive !== false,
+                device => {
+                    const quality = this.library.readdb(`devices.${device}.positionQuality`)?.val;
+                    return typeof quality === 'number' ? quality : undefined;
+                },
+                details === 'off' || details === 'live' ? details : 'slow',
+            );
+        };
         this.calibrations = this.createCalibrations();
         this.roomEnums = this.createRoomEnums();
         this.learnFile = new JsonFile(this, LEARN_FILE);
@@ -312,6 +320,12 @@ export class Espresense extends utils.Adapter {
             );
         }
         await this.library.initStates(await this.getStatesAsync('*'));
+        if (this.config.stateDetails === 'off') {
+            const removed = await this.library.removeUnwritten();
+            if (removed) {
+                this.log.info(`${removed} states with single values per receiver removed, they are switched off`);
+            }
+        }
 
         const rooms = this.library.getStates('rooms.*.positionsArray');
         for (const id in rooms) {

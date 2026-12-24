@@ -159,6 +159,8 @@ function panelSuite(suite, name, native, defineTests) {
                     MQTTUsername: '',
                     MQTTPassword: '',
                     nodeTuning: '',
+                    // the tests read the single values per receiver
+                    stateDetails: 'live',
                     MQTTHandleInterval: 1,
                     unseenTime: 10,
                     selectedDevices: [],
