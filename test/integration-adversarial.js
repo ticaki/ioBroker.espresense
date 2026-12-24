@@ -31,6 +31,21 @@ function freePort() {
     });
 }
 
+/** Waits until something listens on the port: the adapter first asks js-controller whether the port is free. */
+async function listening(port, timeout = 20_000) {
+    for (const end = Date.now() + timeout; Date.now() < end; await sleep(250)) {
+        const open = await new Promise(resolve => {
+            const s = net.connect(port, '127.0.0.1');
+            s.once('connect', () => resolve(true)).once('error', () => resolve(false));
+            s.once('connect', () => s.destroy());
+        });
+        if (open) {
+            return;
+        }
+    }
+    throw new Error(`nothing listens on port ${port}`);
+}
+
 /** handle interval is 1 s in this suite; wait 3 intervals */
 const SETTLE = 3500;
 
@@ -267,7 +282,7 @@ tests.integration(path.join(__dirname, '..'), {
                         MQTTServerIp: '',
                         MQTTServerPort: port,
                         MQTTUsername: USER,
-                        MQTTPassword: await harness.encryptValue(PASS),
+                        MQTTPassword: PASS, // encrypted by the harness (encryptedNative)
                         MQTTHandleInterval: 1,
                         unseenTime: 30,
                         selectedDevices: [],
@@ -277,7 +292,8 @@ tests.integration(path.join(__dirname, '..'), {
                     },
                 });
                 await harness.startAdapterAndWait();
-                await sleep(3000);
+                // a crash is reported by the first test
+                await listening(port).catch(() => undefined);
             });
 
             beforeEach(function () {
@@ -314,6 +330,7 @@ tests.integration(path.join(__dirname, '..'), {
                     this.skip();
                 }
                 let connected = false;
+                let reason;
                 try {
                     const c = await mqtt.connectAsync(`mqtt://127.0.0.1:${port}`, {
                         username: USER,
@@ -323,10 +340,11 @@ tests.integration(path.join(__dirname, '..'), {
                     });
                     connected = true;
                     await c.endAsync(true);
-                } catch {
-                    connected = false;
+                } catch (e) {
+                    reason = e;
                 }
                 expect(connected, 'login with wrong password must fail').to.equal(false);
+                expect(reason?.code, 'refused by the broker, not by a closed port').to.not.equal('ECONNREFUSED');
                 await sleep(1000);
                 expect(!harness.didAdapterStop(), 'alive after wrong credentials').to.equal(true);
             });
@@ -337,6 +355,7 @@ tests.integration(path.join(__dirname, '..'), {
                     this.skip();
                 }
                 let connected = false;
+                let reason;
                 try {
                     const c = await mqtt.connectAsync(`mqtt://127.0.0.1:${port}`, {
                         reconnectPeriod: 0,
@@ -344,10 +363,11 @@ tests.integration(path.join(__dirname, '..'), {
                     });
                     connected = true;
                     await c.endAsync(true);
-                } catch {
-                    connected = false;
+                } catch (e) {
+                    reason = e;
                 }
                 expect(connected, 'anonymous login must fail when username/password are configured').to.equal(false);
+                expect(reason?.code, 'refused by the broker, not by a closed port').to.not.equal('ECONNREFUSED');
                 await sleep(1000);
                 expect(!harness.didAdapterStop(), 'alive after anonymous').to.equal(true);
             });
