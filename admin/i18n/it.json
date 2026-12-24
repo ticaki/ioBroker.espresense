@@ -602,7 +602,7 @@
     "learnError_noRoute": "Per questo punto non è ancora salvato alcun tragitto.",
     "learnError_otherDevice": "Un punto può essere registrato di nuovo solo con il dispositivo con cui è stato appreso.",
     "statePositionLive": "Scrivere posizione e precisione in continuo",
-    "statePositionLiveHelp": "Attivato (predefinito): la posizione e la sua precisione vengono scritte non appena cambiano di 0,1 m. Disattivato: solo da 0,25 m, al massimo ogni 5 secondi.",
+    "statePositionLiveHelp": "Attivato (predefinito): la posizione viene scritta non appena il dispositivo si è spostato di un quarto della sua precisione, almeno 0,1 m; la precisione da una variazione di 0,3 m. Un dispositivo fermo scrive pochissimo, uno portato in continuo. Disattivato: solo da 0,25 m, al massimo ogni 5 secondi.",
     "stateFullRate": "Scrivere i valori e la posizione dei dispositivi a ogni messaggio (alto carico di scrittura)",
     "stateFullRateHelp": "Disattivato (consigliato): intensità del segnale e distanza per ricevitore vengono scritte solo dopo una variazione di 2 dB o 0,5 m, la posizione dopo 0,25 m, al massimo ogni 5 secondi e al più tardi dopo un minuto. Internamente l’adattatore calcola comunque con ogni valore. Attivato: con un profilo veloce, diverse centinaia di scritture al secondo. Questo porta al limite computer piccoli come un Raspberry Pi e grava su tutti gli altri adattatori."
 }

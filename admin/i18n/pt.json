@@ -602,7 +602,7 @@
     "learnError_noRoute": "Ainda não há nenhum trajeto guardado para este ponto.",
     "learnError_otherDevice": "Um ponto só pode ser gravado novamente com o dispositivo com que foi aprendido.",
     "statePositionLive": "Gravar posição e precisão continuamente",
-    "statePositionLiveHelp": "Ligado (predefinição): a posição e a sua precisão são gravadas assim que mudam 0,1 m. Desligado: só a partir de 0,25 m, no máximo a cada 5 segundos.",
+    "statePositionLiveHelp": "Ligado (predefinição): a posição é gravada assim que o dispositivo se move um quarto da sua precisão, pelo menos 0,1 m; a precisão a partir de uma alteração de 0,3 m. Um dispositivo parado quase não grava, um transportado grava continuamente. Desligado: só a partir de 0,25 m, no máximo a cada 5 segundos.",
     "stateFullRate": "Gravar os valores e a posição dos dispositivos a cada mensagem (alta carga de escrita)",
     "stateFullRateHelp": "Desligado (recomendado): a intensidade do sinal e a distância por recetor só são gravadas após uma alteração de 2 dB ou 0,5 m, a posição após 0,25 m, no máximo a cada 5 segundos e o mais tardar após um minuto. Internamente o adaptador continua a calcular com cada valor. Ligado: com um perfil rápido, várias centenas de gravações por segundo. Isso leva ao limite computadores pequenos como um Raspberry Pi e sobrecarrega todos os outros adaptadores."
 }

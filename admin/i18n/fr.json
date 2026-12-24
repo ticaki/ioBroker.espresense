@@ -602,7 +602,7 @@
     "learnError_noRoute": "Aucun itinéraire n’est encore enregistré pour ce point.",
     "learnError_otherDevice": "Un point ne peut être réenregistré qu’avec l’appareil avec lequel il a été appris.",
     "statePositionLive": "Écrire la position et la précision en continu",
-    "statePositionLiveHelp": "Activé (par défaut) : la position et sa précision sont écrites dès qu’elles changent de 0,1 m. Désactivé : seulement à partir de 0,25 m, au plus toutes les 5 secondes.",
+    "statePositionLiveHelp": "Activé (par défaut) : la position est écrite dès que l’appareil s’est déplacé d’un quart de sa précision, au moins 0,1 m ; la précision à partir d’un changement de 0,3 m. Un appareil posé n’écrit presque pas, un appareil porté en continu. Désactivé : seulement à partir de 0,25 m, au plus toutes les 5 secondes.",
     "stateFullRate": "Écrire les valeurs et la position des appareils à chaque message (forte charge d’écriture)",
     "stateFullRateHelp": "Désactivé (recommandé) : la puissance du signal et la distance par récepteur ne sont écrites qu’après un changement de 2 dB ou 0,5 m, la position après 0,25 m, au plus toutes les 5 secondes et au plus tard après une minute. En interne, l’adaptateur calcule toujours avec chaque valeur. Activé : avec un profil rapide, plusieurs centaines d’écritures par seconde. Cela pousse les petits ordinateurs comme un Raspberry Pi à leur limite et charge tous les autres adaptateurs."
 }

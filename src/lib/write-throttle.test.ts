@@ -143,10 +143,21 @@ describe('write rules', () => {
             expect(writeRule(id), id).to.deep.include({ delta: DISTANCE_DELTA_M, minMs: FAST_WRITE_MS });
         }
         expect(writeRule('devices.phone.position')?.minMs).to.equal(FAST_WRITE_MS);
-        // live: the first decimal place, without the slowest rate; that is what the adapter is started with
+        // live, that is what the adapter is started with: by a quarter of the expected error, at least 0.1 m
         expect(writeRule('devices.phone.position', false, true)).to.deep.include({ delta: 0.1 });
         expect(writeRule('devices.phone.position', false, true)).to.not.have.property('minMs');
-        expect(writeRule('devices.phone.positionQuality', false, true)).to.deep.include({ delta: 0.1 });
+        expect(writeRule('devices.phone.position', false, true, () => 1.6)?.delta).to.be.closeTo(0.4, 1e-9);
+        expect(writeRule('devices.phone.positionHome3d', false, true, () => 0.2)?.delta).to.equal(0.1);
+        expect(writeRule('devices.phone.position', false, true, () => -1)?.delta).to.equal(0.1);
+        expect(writeRule('devices.phone.positionQuality', false, true)).to.deep.include({ delta: 0.3 });
+        expect(writeRule('devices.phone.positionQuality', false, true)).to.not.have.property('minMs');
+        // a device lying still jitters: nothing is written, a walking one is
+        const live = writeRule('devices.phone.position', false, true, () => 1.6)!;
+        const p = new WriteThrottle();
+        expect(p.offer('p', '[4,2,0]', 0, live)).to.equal(true);
+        expect(p.offer('p', '[4.2,2.1,0]', 1000, live)).to.equal(false);
+        expect(p.offer('p', '[3.9,1.8,0]', 2000, live)).to.equal(false);
+        expect(p.offer('p', '[4.5,2,0]', 3000, live)).to.equal(true);
         expect(writeRule('devices.phone.kitchen.rssi', false, true)?.minMs).to.equal(FAST_WRITE_MS);
         // only if the user asks for it they are written with every report; statistics and links stay slow
         for (const id of ['devices.phone.kitchen.rssi', 'devices.phone.kitchen.distance', 'devices.phone.position']) {

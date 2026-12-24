@@ -602,7 +602,7 @@
     "learnError_noRoute": "Für diesen Punkt ist noch keine Route gespeichert.",
     "learnError_otherDevice": "Ein Punkt kann nur mit dem Gerät neu aufgenommen werden, mit dem er gelernt wurde.",
     "statePositionLive": "Position und Genauigkeit laufend schreiben",
-    "statePositionLiveHelp": "Ein (Vorgabe): Die Position und ihre Genauigkeit werden geschrieben, sobald sie sich um 0,1 m ändern. Aus: erst ab 0,25 m, höchstens alle 5 Sekunden.",
+    "statePositionLiveHelp": "Ein (Vorgabe): Die Position wird geschrieben, sobald sich das Gerät um ein Viertel ihrer Genauigkeit bewegt hat, mindestens 0,1 m; die Genauigkeit ab 0,3 m Änderung. Ein liegendes Gerät schreibt so kaum, ein getragenes laufend. Aus: erst ab 0,25 m, höchstens alle 5 Sekunden.",
     "stateFullRate": "Werte und Position der Geräte mit jeder Meldung schreiben (hohe Schreiblast)",
     "stateFullRateHelp": "Aus (empfohlen): Signalstärke und Abstand je Empfänger werden erst ab 2 dB bzw. 0,5 m Änderung geschrieben, die Position ab 0,25 m, jeweils höchstens alle 5 Sekunden und spätestens nach einer Minute. Der Adapter rechnet intern trotzdem mit jedem Wert. Ein: bei schnellem Profil mehrere hundert Schreibvorgänge pro Sekunde. Das bringt kleine Rechner wie einen Raspberry Pi an die Grenze und belastet alle anderen Adapter mit."
 }

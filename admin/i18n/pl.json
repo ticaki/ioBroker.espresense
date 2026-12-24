@@ -602,7 +602,7 @@
     "learnError_noRoute": "Dla tego punktu nie zapisano jeszcze trasy.",
     "learnError_otherDevice": "Punkt można nagrać ponownie tylko urządzeniem, którym został nauczony.",
     "statePositionLive": "Zapisuj pozycję i dokładność na bieżąco",
-    "statePositionLiveHelp": "Włączone (domyślnie): pozycja i jej dokładność są zapisywane, gdy tylko zmienią się o 0,1 m. Wyłączone: dopiero od 0,25 m, najwyżej co 5 sekund.",
+    "statePositionLiveHelp": "Włączone (domyślnie): pozycja jest zapisywana, gdy urządzenie przesunie się o jedną czwartą jej dokładności, co najmniej 0,1 m; dokładność od zmiany o 0,3 m. Leżące urządzenie prawie nie zapisuje, noszone na bieżąco. Wyłączone: dopiero od 0,25 m, najwyżej co 5 sekund.",
     "stateFullRate": "Zapisuj wartości i pozycję urządzeń przy każdym komunikacie (duże obciążenie zapisem)",
     "stateFullRateHelp": "Wyłączone (zalecane): siła sygnału i odległość dla każdego odbiornika są zapisywane dopiero po zmianie o 2 dB lub 0,5 m, pozycja po 0,25 m, najwyżej co 5 sekund i najpóźniej po minucie. Wewnętrznie adapter nadal liczy z każdą wartością. Włączone: przy szybkim profilu kilkaset zapisów na sekundę. To doprowadza małe komputery, takie jak Raspberry Pi, do granic możliwości i obciąża wszystkie inne adaptery."
 }

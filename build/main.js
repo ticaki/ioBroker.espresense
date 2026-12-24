@@ -152,7 +152,11 @@ class Espresense extends utils.Adapter {
     this.library = new import_library.Library(this);
     this.library.writeRule = (id) => {
       var _a, _b;
-      return (0, import_write_throttle.writeRule)(id, ((_a = this.config) == null ? void 0 : _a.stateFullRate) === true, ((_b = this.config) == null ? void 0 : _b.statePositionLive) !== false);
+      return (0, import_write_throttle.writeRule)(id, ((_a = this.config) == null ? void 0 : _a.stateFullRate) === true, ((_b = this.config) == null ? void 0 : _b.statePositionLive) !== false, (device) => {
+        var _a2;
+        const quality = (_a2 = this.library.readdb(`devices.${device}.positionQuality`)) == null ? void 0 : _a2.val;
+        return typeof quality === "number" ? quality : void 0;
+      });
     };
     this.calibrations = this.createCalibrations();
     this.roomEnums = this.createRoomEnums();

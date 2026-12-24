@@ -602,7 +602,7 @@
     "learnError_noRoute": "Voor dit punt is nog geen route opgeslagen.",
     "learnError_otherDevice": "Een punt kan alleen opnieuw worden opgenomen met het apparaat waarmee het geleerd is.",
     "statePositionLive": "Positie en nauwkeurigheid doorlopend schrijven",
-    "statePositionLiveHelp": "Aan (standaard): de positie en de nauwkeurigheid worden geschreven zodra ze 0,1 m veranderen. Uit: pas vanaf 0,25 m, hooguit elke 5 seconden.",
+    "statePositionLiveHelp": "Aan (standaard): de positie wordt geschreven zodra het apparaat een kwart van de nauwkeurigheid is verplaatst, minstens 0,1 m; de nauwkeurigheid vanaf 0,3 m verandering. Een liggend apparaat schrijft nauwelijks, een gedragen apparaat doorlopend. Uit: pas vanaf 0,25 m, hooguit elke 5 seconden.",
     "stateFullRate": "Waarden en positie van de apparaten bij elk bericht schrijven (hoge schrijfbelasting)",
     "stateFullRateHelp": "Uit (aanbevolen): signaalsterkte en afstand per ontvanger worden pas geschreven na een verandering van 2 dB of 0,5 m, de positie na 0,25 m, hooguit elke 5 seconden en uiterlijk na een minuut. Intern rekent de adapter toch met elke waarde. Aan: bij een snel profiel enkele honderden schrijfacties per seconde. Dat brengt kleine computers zoals een Raspberry Pi aan hun grens en belast alle andere adapters."
 }

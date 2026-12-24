@@ -602,7 +602,7 @@
     "learnError_noRoute": "No route is stored for this point yet.",
     "learnError_otherDevice": "A point can only be recorded again with the device it was learned with.",
     "statePositionLive": "Write position and accuracy continuously",
-    "statePositionLiveHelp": "On (default): the position and its accuracy are written as soon as they change by 0.1 m. Off: only after 0.25 m, at most every 5 seconds.",
+    "statePositionLiveHelp": "On (default): the position is written as soon as the device moved by a quarter of its accuracy, at least 0.1 m; the accuracy after a change of 0.3 m. A device lying still hardly writes, a carried one continuously. Off: only after 0.25 m, at most every 5 seconds.",
     "stateFullRate": "Write the values and the position of the devices with every report (high write load)",
     "stateFullRateHelp": "Off (recommended): signal strength and distance per receiver are only written after a change of 2 dB or 0.5 m, the position after 0.25 m, at most every 5 seconds and at the latest after a minute. Internally the adapter still calculates with every value. On: with a fast profile several hundred writes per second. That brings small computers like a Raspberry Pi to their limit and burdens all other adapters."
 }

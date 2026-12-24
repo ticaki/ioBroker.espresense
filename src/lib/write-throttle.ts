@@ -11,7 +11,12 @@ export const SLOW_WRITE_MS = 60_000;
 export const POSITION_DELTA_M = 0.25;
 /** the quality of a position is written if it changed this much (m) */
 export const QUALITY_DELTA_M = 0.3;
-/** position and its quality while they are written live: the first decimal place (m), without a slowest rate */
+/**
+ * A position written live: as soon as the device moved by this share of the expected error of the position, at least
+ * LIVE_DELTA_M. A device lying still jitters by more than 0.1 m all the time while its position is only known to 1-2 m:
+ * that would be written every few seconds without saying anything.
+ */
+export const LIVE_ACCURACY_SHARE = 0.25;
 export const LIVE_DELTA_M = 0.1;
 /**
  * fastest rate of a throttled state, however much it changes: nothing has to be written every second or two, on a
@@ -65,8 +70,7 @@ const position: WriteRule = {
     minMs: FAST_WRITE_MS,
 };
 const quality: WriteRule = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M, minMs: FAST_WRITE_MS };
-const livePosition: WriteRule = { everyMs: SLOW_WRITE_MS, delta: LIVE_DELTA_M, distance: planeDistance };
-const liveQuality: WriteRule = { everyMs: SLOW_WRITE_MS, delta: LIVE_DELTA_M };
+const liveQuality: WriteRule = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M };
 const level: WriteRule = { everyMs: SLOW_WRITE_MS, delta: LEVEL_DELTA_DB, minMs: FAST_WRITE_MS };
 const distance: WriteRule = { everyMs: SLOW_WRITE_MS, delta: DISTANCE_DELTA_M, minMs: FAST_WRITE_MS };
 /** values of a device at a receiver that change with every report */
@@ -83,10 +87,16 @@ const LINK_UNTHROTTLED = ['presense', 'rssiHour', 'rssiHourCount', 'calibrate2m'
  *
  * @param id state id without namespace
  * @param fullRate the user asked for the values and the position of the devices with every report
- * @param positionLive position and its quality are written as soon as their first decimal place changes
+ * @param positionLive position and its quality are written as soon as they changed clearly, without a slowest rate
+ * @param accuracy expected error of the position of a device in m, see LIVE_ACCURACY_SHARE
  * @returns undefined if the state is written with every change
  */
-export function writeRule(id: string, fullRate = false, positionLive = false): WriteRule | undefined {
+export function writeRule(
+    id: string,
+    fullRate = false,
+    positionLive = false,
+    accuracy?: (device: string) => number | undefined,
+): WriteRule | undefined {
     const [root, device, key, state] = id.split('.');
     if (root !== 'devices' || !key) {
         return undefined;
@@ -96,7 +106,15 @@ export function writeRule(id: string, fullRate = false, positionLive = false): W
             return undefined;
         }
         if (key === 'position' || key === 'positionHome3d') {
-            return positionLive ? livePosition : position;
+            if (!positionLive) {
+                return position;
+            }
+            const error = accuracy?.(device);
+            const delta = Math.max(
+                LIVE_DELTA_M,
+                (typeof error === 'number' && error > 0 ? error : 0) * LIVE_ACCURACY_SHARE,
+            );
+            return { everyMs: SLOW_WRITE_MS, delta, distance: planeDistance };
         }
         return key === 'positionQuality' ? (positionLive ? liveQuality : quality) : undefined;
     }

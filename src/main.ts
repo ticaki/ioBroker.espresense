@@ -149,7 +149,10 @@ export class Espresense extends utils.Adapter {
         this.library = new Library(this);
         // the configuration is not known yet here, it is read with every value
         this.library.writeRule = id =>
-            writeRule(id, this.config?.stateFullRate === true, this.config?.statePositionLive !== false);
+            writeRule(id, this.config?.stateFullRate === true, this.config?.statePositionLive !== false, device => {
+                const quality = this.library.readdb(`devices.${device}.positionQuality`)?.val;
+                return typeof quality === 'number' ? quality : undefined;
+            });
         this.calibrations = this.createCalibrations();
         this.roomEnums = this.createRoomEnums();
         this.learnFile = new JsonFile(this, LEARN_FILE);

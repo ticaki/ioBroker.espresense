@@ -21,6 +21,7 @@ __export(write_throttle_exports, {
   DISTANCE_DELTA_M: () => DISTANCE_DELTA_M,
   FAST_WRITE_MS: () => FAST_WRITE_MS,
   LEVEL_DELTA_DB: () => LEVEL_DELTA_DB,
+  LIVE_ACCURACY_SHARE: () => LIVE_ACCURACY_SHARE,
   LIVE_DELTA_M: () => LIVE_DELTA_M,
   POSITION_DELTA_M: () => POSITION_DELTA_M,
   QUALITY_DELTA_M: () => QUALITY_DELTA_M,
@@ -33,6 +34,7 @@ module.exports = __toCommonJS(write_throttle_exports);
 const SLOW_WRITE_MS = 6e4;
 const POSITION_DELTA_M = 0.25;
 const QUALITY_DELTA_M = 0.3;
+const LIVE_ACCURACY_SHARE = 0.25;
 const LIVE_DELTA_M = 0.1;
 const FAST_WRITE_MS = 5e3;
 const LEVEL_DELTA_DB = 2;
@@ -59,15 +61,14 @@ const position = {
   minMs: FAST_WRITE_MS
 };
 const quality = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M, minMs: FAST_WRITE_MS };
-const livePosition = { everyMs: SLOW_WRITE_MS, delta: LIVE_DELTA_M, distance: planeDistance };
-const liveQuality = { everyMs: SLOW_WRITE_MS, delta: LIVE_DELTA_M };
+const liveQuality = { everyMs: SLOW_WRITE_MS, delta: QUALITY_DELTA_M };
 const level = { everyMs: SLOW_WRITE_MS, delta: LEVEL_DELTA_DB, minMs: FAST_WRITE_MS };
 const distance = { everyMs: SLOW_WRITE_MS, delta: DISTANCE_DELTA_M, minMs: FAST_WRITE_MS };
 const LEVELS = ["rssi", "rawRssi"];
 const DISTANCES = ["distance", "distanceConverted"];
 const STATISTICS = ["rssiVar", "var", "int"];
 const LINK_UNTHROTTLED = ["presense", "rssiHour", "rssiHourCount", "calibrate2m"];
-function writeRule(id, fullRate = false, positionLive = false) {
+function writeRule(id, fullRate = false, positionLive = false, accuracy) {
   const [root, device, key, state] = id.split(".");
   if (root !== "devices" || !key) {
     return void 0;
@@ -77,7 +78,15 @@ function writeRule(id, fullRate = false, positionLive = false) {
       return void 0;
     }
     if (key === "position" || key === "positionHome3d") {
-      return positionLive ? livePosition : position;
+      if (!positionLive) {
+        return position;
+      }
+      const error = accuracy == null ? void 0 : accuracy(device);
+      const delta = Math.max(
+        LIVE_DELTA_M,
+        (typeof error === "number" && error > 0 ? error : 0) * LIVE_ACCURACY_SHARE
+      );
+      return { everyMs: SLOW_WRITE_MS, delta, distance: planeDistance };
     }
     return key === "positionQuality" ? positionLive ? liveQuality : quality : void 0;
   }
@@ -226,6 +235,7 @@ class WriteThrottle {
   DISTANCE_DELTA_M,
   FAST_WRITE_MS,
   LEVEL_DELTA_DB,
+  LIVE_ACCURACY_SHARE,
   LIVE_DELTA_M,
   POSITION_DELTA_M,
   QUALITY_DELTA_M,

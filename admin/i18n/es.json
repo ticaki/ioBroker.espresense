@@ -602,7 +602,7 @@
     "learnError_noRoute": "Todavía no hay ninguna ruta guardada para este punto.",
     "learnError_otherDevice": "Un punto solo puede grabarse de nuevo con el dispositivo con el que se aprendió.",
     "statePositionLive": "Escribir posición y precisión de forma continua",
-    "statePositionLiveHelp": "Activado (predeterminado): la posición y su precisión se escriben en cuanto cambian 0,1 m. Desactivado: solo a partir de 0,25 m, como máximo cada 5 segundos.",
+    "statePositionLiveHelp": "Activado (predeterminado): la posición se escribe en cuanto el dispositivo se ha movido una cuarta parte de su precisión, al menos 0,1 m; la precisión a partir de un cambio de 0,3 m. Un dispositivo en reposo apenas escribe, uno en movimiento de forma continua. Desactivado: solo a partir de 0,25 m, como máximo cada 5 segundos.",
     "stateFullRate": "Escribir los valores y la posición de los dispositivos con cada mensaje (alta carga de escritura)",
     "stateFullRateHelp": "Desactivado (recomendado): la intensidad de señal y la distancia por receptor solo se escriben tras un cambio de 2 dB o 0,5 m, la posición tras 0,25 m, como máximo cada 5 segundos y a más tardar tras un minuto. Internamente el adaptador sigue calculando con cada valor. Activado: con un perfil rápido, varios cientos de escrituras por segundo. Eso lleva al límite a equipos pequeños como una Raspberry Pi y carga a todos los demás adaptadores."
 }
