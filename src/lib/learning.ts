@@ -29,7 +29,7 @@ import {
     type House,
     type HouseRoom,
 } from './house-plan';
-import { suggestRoute } from './route';
+import { blocksWay, suggestRoute } from './route';
 import { LearnedRoom, type LearnedRoomOptions, type LearnedRoomState } from './learned-room';
 import { NOT_HOME } from './room-assignment';
 import { weightedVariance } from './rssi-filter';
@@ -1998,14 +1998,26 @@ export class Learning {
         }
         const { room, anchor } = start;
         const outline = this.planRoomOf(room);
-        const tall = this.host.house()?.obstacles.filter(o => o.floor === outline?.floor) ?? [];
-        const points = outline
-            ? suggestRoute(
-                  outline.points,
-                  [anchor.x, anchor.y],
-                  tall.map(o => o.points),
-              )
-            : [];
+        const house = this.host.house();
+        const here = <T extends { floor?: string }>(items: T[] = []): T[] =>
+            items.filter(i => i.floor === outline?.floor);
+        // plans stored by an older version only know the tall furniture
+        const furniture = here([...(house?.obstacles ?? []), ...(house?.furniture ?? [])]).filter(blocksWay);
+        let points: [number, number][] = [];
+        // with less of it if nothing is left to walk on, e.g. between the stairs of a staircase
+        for (const blocks of [furniture, here(house?.obstacles), []]) {
+            points = outline
+                ? suggestRoute(
+                      outline.points,
+                      [anchor.x, anchor.y],
+                      blocks.map(f => f.points),
+                      here(house?.walls),
+                  )
+                : [];
+            if (points.length) {
+                break;
+            }
+        }
         return { room, anchor: anchor.id, points };
     }
 

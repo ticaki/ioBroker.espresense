@@ -1582,12 +1582,21 @@ class Learning {
     }
     const { room, anchor } = start;
     const outline = this.planRoomOf(room);
-    const tall = (_b = (_a = this.host.house()) == null ? void 0 : _a.obstacles.filter((o) => o.floor === (outline == null ? void 0 : outline.floor))) != null ? _b : [];
-    const points = outline ? (0, import_route.suggestRoute)(
-      outline.points,
-      [anchor.x, anchor.y],
-      tall.map((o) => o.points)
-    ) : [];
+    const house = this.host.house();
+    const here = (items = []) => items.filter((i) => i.floor === (outline == null ? void 0 : outline.floor));
+    const furniture = here([...(_a = house == null ? void 0 : house.obstacles) != null ? _a : [], ...(_b = house == null ? void 0 : house.furniture) != null ? _b : []]).filter(import_route.blocksWay);
+    let points = [];
+    for (const blocks of [furniture, here(house == null ? void 0 : house.obstacles), []]) {
+      points = outline ? (0, import_route.suggestRoute)(
+        outline.points,
+        [anchor.x, anchor.y],
+        blocks.map((f) => f.points),
+        here(house == null ? void 0 : house.walls)
+      ) : [];
+      if (points.length) {
+        break;
+      }
+    }
     return { room, anchor: anchor.id, points };
   }
   /**

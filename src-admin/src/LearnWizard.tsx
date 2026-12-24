@@ -28,6 +28,8 @@ import {
     pointsIn,
     learnDevice,
     progress,
+    samePlace,
+    teacherOf,
     deviceColors,
     formatNumber,
     type EnumInfo,
@@ -475,9 +477,25 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
             setName('');
         }
     };
-    const { total, done } = progress(status, learnDevice(status) ?? props.device);
+    const device = learnDevice(status) ?? props.device;
+    const { total, done } = progress(status, device);
+    const teacher = device ? teacherOf(status.points, device) : undefined;
+    const nameOfDevice = (id: string): string => props.devices.find(d => d.id === id)?.name ?? id;
     return (
         <>
+            {device && teacher && (
+                <Alert
+                    severity="info"
+                    sx={{ mb: 1 }}
+                    data-testid="learn-second-device"
+                >
+                    {t(teacher.shared ? 'flSecondDeviceShared' : 'flSecondDevice', {
+                        n: teacher.shared,
+                        device: nameOfDevice(device),
+                        other: nameOfDevice(teacher.device),
+                    })}
+                </Alert>
+            )}
             <Typography sx={{ mb: 1 }}>{t('flPointMeaning')}</Typography>
             <Typography>{t('flRoomsText')}</Typography>
             {props.floorSelect}
@@ -644,7 +662,7 @@ function RoomsStep(props: LearnWizardProps): React.JSX.Element {
                     </Select>
                 </FormControl>
             )}
-            {total > 0 && (
+            {total > 0 && !teacher && (
                 <Alert
                     severity="info"
                     sx={{ mt: 1 }}
@@ -818,8 +836,6 @@ function RecordStep(props: LearnWizardProps & { walk: WalkUi }): React.JSX.Eleme
     const heightText = heightDraft ?? (proposed === undefined ? '' : formatNumber(proposed, lang));
     const height = parseHeight(heightText);
     // points of the other devices: recorded at exactly such a place, the point is a base (see src/lib/extrapolate.ts)
-    const samePlace = (a: { x: number; y: number }, b: { x: number; y: number }): boolean =>
-        Math.abs(a.x - b.x) < 0.011 && Math.abs(a.y - b.y) < 0.011;
     const colors = deviceColors(status.points);
     const nameOfDevice = (id: string): string => props.devices.find(d => d.id === id)?.name ?? id;
     const basePlaces = changeable
@@ -1181,7 +1197,9 @@ function RecordStep(props: LearnWizardProps & { walk: WalkUi }): React.JSX.Eleme
                                 {t('flKeepOld')}
                             </Button>
                         ) : (
-                            !complete && (
+                            // the plan of a room counts the points of all devices: below them there is nothing to leave out
+                            !complete &&
+                            pointsIn(status, room ?? '') < (status.rooms.find(r => r.id === room)?.target ?? 0) && (
                                 <Button
                                     sx={BIG}
                                     disabled={props.busy || !room}

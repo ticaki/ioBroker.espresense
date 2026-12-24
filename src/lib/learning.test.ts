@@ -1247,8 +1247,27 @@ describe('routes', () => {
         expect(w.send('routeSave', { room: 'Eins', anchor: point.id, points }).error).to.equal('learnError_otherRoom');
         w.learning.followPlan({ moved: true, follow: ([px, py], floor) => ({ point: [px + 1, py], floor }) });
         expect(w.data.routes![0].points[0]).to.deep.equal([suggestion.points[0][0] + 1, suggestion.points[0][1]]);
+        const suggested = (): [number, number][] =>
+            w.send('routeSuggest', { room: 'Eins', anchor: point.id }).suggestion.points;
+        w.house.furniture = [];
+        const free = suggested();
+        // a large piece of furniture at the wall changes the way, one that fills the room is left out
+        const { points: outline, floor } = w.house.rooms[0];
+        const piece = { id: 'bed', type: 'bed', name: '', height: 0.6, floor };
+        const [xs, ys] = [outline.map(p => p[0]), outline.map(p => p[1])];
+        const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+        const square = (size: number): [number, number][] => [
+            [x0, y0],
+            [x0 + size, y0],
+            [x0 + size, y0 + size],
+            [x0, y0 + size],
+        ];
+        w.house.furniture = [{ ...piece, points: square(1.2) }];
+        expect(suggested()).to.not.deep.equal(free);
+        w.house.furniture = [{ ...piece, points: square(50) }];
+        expect(suggested()).to.deep.equal(free);
         w.house = undefined;
-        expect(w.send('routeSuggest', { room: 'Eins', anchor: point.id }).suggestion.points).to.deep.equal([]);
+        expect(suggested()).to.deep.equal([]);
     });
 });
 

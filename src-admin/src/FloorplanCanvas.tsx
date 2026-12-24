@@ -13,8 +13,10 @@ import {
     roundCm,
     type Vec3,
     wallDistance,
+    middleOfOpening,
+    middleOfWall,
 } from './geometry';
-import type { Translate } from './learn';
+import { formatNumber, type Translate } from './learn';
 import PlanLegend, { PLAN_COLORS, qualityColor } from './PlanLegend';
 import { insidePolygon, nearestOnLine, suggestPlaces } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
@@ -118,6 +120,7 @@ export interface FloorplanCanvasProps {
     selectedNode?: string;
     selectedDevice?: string;
     placingNode?: string;
+    /** lines between all receivers, otherwise only those of the selected one */
     showPairs: boolean;
     dark: boolean;
     height: number;
@@ -234,11 +237,19 @@ export const NODE_PALETTE = ['#1976d2', '#9c27b0', '#00897b', '#ef6c00', '#5d403
 
 export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.Element {
     const { nodes, devices, measuredBetween, dark, sketch, onChangeSketch, t } = props;
+    const metres = (value: number): string => formatNumber(value, props.lang ?? 'en', 2, 2);
     const svgRef = useRef<SVGSVGElement>(null);
     const [height, setHeight] = useState(() => storedHeight() ?? props.height);
     const resizing = useRef<{ pointerId: number; y: number; height: number } | null>(null);
-    /** "Ctrl + mouse wheel zooms", shown for a moment when the wheel scrolls the page over the plan */
-    const [zoomHint, setZoomHint] = useState(false);
+    /** how to move and zoom the plan, shown for a moment when the wheel or a finger scrolls the page over it */
+    const [zoomHint, setZoomHint] = useState<'fpZoomHint' | 'fpTouchHint' | undefined>();
+    const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const showHint = useCallback((hint: 'fpZoomHint' | 'fpTouchHint'): void => {
+        setZoomHint(hint);
+        clearTimeout(hintTimer.current);
+        hintTimer.current = setTimeout(() => setZoomHint(undefined), 1500);
+    }, []);
+    useEffect(() => () => clearTimeout(hintTimer.current), []);
     const [width, setWidth] = useState(800);
     const [view, setView] = useState<View | null>(null);
     const [interaction, setInteraction] = useState<Interaction | null>(null);
@@ -336,7 +347,6 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         if (!el) {
             return;
         }
-        let hintTimer: ReturnType<typeof setTimeout> | undefined;
         let gesture: number | undefined;
         const zoomAt = (clientX: number, clientY: number, factor: number): void => {
             const r = el.getBoundingClientRect();
@@ -352,9 +362,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         const onWheel = (e: WheelEvent): void => {
             if (!e.ctrlKey && !e.metaKey) {
                 if (e.deltaY) {
-                    setZoomHint(true);
-                    clearTimeout(hintTimer);
-                    hintTimer = setTimeout(() => setZoomHint(false), 1500);
+                    showHint('fpZoomHint');
                 }
                 return;
             }
@@ -379,18 +387,28 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             e.preventDefault();
             gesture = undefined;
         };
+        // one finger scrolls the page, except on something that can be dragged; two fingers belong to the plan
+        const onTouch = (e: TouchEvent): void => {
+            const dragged = e.target instanceof Element && e.target.closest('[data-drag]');
+            if (e.cancelable && (e.touches.length > 1 || dragged)) {
+                e.preventDefault();
+            }
+        };
+        el.addEventListener('touchstart', onTouch, { passive: false });
+        el.addEventListener('touchmove', onTouch, { passive: false });
         el.addEventListener('wheel', onWheel, { passive: false });
         el.addEventListener('gesturestart', onGestureStart);
         el.addEventListener('gesturechange', onGestureChange);
         el.addEventListener('gestureend', onGestureEnd);
         return () => {
-            clearTimeout(hintTimer);
+            el.removeEventListener('touchstart', onTouch);
+            el.removeEventListener('touchmove', onTouch);
             el.removeEventListener('wheel', onWheel);
             el.removeEventListener('gesturestart', onGestureStart);
             el.removeEventListener('gesturechange', onGestureChange);
             el.removeEventListener('gestureend', onGestureEnd);
         };
-    }, [height]);
+    }, [height, showHint]);
 
     // drag the bar below the plan to change its height
     const onResizeDown = (e: React.PointerEvent<HTMLDivElement>): void => {
@@ -771,12 +789,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
 
     // ---- node pairs ----
     const pairs: React.JSX.Element[] = [];
-    if (props.showPairs) {
+    // without all lines at least those of the chosen receiver
+    if (props.showPairs || props.selectedNode) {
         const list = nodes.filter(n => n.pos);
         for (let i = 0; i < list.length; i++) {
             for (let j = i + 1; j < list.length; j++) {
                 const a = list[i];
                 const b = list[j];
+                if (!props.showPairs && props.selectedNode !== a.id && props.selectedNode !== b.id) {
+                    continue;
+                }
                 const pa = nodePos(a) as Vec3;
                 const pb = nodePos(b) as Vec3;
                 const geo = distance3(pa, pb);
@@ -830,9 +852,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                                     {...halo}
                                     strokeWidth={2.5}
                                 >
-                                    {`${geo.toFixed(2)} m`}
+                                    {`${metres(geo)} m`}
                                     {measured !== undefined
-                                        ? ` · ${t('fpMeasured')} ${measured.toFixed(2)} m (${dev! > 0 ? '+' : ''}${dev}%)`
+                                        ? ` · ${t('fpMeasured')} ${metres(measured)} m (${dev! > 0 ? '+' : ''}${dev}%)`
                                         : ''}
                                     {levels ? ` · ${levels}` : ''}
                                 </text>
@@ -932,7 +954,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         fill={c}
                         {...halo}
                     >
-                        {`${n.name}: ${dist.toFixed(2)} m`}
+                        {`${n.name}: ${metres(dist)} m`}
                     </text>
                 </g>,
             );
@@ -951,6 +973,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 <g
                     key={`n_${n.id}`}
                     data-node={n.id}
+                    data-drag={props.onMoveNode ? '' : undefined}
                     style={{ cursor: !props.onMoveNode ? 'pointer' : dragging ? 'grabbing' : 'grab' }}
                     pointerEvents={props.walkMarks ? 'none' : undefined}
                     onPointerDown={e => onNodeDown(e, n)}
@@ -1027,7 +1050,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             fill={fg}
                             {...halo}
                         >
-                            {`${p[0].toFixed(2)}, ${p[1].toFixed(2)}`}
+                            {`x ${metres(p[0])} · y ${metres(p[1])}`}
                         </text>
                     )}
                 </g>
@@ -1038,6 +1061,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     let houseEl: React.JSX.Element | null = null;
     if (props.house) {
         const { rooms, walls, openings, obstacles } = props.house;
+        const outlines = rooms.map(r => r.points);
         const path = (points: [number, number][]): string => points.map(([x, y]) => toScreen(x, y).join(',')).join(' ');
         houseEl = (
             <g
@@ -1103,8 +1127,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     );
                 })}
                 {walls.map((w, i) => {
-                    const [x1, y1] = toScreen(...w.a);
-                    const [x2, y2] = toScreen(...w.b);
+                    const [[x1, y1], [x2, y2]] = middleOfWall(w, outlines).map(p => toScreen(...p));
                     return (
                         <line
                             key={i}
@@ -1114,13 +1137,12 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             y2={y2}
                             stroke={wallColor}
                             strokeWidth={Math.max(w.thickness * v.scale, 2)}
-                            strokeLinecap="round"
+                            strokeLinecap={w.exterior ? 'butt' : 'round'}
                         />
                     );
                 })}
                 {openings.map((o, i) => {
-                    const [x1, y1] = toScreen(...o.a);
-                    const [x2, y2] = toScreen(...o.b);
+                    const [[x1, y1], [x2, y2]] = middleOfOpening(o, walls, outlines).map(p => toScreen(...p));
                     return (
                         <line
                             key={i}
@@ -1228,6 +1250,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 key={`lp_${p.id}`}
                 data-point={p.id}
                 data-points={members.length}
+                data-drag={props.onMovePoint ? '' : undefined}
                 style={{ cursor: held?.moved ? 'grabbing' : 'pointer' }}
                 pointerEvents={props.onSelectPoint ? undefined : 'none'}
                 onPointerDown={onPointDown}
@@ -1400,6 +1423,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     <g
                         key={`rw_${i}`}
                         data-testid={`learn-waypoint-${i}`}
+                        data-drag={route.onAdd ? '' : undefined}
                         style={{ cursor: route.onAdd ? 'grab' : 'default' }}
                         pointerEvents={route.onAdd ? undefined : 'none'}
                         onPointerDown={e => onWaypointDown(e, i)}
@@ -1501,7 +1525,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         fill={MARKER_COLOR}
                         {...halo}
                     >
-                        {`${best.free.toFixed(2)} m`}
+                        {`${metres(best.free)} m`}
                     </text>
                 </g>,
             );
@@ -1513,6 +1537,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
         markerEl = (
             <g
                 data-testid="learn-marker"
+                data-drag={props.onMoveMarker ? '' : undefined}
                 style={{ cursor: props.onMoveMarker ? 'grab' : 'default' }}
                 onPointerDown={onMarkerDown}
             >
@@ -1680,12 +1705,14 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 data-testid="espresense-floorplan"
                 width="100%"
                 height={height}
+                // the whole plan or the sketch is being dragged
+                data-drag={onChangeSketch || props.onMoveHouse ? '' : undefined}
                 style={{
                     display: 'block',
                     background: bg,
                     border: `1px solid ${gridColor}`,
                     borderRadius: 4,
-                    touchAction: 'none',
+                    touchAction: onChangeSketch || props.onMoveHouse ? 'none' : 'pan-y',
                     userSelect: 'none',
                     cursor:
                         props.placingNode || (props.locked && props.onMoveMarker)
@@ -1700,6 +1727,10 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 onPointerUp={onUp}
                 onPointerCancel={e => {
                     pointers.current.delete(e.pointerId);
+                    if (interaction?.kind === 'pan' && e.pointerType === 'touch') {
+                        // the browser took over: the page is scrolled
+                        showHint('fpTouchHint');
+                    }
                     setInteraction(null);
                 }}
             >
@@ -1739,7 +1770,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     y
                 </text>
                 <g
-                    pointerEvents={onChangeSketch || props.onMoveHouse || props.locked ? 'none' : undefined}
+                    pointerEvents={
+                        onChangeSketch || props.onMoveHouse || props.locked || props.placingNode ? 'none' : undefined
+                    }
                     opacity={onChangeSketch || props.onMoveHouse || props.locked ? 0.6 : 1}
                 >
                     {pairs}
@@ -1747,7 +1780,10 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     {deviceEls}
                     {nodeEls}
                 </g>
-                {!onChangeSketch && !props.onMoveHouse && pointEls}
+                {!onChangeSketch && !props.onMoveHouse && (
+                    // while a receiver is being placed a tap on a point means the place, not the point
+                    <g pointerEvents={props.placingNode ? 'none' : undefined}>{pointEls}</g>
+                )}
                 {suggestionEls}
                 {basePlaceEls}
                 {anchorEl}
@@ -1815,7 +1851,6 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 }}
             >
                 {`${t('fpGrid')}: ${step} m`}
-                {props.placingNode ? ` · ${t('fpPlaceHint')}` : ''}
             </div>
             {zoomHint && (
                 <div
@@ -1831,10 +1866,12 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                         color: '#fff',
                         fontSize: 14,
                         pointerEvents: 'none',
-                        whiteSpace: 'nowrap',
+                        width: 'max-content',
+                        maxWidth: '80%',
+                        textAlign: 'center',
                     }}
                 >
-                    {t('fpZoomHint')}
+                    {t(zoomHint)}
                 </div>
             )}
             <div

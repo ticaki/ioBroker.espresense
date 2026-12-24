@@ -300,6 +300,32 @@ export function deviceColors(points: LearnPoint[]): Map<string, string> {
     return new Map(devices.map((id, i) => [id, COLORS[i % COLORS.length]]));
 }
 
+/** Recorded at the same place with two devices the points connect both (see src/lib/extrapolate.ts). */
+export const samePlace = (a: { x: number; y: number }, b: { x: number; y: number }): boolean =>
+    Math.abs(a.x - b.x) < 0.011 && Math.abs(a.y - b.y) < 0.011;
+
+/** From so many points on another device has something to teach. */
+const TEACHER_POINTS = 3;
+
+/**
+ * Another device that knows the rooms better: its points are converted, only a few have to be recorded at the same place.
+ *
+ * @param points all learned points
+ * @param device the device that is being learned
+ * @returns the device with the most points and how many places both share, undefined if there is none
+ */
+export function teacherOf(points: LearnPoint[], device: string): { device: string; shared: number } | undefined {
+    const own = points.filter(p => p.device === device);
+    const others = [...new Set(points.map(p => p.device))]
+        .filter(id => id !== device)
+        .map(id => ({ id, points: points.filter(p => p.device === id) }))
+        .sort((a, b) => b.points.length - a.points.length);
+    const best = others[0];
+    return best && best.points.length >= TEACHER_POINTS && best.points.length > own.length
+        ? { device: best.id, shared: own.filter(p => best.points.some(o => samePlace(o, p))).length }
+        : undefined;
+}
+
 /** Translate and fill in {placeholders}. */
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 

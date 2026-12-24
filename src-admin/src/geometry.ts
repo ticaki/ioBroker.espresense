@@ -1,5 +1,7 @@
 /** Pure helpers for the floorplan: no React, no socket. */
 
+import { insidePolygon, nearestOnLine } from '../../src/lib/house-plan';
+
 export type Vec3 = [number, number, number];
 
 /** Parses a position state value ("[x,y,z]" string or array). Returns undefined for anything else. */
@@ -160,4 +162,68 @@ export function wallDistance(
         nearest = Math.min(nearest ?? Infinity, free);
     }
     return nearest;
+}
+
+type Point = [number, number];
+export type PlanWall = { a: Point; b: Point; thickness: number; exterior: boolean };
+
+/**
+ * Middle line of an outer wall for the drawing. The plan has its inner side: drawn along that line half of the wall would
+ * cover the room. Longer at the corners of the building, so that two outer walls meet there.
+ *
+ * @param wall wall of the floor plan
+ * @param rooms outlines of the rooms of this floor
+ * @returns its ends; those of the plan for walls between rooms
+ */
+export function middleOfWall(wall: PlanWall, rooms: Point[][]): [Point, Point] {
+    const { a, b, thickness, exterior } = wall;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!exterior || !(length > 0)) {
+        return [a, b];
+    }
+    const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    const at = (from: Point, along: number, across: number): Point => [
+        from[0] + ux * along - uy * across,
+        from[1] + uy * along + ux * across,
+    ];
+    const inRoom = (p: Point): boolean => rooms.some(r => insidePolygon(p, r));
+    const left = inRoom(at(a, length / 2, 0.05));
+    if (left === inRoom(at(a, length / 2, -0.05))) {
+        return [a, b]; // no room or one on both sides
+    }
+    const out = ((left ? -1 : 1) * thickness) / 2;
+    const longer = (from: Point, direction: 1 | -1): number =>
+        inRoom(at(from, direction * 0.05, out)) || inRoom(at(from, direction * 0.05, -Math.sign(out) * 0.05))
+            ? 0
+            : direction * thickness;
+    return [at(a, longer(a, -1), out), at(b, longer(b, 1), out)];
+}
+
+/**
+ * Doors and windows of an outer wall lie in its middle, too.
+ *
+ * @param opening ends of the door or window
+ * @param opening.a one end
+ * @param opening.b the other one
+ * @param walls walls of this floor
+ * @param rooms outlines of the rooms of this floor
+ * @returns its ends for the drawing
+ */
+export function middleOfOpening(opening: { a: Point; b: Point }, walls: PlanWall[], rooms: Point[][]): [Point, Point] {
+    const { a, b } = opening;
+    const centre: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const wall = walls.find(w => {
+        const [x, y] = nearestOnLine(centre, w.a, w.b);
+        return w.exterior && Math.hypot(x - centre[0], y - centre[1]) < 0.05;
+    });
+    if (!wall) {
+        return [a, b];
+    }
+    // across the wall by as much as the wall itself
+    const [start, end] = middleOfWall(wall, rooms);
+    const length = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]);
+    const [nx, ny] = [-(wall.b[1] - wall.a[1]) / length, (wall.b[0] - wall.a[0]) / length];
+    const across = ((start[0] + end[0]) / 2 - wall.a[0]) * nx + ((start[1] + end[1]) / 2 - wall.a[1]) * ny;
+    const move = (p: Point): Point => [p[0] + nx * across, p[1] + ny * across];
+    return [move(a), move(b)];
 }

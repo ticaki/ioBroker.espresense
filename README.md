@@ -350,10 +350,12 @@ the device is carried through one room. During a walk the NSPanels report every 
 profile is chosen; afterwards the normal rate is back.
 - *Free walk:* move the device through the whole room, also into the corners and at different heights, and put it down where
   it usually lies.
-- *Guided walk:* choose a learned point of the room as start. The adapter proposes a route along the walls; change it in the
-  plan (tap to add a waypoint, tap a line to insert one, drag to move). The route is the way of the device, not yours: lead it
-  also where you only lean over, e.g. across the bed. It is stored for the room. Then: the device lies on the point for 10 s,
-  follow the route and put it back for 10 s, the same in the other direction, then move freely. Keep a similar height during a
+- *Guided walk:* choose a learned point of the room as start. The adapter proposes a route along the walls, 45 cm away
+  from them and from large furniture; in narrow places it comes closer. Furniture of 1 m² and more (bed, table, sofa) and
+  everything higher than 1 m is walked around, over small and low pieces the arm reaches. It only knows what is drawn in
+  home3d. Change the route in the plan (tap to add a waypoint, tap a line to insert one, drag to move). The route is the way
+  of the device, not yours: lead it also where you only lean over, e.g. across the bed. It is stored for the room. Then: the
+  device lies on the point for 10 s, follow the route and put it back for 10 s, the same in the other direction, then move freely. Keep a similar height during a
   round (it is asked for before the start), except below sloping ceilings. Started from a PC nothing has to be tapped on the way.
 - While a walk runs, a tap into the plan marks where the device is right now.
 
@@ -363,12 +365,12 @@ off they change nothing. Guided rounds with a tap at the start point (or *Back a
 taps into the plan; everything else only tells the room.
 
 **Points of one device for another:** while learning, the points of the other devices are shown as diamonds. Tap one and record
-there without moving the marker: this point is a *base*. From it the difference between the two devices is known, and the other
-points of the first device are converted for the second one (and the other way round) until it recorded them itself; a real
-measurement always wins. The difference is one value for all receivers, the mean over the receivers of the base: at one place the
-receivers differ by fading much more than by device. In a room with a base the first base of that room is used, elsewhere the
-first base of all. From three bases on the adapter leaves out each base once and checks whether the median of all bases
-predicts them better; if so, it is used.
+there without moving the marker: this is a *shared point*, three of them are enough for a second device. From it the
+difference between the two devices is known, and the other points of the first device are converted for the second one (and the other way round) until it recorded them itself; a real
+measurement always wins. The difference is one value for all receivers, the mean over the receivers of the shared point: at one place the
+receivers differ by fading much more than by device. In a room with a shared point the first one of that room is used,
+elsewhere the first one of all. From three shared points on the adapter leaves out each of them once and checks whether the
+median of all predicts them better; if so, it is used.
 
 ### Floor plan from 3D Home
 
@@ -732,8 +734,9 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Floorplan: with learned points, the floorplan shows the signal level between receivers instead of the measured distance; a distance measured with an NSPanel as sender is ignored
 - (ticaki) Learning: a point is recorded in 30 s instead of 60 s, the mean is exact to a few tenths of a dB already
 - (ticaki) Learning: a recorded point is stored at once, it can be recorded again or deleted right away; taking it over is no longer needed
-- (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a base), the other points of that device are converted with the mean difference for the new one until it recorded them itself
+- (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a shared point), the other points of that device are converted with the mean difference for the new one until it recorded them itself
 - (ticaki) Learning: a learned point can have a height above the floor, preset on furniture of the floor plan; it is used for the height in `position` and `positionHome3d`
+- (ticaki) Floorplan: on a phone one finger scrolls the page, two fingers move and zoom the plan; the receiver table shows every value on small screens too, absorption, RX offset and maximum distance are explained under *Fine tuning*; the browser remembers the switches of the view; with learned rooms the lines between receivers are only shown for the receiver tapped on
 - (ticaki) Learning: walks record every single report of all receivers while a device is carried through a room, freely or guided: from a learned point along a route drawn into the plan, there and back. Positions can be tapped into the plan meanwhile. The receivers report faster during a walk. Walks are only used for rooms and positions if switched on
 - (ticaki) Floor plan: all furniture of the home3d plan is drawn
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point

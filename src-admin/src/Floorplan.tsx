@@ -1,4 +1,4 @@
-import type React from 'react';
+import React from 'react';
 import { ConfigGeneric, type ConfigGenericProps, type ConfigGenericState } from '@iobroker/json-config';
 import {
     Alert,
@@ -10,7 +10,6 @@ import {
     DialogContent,
     DialogTitle,
     FormControlLabel,
-    Grid,
     IconButton,
     Link,
     MenuItem,
@@ -90,7 +89,10 @@ interface FloorplanState extends ConfigGenericState {
     selectedDevice?: string;
     placingNode?: string;
     showAllDevices: boolean;
-    showPairs: boolean;
+    /** undefined = never chosen, see pairsShown */
+    showPairs?: boolean;
+    /** receiver with its fine tuning unfolded */
+    tuneNode?: string;
     error?: string;
     /** stored background sketch, always fixed */
     sketch?: Sketch;
@@ -132,6 +134,32 @@ interface FloorplanState extends ConfigGenericState {
 }
 
 const POLL_MS = 1000;
+
+/** Switches of the view, kept by the browser for all instances */
+const VIEW_KEY = 'espresense.floorplanView';
+const VIEW_SWITCHES = [
+    'showPairs',
+    'showAllDevices',
+    'sketchVisible',
+    'houseVisible',
+    'learnPointsVisible',
+    'roomColors',
+] as const;
+type ViewSwitches = Partial<Pick<FloorplanState, (typeof VIEW_SWITCHES)[number]>>;
+
+function storedView(): ViewSwitches {
+    try {
+        const stored: unknown = JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? '{}');
+        return Object.fromEntries(
+            VIEW_SWITCHES.flatMap(key => {
+                const value = (stored as Record<string, unknown> | null)?.[key];
+                return typeof value === 'boolean' ? [[key, value]] : [];
+            }),
+        );
+    } catch {
+        return {};
+    }
+}
 /** While the learning bar is closed the state of learning is only asked for with every so many polls */
 const CLOSED_POLL_EVERY = 5;
 const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi', 'max_distance'];
@@ -171,6 +199,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     private pollCount = 0;
     /** number of the last command, older answers are out of date */
     private learnCount = 0;
+    private readonly planRef = React.createRef<HTMLDivElement>();
 
     constructor(props: ConfigGenericProps) {
         super(props);
@@ -180,7 +209,6 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             nodeNames: {},
             deviceNames: {},
             showAllDevices: false,
-            showPairs: true,
             sketchVisible: true,
             sketchBusy: false,
             learnedRooms: {},
@@ -193,8 +221,37 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
             houseBusy: false,
             calibrations: [],
             panelRooms: [],
+            ...storedView(),
         };
     }
+
+    /**
+     * Change switches of the view, the browser keeps them.
+     *
+     * @param change the switches
+     */
+    private setView(change: ViewSwitches): void {
+        this.setState(change as FloorplanState);
+        try {
+            window.localStorage.setItem(VIEW_KEY, JSON.stringify({ ...storedView(), ...change }));
+        } catch {
+            // private mode or storage disabled: kept until the page is reloaded
+        }
+    }
+
+    /** Lines between all receivers: they help to calibrate distances, with learned points they only cover the plan. */
+    private get pairsShown(): boolean {
+        const { showPairs, learn } = this.state;
+        return showPairs ?? (!!learn && !learn.enabled);
+    }
+
+    /**
+     * Name of a receiver, the same everywhere.
+     *
+     * @param id its id
+     * @returns its name
+     */
+    private readonly receiverName = (id: string): string => this.state.nodeNames[id] ?? id;
 
     private get ns(): string {
         return `${this.props.oContext.adapterName}.${this.props.oContext.instance}`;
@@ -1009,7 +1066,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             control={
                                 <Switch
                                     checked={this.state.learnPointsVisible}
-                                    onChange={e => this.setState({ learnPointsVisible: e.target.checked })}
+                                    onChange={e => this.setView({ learnPointsVisible: e.target.checked })}
                                 />
                             }
                             label={`${this.getText('flShowPoints')} (${count})`}
@@ -1018,7 +1075,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             control={
                                 <Switch
                                     checked={this.state.roomColors}
-                                    onChange={e => this.setState({ roomColors: e.target.checked })}
+                                    onChange={e => this.setView({ roomColors: e.target.checked })}
                                 />
                             }
                             label={this.getText('flRoomColors')}
@@ -1147,7 +1204,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 <TableBody>
                                     {Object.entries(point.signals).map(([id, s]) => (
                                         <TableRow key={id}>
-                                            <TableCell>{this.roomName(id)}</TableCell>
+                                            <TableCell>{this.receiverName(id)}</TableCell>
                                             <TableCell>
                                                 {s.heard
                                                     ? `${Math.round(s.rssi)} dBm (${t('flValues', { n: s.n })})`
@@ -1312,7 +1369,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 }
                 device={device}
                 devices={devices.map(d => ({ id: d.id, name: d.name }))}
-                receiverName={id => this.state.nodeNames[id] ?? id}
+                receiverName={this.receiverName}
                 roomName={this.roomName}
                 roomAtPlace={this.learnRoomAt}
                 repeat={this.state.learnRepeat}
@@ -1430,6 +1487,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         const { floors } = this;
         // with learned points the distances between receivers do not matter, the levels are shown unrated
         const levels = !!this.state.learn?.enabled;
+        const weakestLabel = t(levels ? 'fpWeakestLink' : 'fpWorstPair');
         // a ceiling makes the measured distance too long, that says nothing about the node
         const others = (node: (typeof nodes)[number]): string[] =>
             nodes.filter(n => n.id !== node.id && n.pos && n.floor === node.floor).map(n => n.id);
@@ -1439,39 +1497,52 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 sx={{ p: 1, overflowX: 'auto' }}
             >
                 <Typography variant="subtitle1">{t('fpNodes')}</Typography>
-                <Table size="small">
+                <Table
+                    size="small"
+                    sx={theme => ({
+                        // not enough room for a table: every receiver is a card, each value with its name
+                        [theme.breakpoints.down('lg')]: {
+                            '&, & > tbody': { display: 'block' },
+                            '& > thead': { display: 'none' },
+                            '& > tbody > tr': {
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                columnGap: 2,
+                                py: 0.5,
+                                borderTop: `1px solid ${theme.palette.divider}`,
+                            },
+                            '& > tbody > tr > td': {
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1,
+                                minHeight: 40,
+                                p: 0,
+                                border: 0,
+                            },
+                            // the name, and on a phone room and floor, in a line of their own
+                            '& > tbody > tr > td:first-of-type': { width: '100%' },
+                            [theme.breakpoints.down('sm')]: {
+                                [`& > tbody > tr > td:nth-of-type(-n+${floors.length ? 3 : 2})`]: { width: '100%' },
+                            },
+                            '& > tbody > tr > td[data-label]::before': {
+                                content: 'attr(data-label)',
+                                color: theme.palette.text.secondary,
+                                whiteSpace: 'nowrap',
+                            },
+                        },
+                    })}
+                >
                     <TableHead>
                         <TableRow>
                             <TableCell>{t('fpNode')}</TableCell>
-                            <TableCell>
-                                <Tooltip title={t('frHint')}>
-                                    <span>{t('frRoom')}</span>
-                                </Tooltip>
-                            </TableCell>
+                            <TableCell>{t('frRoom')}</TableCell>
                             {floors.length > 0 && <TableCell>{t('fhFloor')}</TableCell>}
                             <TableCell>x (m)</TableCell>
                             <TableCell>y (m)</TableCell>
-                            <TableCell>
-                                <Tooltip title={t('fhHeightHint')}>
-                                    <span>z (m)</span>
-                                </Tooltip>
-                            </TableCell>
-                            <TableCell>
-                                <Tooltip title={t('fpAbsorptionHint')}>
-                                    <span>{t('fpAbsorption')}</span>
-                                </Tooltip>
-                            </TableCell>
-                            <TableCell>
-                                <Tooltip title={t('fpRxOffsetHint')}>
-                                    <span>{t('fpRxOffset')}</span>
-                                </Tooltip>
-                            </TableCell>
-                            <TableCell>
-                                <Tooltip title={t('fpMaxDistanceHint')}>
-                                    <span>{t('fpMaxDistance')}</span>
-                                </Tooltip>
-                            </TableCell>
-                            <TableCell>{t(levels ? 'fpWeakestLink' : 'fpWorstPair')}</TableCell>
+                            <TableCell>z (m)</TableCell>
+                            <TableCell>{weakestLabel}</TableCell>
+                            <TableCell />
                         </TableRow>
                     </TableHead>
                     <TableBody>
@@ -1520,152 +1591,229 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 p[axis] = roundCm(v);
                                 this.writePosition(n.id, p);
                             };
+                            const tuning = this.state.tuneNode === n.id;
+                            const fine = [
+                                {
+                                    key: 'fpMaxDistance',
+                                    unit: 'max-distance',
+                                    value: n.maxDistance,
+                                    save: (v: number) => void this.write(`rooms.${n.id}.max_distance`, Math.max(0, v)),
+                                },
+                                {
+                                    key: 'fpAbsorption',
+                                    unit: 'absorption',
+                                    value: n.absorption,
+                                    save: (v: number) => void this.write(`rooms.${n.id}.absorption`, v),
+                                },
+                                {
+                                    key: 'fpRxOffset',
+                                    unit: 'rx-offset',
+                                    value: n.rxOffset,
+                                    save: (v: number) => void this.write(`rooms.${n.id}.rx_offset_rssi`, Math.round(v)),
+                                },
+                            ];
                             return (
-                                <TableRow
-                                    key={n.id}
-                                    selected={selected}
-                                    hover
-                                    onClick={() => {
-                                        this.showFloor(n.floor);
-                                        this.setState({ selectedNode: n.id });
-                                    }}
-                                    data-testid={`node-row-${n.id}`}
-                                >
-                                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                                        <NodeSwatch index={index} />
-                                        <Box
-                                            component="span"
-                                            sx={{
-                                                display: 'inline-block',
-                                                width: 8,
-                                                height: 8,
-                                                borderRadius: '50%',
-                                                mr: 1,
-                                                bgcolor: n.online ? '#4caf50' : '#f44336',
-                                            }}
-                                            title={n.online ? 'online' : 'offline'}
-                                        />
-                                        {n.name}
-                                        {!n.online && !this.state.panelRooms.includes(n.id) && (
-                                            <Tooltip title={t('fpRemove')}>
-                                                <span>
-                                                    <IconButton
-                                                        size="small"
-                                                        sx={{ ml: 0.5 }}
-                                                        aria-label={t('fpRemove')}
-                                                        disabled={!this.props.alive}
-                                                        data-testid={`remove-node-${n.id}`}
-                                                        onClick={e => {
-                                                            e.stopPropagation();
-                                                            this.setState({ removeNode: n.id });
-                                                        }}
-                                                    >
-                                                        <DeleteOutlined fontSize="small" />
-                                                    </IconButton>
-                                                </span>
-                                            </Tooltip>
-                                        )}
-                                        {!n.pos && (
-                                            <Button
-                                                size="small"
-                                                sx={{ ml: 1 }}
-                                                variant={this.state.placingNode === n.id ? 'contained' : 'outlined'}
-                                                onClick={e => {
-                                                    e.stopPropagation();
-                                                    this.showFloor(n.floor);
-                                                    this.setState({
-                                                        placingNode: this.state.placingNode === n.id ? undefined : n.id,
-                                                    });
+                                <React.Fragment key={n.id}>
+                                    <TableRow
+                                        selected={selected}
+                                        hover
+                                        onClick={() => {
+                                            this.showFloor(n.floor);
+                                            this.setState({ selectedNode: n.id });
+                                        }}
+                                        data-testid={`node-row-${n.id}`}
+                                    >
+                                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            <NodeSwatch index={index} />
+                                            <Box
+                                                component="span"
+                                                sx={{
+                                                    display: 'inline-block',
+                                                    width: 8,
+                                                    height: 8,
+                                                    borderRadius: '50%',
+                                                    mr: 1,
+                                                    bgcolor: n.online ? '#4caf50' : '#f44336',
                                                 }}
-                                            >
-                                                {t('fpPlace')}
-                                            </Button>
-                                        )}
-                                    </TableCell>
-                                    <TableCell>
-                                        <RoomSelect
-                                            id={n.id}
-                                            enums={this.state.enums}
-                                            disabled={!this.props.alive}
-                                            onChoose={this.chooseEnum}
-                                            t={this.tr}
-                                        />
-                                    </TableCell>
-                                    {floors.length > 0 && (
-                                        <TableCell onClick={e => e.stopPropagation()}>
-                                            <Select
-                                                variant="standard"
-                                                value={n.floor ?? ''}
-                                                disabled={!this.props.alive || this.state.houseBusy}
-                                                onChange={e => void this.moveToFloor(n.id, e.target.value)}
-                                                SelectDisplayProps={
-                                                    {
-                                                        'data-testid': `floor-of-${n.id}`,
-                                                    } as React.HTMLAttributes<HTMLDivElement>
-                                                }
-                                            >
-                                                {floors.map(f => (
-                                                    <MenuItem
-                                                        key={f.id}
-                                                        value={f.id}
-                                                        sx={{ minHeight: 44 }}
-                                                    >
-                                                        {f.name}
-                                                    </MenuItem>
-                                                ))}
-                                            </Select>
+                                            />
+                                            {n.name}
+                                            {!n.online && (
+                                                <Typography
+                                                    component="span"
+                                                    variant="body2"
+                                                    color="error"
+                                                    sx={{ ml: 1 }}
+                                                >
+                                                    offline
+                                                </Typography>
+                                            )}
+                                            {!n.online && !this.state.panelRooms.includes(n.id) && (
+                                                <Tooltip title={t('fpRemove')}>
+                                                    <span>
+                                                        <IconButton
+                                                            size="small"
+                                                            sx={{ ml: 0.5 }}
+                                                            aria-label={t('fpRemove')}
+                                                            disabled={!this.props.alive}
+                                                            data-testid={`remove-node-${n.id}`}
+                                                            onClick={e => {
+                                                                e.stopPropagation();
+                                                                this.setState({ removeNode: n.id });
+                                                            }}
+                                                        >
+                                                            <DeleteOutlined fontSize="small" />
+                                                        </IconButton>
+                                                    </span>
+                                                </Tooltip>
+                                            )}
+                                            {!n.pos && (
+                                                <Button
+                                                    size="small"
+                                                    sx={{ ml: 1 }}
+                                                    variant={this.state.placingNode === n.id ? 'contained' : 'outlined'}
+                                                    onClick={e => {
+                                                        e.stopPropagation();
+                                                        this.showFloor(n.floor);
+                                                        const placing = this.state.placingNode !== n.id;
+                                                        this.setState(
+                                                            {
+                                                                placingNode: placing ? n.id : undefined,
+                                                                selectedNode: undefined,
+                                                            },
+                                                            () => {
+                                                                if (placing) {
+                                                                    this.planRef.current?.scrollIntoView({
+                                                                        block: 'start',
+                                                                    });
+                                                                }
+                                                            },
+                                                        );
+                                                    }}
+                                                >
+                                                    {t('fpPlace')}
+                                                </Button>
+                                            )}
                                         </TableCell>
-                                    )}
-                                    {([0, 1, 2] as const).map(axis => (
-                                        <TableCell key={axis}>
-                                            <NumberInput
-                                                value={n.pos?.[axis]}
-                                                onCommit={v => setAxis(axis, v)}
-                                                testId={`pos-${n.id}-${axis}`}
+                                        <TableCell data-label={t('frRoom')}>
+                                            <RoomSelect
+                                                id={n.id}
+                                                enums={this.state.enums}
+                                                disabled={!this.props.alive}
+                                                onChoose={this.chooseEnum}
+                                                t={this.tr}
                                             />
                                         </TableCell>
-                                    ))}
-                                    <TableCell>
-                                        <NumberInput
-                                            value={n.absorption}
-                                            onCommit={v => void this.write(`rooms.${n.id}.absorption`, v)}
-                                            width={48}
-                                        />
-                                    </TableCell>
-                                    <TableCell>
-                                        <NumberInput
-                                            value={n.rxOffset}
-                                            onCommit={v =>
-                                                void this.write(`rooms.${n.id}.rx_offset_rssi`, Math.round(v))
-                                            }
-                                            width={48}
-                                        />
-                                    </TableCell>
-                                    <TableCell>
-                                        <NumberInput
-                                            value={n.maxDistance}
-                                            onCommit={v =>
-                                                void this.write(`rooms.${n.id}.max_distance`, Math.max(0, v))
-                                            }
-                                            width={48}
-                                            testId={`max-distance-${n.id}`}
-                                        />
-                                    </TableCell>
-                                    <TableCell sx={{ color: levels ? undefined : color, whiteSpace: 'nowrap' }}>
-                                        {levels
-                                            ? weakest
-                                                ? `${this.state.nodeNames[weakest.other] ?? weakest.other}: ${weakest.text}`
-                                                : '–'
-                                            : worst
-                                              ? `${this.state.nodeNames[worst.other] ?? worst.other}: ${worst.rel > 0 ? '+' : ''}${Math.round(worst.rel * 100)}%`
-                                              : '–'}
-                                    </TableCell>
-                                </TableRow>
+                                        {floors.length > 0 && (
+                                            <TableCell
+                                                data-label={t('fhFloor')}
+                                                onClick={e => e.stopPropagation()}
+                                            >
+                                                <Select
+                                                    variant="standard"
+                                                    value={n.floor ?? ''}
+                                                    disabled={!this.props.alive || this.state.houseBusy}
+                                                    onChange={e => void this.moveToFloor(n.id, e.target.value)}
+                                                    SelectDisplayProps={
+                                                        {
+                                                            'data-testid': `floor-of-${n.id}`,
+                                                        } as React.HTMLAttributes<HTMLDivElement>
+                                                    }
+                                                >
+                                                    {floors.map(f => (
+                                                        <MenuItem
+                                                            key={f.id}
+                                                            value={f.id}
+                                                            sx={{ minHeight: 44 }}
+                                                        >
+                                                            {f.name}
+                                                        </MenuItem>
+                                                    ))}
+                                                </Select>
+                                            </TableCell>
+                                        )}
+                                        {([0, 1, 2] as const).map(axis => (
+                                            <TableCell
+                                                key={axis}
+                                                data-label={['x (m)', 'y', 'z'][axis]}
+                                            >
+                                                <NumberInput
+                                                    value={n.pos?.[axis]}
+                                                    lang={this.language}
+                                                    onCommit={v => setAxis(axis, v)}
+                                                    testId={`pos-${n.id}-${axis}`}
+                                                />
+                                            </TableCell>
+                                        ))}
+                                        <TableCell
+                                            data-label={weakestLabel}
+                                            sx={{ color: levels ? undefined : color }}
+                                        >
+                                            {levels
+                                                ? weakest
+                                                    ? `${this.state.nodeNames[weakest.other] ?? weakest.other}: ${weakest.text}`
+                                                    : '–'
+                                                : worst
+                                                  ? `${this.state.nodeNames[worst.other] ?? worst.other}: ${worst.rel > 0 ? '+' : ''}${Math.round(worst.rel * 100)}%`
+                                                  : '–'}
+                                        </TableCell>
+                                        <TableCell>
+                                            <Button
+                                                size="small"
+                                                aria-expanded={tuning}
+                                                onClick={e => {
+                                                    e.stopPropagation();
+                                                    this.setState({ tuneNode: tuning ? undefined : n.id });
+                                                }}
+                                                data-testid={`tune-${n.id}`}
+                                            >
+                                                {t('fpFineTuning')} {tuning ? '▴' : '▾'}
+                                            </Button>
+                                        </TableCell>
+                                    </TableRow>
+                                    {tuning && (
+                                        <TableRow data-testid={`tuning-${n.id}`}>
+                                            <TableCell colSpan={8}>
+                                                <Box
+                                                    sx={{
+                                                        display: 'grid',
+                                                        width: '100%',
+                                                        gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' },
+                                                        gap: 2,
+                                                        py: 1,
+                                                    }}
+                                                >
+                                                    {fine.map(({ key, value, unit, save }) => (
+                                                        <Box key={key}>
+                                                            <Box
+                                                                sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
+                                                            >
+                                                                <Typography variant="subtitle2">{t(key)}</Typography>
+                                                                <NumberInput
+                                                                    value={value}
+                                                                    lang={this.language}
+                                                                    onCommit={save}
+                                                                    width={56}
+                                                                    testId={`${unit}-${n.id}`}
+                                                                />
+                                                            </Box>
+                                                            <Typography
+                                                                variant="body2"
+                                                                color="text.secondary"
+                                                            >
+                                                                {t(`${key}Hint`)}
+                                                            </Typography>
+                                                        </Box>
+                                                    ))}
+                                                </Box>
+                                            </TableCell>
+                                        </TableRow>
+                                    )}
+                                </React.Fragment>
                             );
                         })}
                         {!nodes.length && (
                             <TableRow>
-                                <TableCell colSpan={10}>{t('fpNoNodes')}</TableCell>
+                                <TableCell colSpan={8}>{t('fpNoNodes')}</TableCell>
                             </TableRow>
                         )}
                     </TableBody>
@@ -1675,7 +1823,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     component="div"
                     sx={{ mt: 1 }}
                 >
-                    {t(levels ? 'fpCalibrationHintLevels' : 'fpCalibrationHint')}
+                    {t(levels ? 'fpCalibrationHintLevels' : 'fpCalibrationHint')} {t('frHint')} z: {t('fhHeightHint')}
                 </Typography>
             </Paper>
         );
@@ -1688,10 +1836,15 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
     ): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
         const sel = devices.find(d => d.id === this.state.selectedDevice);
+        const lang = this.language;
+        const metres = (v: number | undefined): string => (v === undefined ? '–' : `${formatNumber(v, lang, 2, 2)} m`);
+        // off: there are no states with single values, seldom: they may be some minutes old
+        const details = (this.props.data?.stateDetails as string | undefined) ?? 'slow';
+        const values = details !== 'off';
         return (
             <Paper
                 variant="outlined"
-                sx={{ p: 1 }}
+                sx={{ p: 1, overflowX: 'auto' }}
             >
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <Typography variant="subtitle1">{t('fpDevices')}</Typography>
@@ -1700,7 +1853,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             <Switch
                                 size="small"
                                 checked={this.state.showAllDevices}
-                                onChange={e => this.setState({ showAllDevices: e.target.checked })}
+                                onChange={e => this.setView({ showAllDevices: e.target.checked })}
                             />
                         }
                         label={`${t('fpShowAllDevices')} (${allCount})`}
@@ -1728,20 +1881,16 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         <Typography variant="subtitle2">
                             {sel.name} ({sel.id}){' '}
                             {sel.pos
-                                ? `· [${sel.pos.map(v => v.toFixed(2)).join(', ')}] · ±${sel.quality?.toFixed(2) ?? '?'} m`
+                                ? `· ${sel.pos.map((v, i) => `${'xyz'[i]} ${formatNumber(v, lang, 2, 2)}`).join(' · ')} · ±${sel.quality === undefined ? '? m' : metres(sel.quality)}`
                                 : `· ${t('fpNoPosition')}`}
                         </Typography>
                         <Table size="small">
                             <TableHead>
                                 <TableRow>
                                     <TableCell>{t('fpNode')}</TableCell>
-                                    <TableCell>{t('fpMeasured')}</TableCell>
-                                    <TableCell>
-                                        <Tooltip title={t('fpFromPositionHint')}>
-                                            <span>{t('fpFromPosition')}</span>
-                                        </Tooltip>
-                                    </TableCell>
-                                    <TableCell>RSSI</TableCell>
+                                    {values && <TableCell>{t('fpMeasured')}</TableCell>}
+                                    <TableCell>{t('fpFromPosition')}</TableCell>
+                                    {values && <TableCell>RSSI (dBm)</TableCell>}
                                     <TableCell />
                                 </TableRow>
                             </TableHead>
@@ -1765,11 +1914,9 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                                 <NodeSwatch index={index} />
                                                 {n.name}
                                             </TableCell>
-                                            <TableCell>{m !== undefined ? `${m.toFixed(2)} m` : '–'}</TableCell>
-                                            <TableCell>
-                                                {fromPos !== undefined ? `${fromPos.toFixed(2)} m` : '–'}
-                                            </TableCell>
-                                            <TableCell>{rssi !== undefined ? rssi.toFixed(0) : '–'}</TableCell>
+                                            {values && <TableCell>{metres(m)}</TableCell>}
+                                            <TableCell>{metres(fromPos)}</TableCell>
+                                            {values && <TableCell>{rssi?.toFixed(0) ?? '–'}</TableCell>}
                                             <TableCell>
                                                 <Tooltip title={t('fpCalibrate2mHint')}>
                                                     <span>
@@ -1777,7 +1924,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                                             size="small"
                                                             variant="outlined"
                                                             disabled={
-                                                                (m === undefined && !running) || !this.props.alive
+                                                                (values && m === undefined && !running) ||
+                                                                !this.props.alive
                                                             }
                                                             onClick={() =>
                                                                 this.setState({
@@ -1801,7 +1949,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             component="div"
                             sx={{ mt: 1 }}
                         >
-                            {t('fpCalibrate2mHint')}
+                            {t('fpFromPositionHint')} {t('fpCalibrate2mHint')}
+                            {details === 'live' ? '' : ` ${t(values ? 'fpValuesSlow' : 'fpValuesOff')}`}
                         </Typography>
                     </Box>
                 )}
@@ -1878,8 +2027,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 control={
                                     <Switch
                                         size="small"
-                                        checked={this.state.showPairs}
-                                        onChange={e => this.setState({ showPairs: e.target.checked })}
+                                        checked={this.pairsShown}
+                                        onChange={e => this.setView({ showPairs: e.target.checked })}
                                     />
                                 }
                                 label={t('fpShowPairs')}
@@ -1918,7 +2067,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 draft={this.state.sketchDraft}
                                 visible={this.state.sketchVisible}
                                 busy={this.state.sketchBusy}
-                                onVisible={sketchVisible => this.setState({ sketchVisible })}
+                                onVisible={sketchVisible => this.setView({ sketchVisible })}
                                 onFile={file => void this.editSketch(file)}
                                 onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
                                 onChange={this.changeSketch}
@@ -1936,7 +2085,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 busy={this.state.houseBusy}
                                 loadChoices={this.houseChoices}
                                 onSelect={choice => void this.houseCommand('houseSelect', { ...choice })}
-                                onVisible={houseVisible => this.setState({ houseVisible })}
+                                onVisible={houseVisible => this.setView({ houseVisible })}
                                 onDraft={houseDraft => this.setState({ houseDraft, placingNode: undefined })}
                                 onFix={() => void this.houseCommand('housePlace', { ...this.state.houseDraft })}
                                 onRemove={() => void this.houseCommand('houseRemove', { remove: true })}
@@ -1945,7 +2094,26 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                 t={this.tr}
                             />
                         )}
+                        {/* "Place" in the table below scrolls up to here */}
+                        <div ref={this.planRef} />
                         {this.renderFloorSelect(devices.filter(d => d.pos))}
+                        {this.state.placingNode && (
+                            <Alert
+                                severity="info"
+                                sx={{ mb: 1, alignItems: 'center' }}
+                                action={
+                                    <Button
+                                        color="inherit"
+                                        onClick={() => this.setState({ placingNode: undefined })}
+                                    >
+                                        {t('fpSketchCancel')}
+                                    </Button>
+                                }
+                                data-testid="placing"
+                            >
+                                {this.tr('fpPlaceHint', { name: this.receiverName(this.state.placingNode) })}
+                            </Alert>
+                        )}
                         <FloorplanCanvas
                             house={this.state.houseDraft || this.state.houseVisible ? this.shownHouse() : undefined}
                             onMoveHouse={this.state.houseDraft ? this.moveHouse : undefined}
@@ -1968,7 +2136,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             selectedNode={this.state.selectedNode}
                             selectedDevice={this.state.selectedDevice}
                             placingNode={this.state.placingNode}
-                            showPairs={this.state.showPairs}
+                            showPairs={this.pairsShown}
                             dark={dark}
                             height={520}
                             onSelectNode={id => this.setState({ selectedNode: id })}
@@ -1991,16 +2159,10 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             t={this.tr}
                         />
                         {learn && this.renderRoomQuality(learn)}
-                        <Grid
-                            container
-                            spacing={1}
-                            sx={{ mt: 1 }}
-                        >
-                            <Grid size={{ xs: 12, lg: 7 }}>{this.renderNodeTable(nodes)}</Grid>
-                            <Grid size={{ xs: 12, lg: 5 }}>
-                                {this.renderDevicePanel(devices, allDevices.length, nodes)}
-                            </Grid>
-                        </Grid>
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
+                            {this.renderNodeTable(nodes)}
+                            {this.renderDevicePanel(devices, allDevices.length, nodes)}
+                        </Box>
                     </>
                 )}
             </Box>
