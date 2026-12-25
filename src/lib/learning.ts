@@ -222,6 +222,9 @@ type Testing = {
     tally: TestTally;
 };
 
+/** A single measurement: reports of the receivers not older than this. At rest nodes report only every few seconds. */
+const RAW_MS = 10_000;
+
 /** What is left of a walk that was interrupted by a restart */
 export type WalkNote = { room: string; device: string; start: number };
 
@@ -510,7 +513,8 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
         }
     }
     const { walking } = raw;
-    if (isRecord(walking) && text(walking.device) && data.rooms.some(r => r.id === walking.room)) {
+    const walked = isRecord(walking) ? walking.room : undefined;
+    if (isRecord(walking) && text(walking.device) && (walked === NOT_HOME || data.rooms.some(r => r.id === walked))) {
         data.walking = {
             room: walking.room as string,
             device: text(walking.device),
@@ -604,6 +608,8 @@ export class Learning {
     };
     /** points and walks together, made when it is needed */
     private everything: Comparison | undefined;
+    /** the same and the places of the walks outside, only for fitsNotHome; null: there are none */
+    private outside: Pick<Comparison, 'points' | 'models'> | null | undefined;
     /** the learned points alone are enough to compare rooms */
     private pointsEnough = false;
     /** influences of the walls, valid for one plan */
@@ -807,6 +813,7 @@ export class Learning {
     wants(device: string): boolean {
         return (
             !!this.usedFor(device) ||
+            !!this.withOutside ||
             this.recording?.device === device ||
             this.walking?.device === device ||
             this.testing?.device === device ||
@@ -884,6 +891,39 @@ export class Learning {
         if (changed && time >= 0 && now <= end && decisions.length < WALK_MAX_DECISIONS) {
             decisions.push([time, room, learned]);
         }
+    }
+
+    /** Rooms and the walks outside (room NOT_HOME). Nothing but fitsNotHome may use it. */
+    private get withOutside(): Pick<Comparison, 'points' | 'models'> | undefined {
+        if (this.outside === undefined) {
+            const walks = this.storedWalks.filter(w => w.room === NOT_HOME);
+            const { enough: known, points } = walks.length ? this.all : { enough: false, points: [] };
+            const places = known ? thinOut(walks.flatMap(w => this.placesIn(w, NOT_HOME, undefined))) : [];
+            this.outside = places.length ? { points: [...points, ...places], models: new Map() } : null;
+        }
+        return this.outside ?? undefined;
+    }
+
+    /**
+     * Does the device sound like the walks recorded outside, more than like any room? Without smoothing and inertia: the
+     * last report of every receiver counts. This says nothing about the room and changes nothing.
+     *
+     * @param device cleaned device id
+     * @returns undefined if nothing was recorded outside, less than two rooms are learned or too few receivers report
+     */
+    fitsNotHome(device: string): boolean | undefined {
+        const from = this.withOutside;
+        if (!from) {
+            return undefined;
+        }
+        let model = from.models.get(device);
+        if (!model) {
+            // measured only: the floor plan knows nothing about the outside
+            model = new FingerprintModel(pointsFor(from.points, device).points);
+            from.models.set(device, model);
+        }
+        const best = model.match(this.tracker.signals(device, RAW_MS))?.rooms[0];
+        return best && best.room === NOT_HOME;
     }
 
     private evaluate(device: string, byDistance: string, from: Comparison): LearnedRoomState {
@@ -1300,18 +1340,30 @@ export class Learning {
                 // the mean of points of a room that is not convex can lie outside of it
                 at = clampIntoRoom(at, outline);
             }
-            return walkPlaces(walk, at && { x: at[0], y: at[1] }).map((p): StoredPoint => ({
-                ...this.onFloor({ ...p, room }),
-                device: walk.device,
-                time: walk.start,
-                quality: 'good',
-            }));
+            return this.placesIn(walk, room, at && { x: at[0], y: at[1] });
         });
         return thinOut(places);
     }
 
-    /** A walk was added, deleted or changed: that only matters if walks are used. */
-    private walksChanged(): void {
+    private placesIn(walk: Walk, room: string, at: { x: number; y: number } | undefined): StoredPoint[] {
+        return walkPlaces(walk, at).map((p): StoredPoint => ({
+            ...this.onFloor({ ...p, room }),
+            device: walk.device,
+            time: walk.start,
+            quality: 'good',
+        }));
+    }
+
+    /**
+     * A walk was added, deleted or changed: that only matters if walks are used.
+     *
+     * @param room its room, undefined: several
+     */
+    private walksChanged(room?: string): void {
+        this.outside = undefined;
+        if (room === NOT_HOME) {
+            return; // no room is compared with it
+        }
         this.everything = undefined;
         if (this.data.useWalks || this.data.devices?.some(d => d.on)) {
             this.rebuild();
@@ -1331,6 +1383,7 @@ export class Learning {
     private rebuild(): void {
         this.chosen = this.compareWith(this.data.useWalks ? this.placesOfWalks() : []);
         this.everything = undefined;
+        this.outside = undefined;
         this.pointsEnough = enough(this.groupedPoints);
         this.rooms.clear();
         // its room may have another id now
@@ -1921,7 +1974,8 @@ export class Learning {
                 : {
                       points: data.points.map(p => ({ ...this.onFloor(p), conflict: this.conflicts.get(p.id) })),
                       routes: data.routes ?? [],
-                      walks: this.storedWalks.map(walkInfo),
+                      walks: this.storedWalks.filter(w => w.room !== NOT_HOME).map(walkInfo),
+                      notHome: this.storedWalks.filter(w => w.room === NOT_HOME).map(walkInfo),
                   }),
             walking: walking && {
                 room: walking.room,
@@ -2094,6 +2148,14 @@ export class Learning {
     }
 
     private deleteRoom(msg: Record<string, unknown>): LearnError | undefined {
+        if (msg.id === NOT_HOME) {
+            if (this.walking?.room === NOT_HOME) {
+                return 'busy';
+            }
+            this.deleteWalks(w => w.room === NOT_HOME);
+            this.walksChanged(NOT_HOME);
+            return undefined;
+        }
         const room = this.data.rooms.find(r => r.id === msg.id);
         if (!room) {
             return 'noRoom';
@@ -2616,7 +2678,9 @@ export class Learning {
         if (!device) {
             return 'noDevice';
         }
-        const room = this.data.rooms.find(r => r.id === msg.room)?.id;
+        // outside is no room: it is only used while a device leaves, see fitsNotHome
+        const outside = msg.room === NOT_HOME;
+        const room = outside ? NOT_HOME : this.data.rooms.find(r => r.id === msg.room)?.id;
         if (!room) {
             return 'noRoom';
         }
@@ -2624,6 +2688,9 @@ export class Learning {
             return 'tooMany';
         }
         const anchor = this.walkAnchor(room, msg);
+        if (outside && anchor) {
+            return 'invalid';
+        }
         if (typeof anchor === 'string') {
             return anchor;
         }
@@ -2649,7 +2716,9 @@ export class Learning {
         };
         this.walking = walking;
         this.data.walking = { room, device, start };
-        this.data.weak = true;
+        if (!outside) {
+            this.data.weak = true;
+        }
         this.store(false);
         // during the delay already: the receivers need a moment to take it over
         this.host.boost(true);
@@ -2766,7 +2835,7 @@ export class Learning {
         if (walking.marks.length >= WALK_MAX_MARKS) {
             return 'tooMany';
         }
-        const place = this.placeInside(walking.room, msg);
+        const place = walking.room === NOT_HOME ? 'invalid' : this.placeInside(walking.room, msg);
         if (typeof place === 'string') {
             return place;
         }
@@ -2828,21 +2897,22 @@ export class Learning {
         };
         this.storedWalks.push(walk);
         this.host.saveWalk(walk);
-        this.walksChanged();
+        this.walksChanged(room);
         this.host.log.debug(
             `Walk in ${room} with ${device}: ${count} reports in ${Math.round((end - start) / 1000)} s`,
         );
     }
 
     private walkDelete(msg: Record<string, unknown>): LearnError | undefined {
-        if (!this.storedWalks.some(w => w.id === msg.id)) {
+        const walk = this.storedWalks.find(w => w.id === msg.id);
+        if (!walk) {
             return 'invalid';
         }
         this.deleteWalks(w => w.id === msg.id);
         if (this.data.tests) {
             this.host.save(this.data);
         }
-        this.walksChanged();
+        this.walksChanged(walk.room);
         return undefined;
     }
 
@@ -3019,7 +3089,8 @@ export class Learning {
      */
     private deviceStates(device: string): object[] {
         const { devices = [], tests = [], points } = this.data;
-        const known = new Set([...devices, ...tests, ...points, ...this.storedWalks].map(d => d.device));
+        const walks = this.storedWalks.filter(w => w.room !== NOT_HOME);
+        const known = new Set([...devices, ...tests, ...points, ...walks].map(d => d.device));
         if (device) {
             known.add(device);
         }

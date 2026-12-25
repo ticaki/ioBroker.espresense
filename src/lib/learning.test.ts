@@ -17,6 +17,8 @@ const PLACES: Record<string, (number | null)[]> = {
     wohnen: [-74, -83, null, -52],
     bad: [-73, -62, -80, null],
     bad2: [-70, -60, -82, null],
+    // in front of the door
+    outside: [-88, -76, -92, -90],
 };
 const RECEIVERS = ['kueche', 'flur', 'schlafen', 'wohnen'];
 
@@ -1942,6 +1944,179 @@ describe('final test', () => {
             undefined,
         );
         expect(read('x')).to.equal(undefined);
+    });
+});
+
+describe('walks outside (not_home)', () => {
+    const walk = (w: World, room: string, place = room): void => {
+        expect(w.send('walkStart', { room })).to.not.have.property('error');
+        w.stay(place, 60);
+        expect(w.send('walkStop')).to.not.have.property('error');
+    };
+    /** Rooms are learned by points and walks, everything is switched on. */
+    const world = (): World => {
+        const w = new World();
+        w.learnAll();
+        for (const room of ['kueche', 'flur', 'schlafen']) {
+            walk(w, room);
+        }
+        w.send('learnEnable', { enabled: true });
+        w.send('learnUseWalks', { on: true });
+        w.stay('kueche', 60);
+        return w;
+    };
+
+    it('recorded, listed apart from the rooms, kept over a restart, deleted', () => {
+        const w = world();
+        const rooms = w.send('learnGet').rooms;
+        const { walking } = w.send('walkStart', { room: 'not_home', delay: 20, duration: 60 });
+        expect(walking).to.include({ room: 'not_home', phase: 'delay', max: 60 });
+        expect(w.send('walkMark', { x: 1, y: 1 }).error).to.equal('learnError_invalid');
+        const { rev } = w.send('learnGet');
+        w.stay('outside', 50);
+        expect(w.send('learnRoomDelete', { id: 'not_home' }).error).to.equal('learnError_busy');
+        expect(w.send('walkMark', { x: 1, y: 1 }).error).to.equal('learnError_invalid');
+        // ends by itself, the admin gets the new list
+        w.stay('outside', 40);
+        const after = w.send('learnGet', { rev });
+        expect(after.walking).to.equal(undefined);
+        expect(after.notHome).to.have.length(1);
+        expect(after.notHome[0]).to.include({ room: 'not_home', device: 'phone', seconds: 60, anchored: false });
+        expect(after.walks.map((x: any) => x.room)).to.deep.equal(['kueche', 'flur', 'schlafen']);
+        expect(after.rooms).to.deep.equal(rooms);
+        expect(w.written).to.not.include('not_home');
+        w.restart();
+        expect(w.send('learnGet').notHome).to.have.length(1);
+        walk(w, 'not_home', 'outside');
+        const [first] = w.send('learnGet').notHome;
+        expect(w.send('walkDelete', { id: first.id }).notHome).to.have.length(1);
+        expect(w.send('learnRoomDelete', { id: 'not_home' }).notHome).to.deep.equal([]);
+        expect(w.removed).to.not.include('not_home');
+        expect(Object.keys(w.files)).to.have.length(3);
+    });
+
+    it('a free walk only, no room, no point, no route, no test', () => {
+        const w = world();
+        const error = (command: string, msg: object = {}): string =>
+            w.send(command, { room: 'not_home', ...msg }).error;
+        expect(error('walkStart', { x: 5, y: 5 })).to.be.a('string');
+        expect(error('walkStart', { point: w.data.points[0].id })).to.be.a('string');
+        expect(w.learning.walks).to.have.length(3);
+        expect(error('learnStart', { x: 5, y: 5 })).to.equal('learnError_noRoom');
+        expect(error('testStart')).to.equal('learnError_noRoom');
+        expect(error('routeSave', { x: 5, y: 5, points: [[6, 6]] })).to.be.a('string');
+        expect(error('learnRoomSave', { id: 'not_home', name: 'x' })).to.equal('learnError_noRoom');
+        expect(error('learnRoomSave', { name: 'not_home' })).to.equal('learnError_invalid');
+    });
+
+    it('interrupted by a restart: reported like every other walk', () => {
+        const w = world();
+        w.send('walkStart', { room: 'not_home' });
+        w.stay('outside', 30);
+        w.learning.shutdown();
+        w.restart();
+        expect(w.send('learnGet').walkInterrupted).to.include({ room: 'not_home' });
+        expect(w.send('walkCancel').walkInterrupted).to.equal(undefined);
+    });
+
+    it('alone it is nothing learned and leaves the settings of the nodes alone', () => {
+        const w = new World();
+        walk(w, 'not_home', 'outside');
+        const status = w.send('learnGet');
+        expect(status).to.include({ usable: false, testable: false, walkPlaces: 0 });
+        expect(w.learning.needsWeak).to.equal(false);
+        expect(w.learning.fitsNotHome('phone')).to.equal(undefined);
+        expect(w.learning.wants('other')).to.equal(false);
+    });
+
+    it('no decision, position, test, quality or confusion is different with it', async () => {
+        /**
+         * @param outside with the walk outside
+         * @returns everything the user can see
+         */
+        const run = async (outside: boolean): Promise<object[]> => {
+            const w = world();
+            if (outside) {
+                walk(w, 'not_home', 'outside');
+            } else {
+                w.stay('outside', 60);
+            }
+            const seen: object[] = [];
+            for (const place of ['kueche', 'outside', 'flur', 'bad', 'outside', 'schlafen', 'flur2', 'kueche2']) {
+                for (let i = 0; i < 20; i++) {
+                    w.stay(place, 4);
+                    seen.push({ ...w.learning.decide('phone', w.byDistance), estimate: undefined });
+                    const { live } = w.send('learnGet', { live: true });
+                    seen.push(live);
+                }
+            }
+            w.send('testStart', { room: 'kueche' });
+            w.stay('outside', 122);
+            const { tests, devices, rooms, points, walkPlaces } = w.send('learnGet');
+            await (w.learning as any).calibrate();
+            const { rooms: checked, calibration } = w.send('learnGet');
+            seen.push({ tests, devices, rooms, points, walkPlaces, checked, calibration });
+            return seen;
+        };
+        const without = await run(false);
+        const recorded = await run(true);
+        expect(without.length).to.be.greaterThan(300);
+        expect(recorded).to.deep.equal(without);
+    });
+
+    it('a new walk outside does not reset the inertia of the rooms or make tests outdated', () => {
+        const w = world();
+        w.send('testStart', { room: 'kueche' });
+        w.stay('kueche', 122);
+        const states = (w.learning as any).rooms;
+        const before = states.get('phone');
+        expect(before).to.not.equal(undefined);
+        walk(w, 'not_home', 'outside');
+        expect(states.get('phone')).to.equal(before);
+        expect(w.send('learnGet').tests[0].outdated).to.equal(false);
+        w.send('learnRoomDelete', { id: 'not_home' });
+        expect(states.get('phone')).to.equal(before);
+        expect(w.send('learnGet').tests[0].outdated).to.equal(false);
+    });
+
+    it('asked while a device leaves: the last reports count, without smoothing', () => {
+        const w = world();
+        expect(w.learning.fitsNotHome('phone')).to.equal(undefined);
+        walk(w, 'not_home', 'outside');
+        for (const place of ['kueche', 'flur', 'schlafen', 'bad']) {
+            w.stay(place, 3);
+            expect(w.learning.fitsNotHome('phone'), place).to.equal(false);
+        }
+        // the very first report from outside, the smoothed values are still those of the hall
+        w.stay('flur', 60);
+        w.stay('outside', 1);
+        expect(w.learning.fitsNotHome('phone')).to.equal(true);
+        const smoothed = w.tracker.signals('phone').kueche as { rssi: number };
+        expect(smoothed.rssi).to.be.greaterThan(-84);
+        w.stay('flur', 1);
+        expect(w.learning.fitsNotHome('phone')).to.equal(false);
+        // unknown device, and one that is not received any more
+        expect(w.learning.fitsNotHome('other')).to.equal(undefined);
+        w.time += 11_000;
+        RECEIVERS.forEach(r => w.tracker.seen(r));
+        expect(w.learning.fitsNotHome('phone')).to.equal(undefined);
+    });
+
+    it('asked although learned rooms are switched off: signals are collected for it', () => {
+        const w = world();
+        walk(w, 'not_home', 'outside');
+        w.send('learnEnable', { enabled: false });
+        w.send('learnUseWalks', { on: false });
+        w.restart();
+        expect(w.learning.wants('phone')).to.equal(true);
+        w.stay('outside', 5);
+        expect(w.learning.fitsNotHome('phone')).to.equal(true);
+        expect(w.room()).to.equal(undefined);
+        // after the rooms are gone there is nothing to compare with
+        w.send('learnReset');
+        expect(w.learning.walks).to.have.length(0);
+        expect(w.learning.fitsNotHome('phone')).to.equal(undefined);
+        expect(w.learning.wants('other')).to.equal(false);
     });
 });
 
