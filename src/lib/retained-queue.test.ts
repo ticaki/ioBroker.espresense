@@ -77,6 +77,29 @@ describe('storeRetainedInBackground', () => {
             }).timeout(10000);
         }
 
+        it('delivers retained messages followed by another one in the same TCP chunk', async () => {
+            const [sub, node] = [await connect(), await connect()];
+            const got: string[] = [];
+            sub.on('message', (topic, payload) => got.push(`${topic}=${payload.toString()}`));
+            await sub.subscribeAsync('t/#');
+            const sent: string[] = [];
+            for (let i = 0; i < 50; i++) {
+                node.stream.cork();
+                for (const [name, retain] of [
+                    ['status', true],
+                    ['absorption', true],
+                    ['device', false],
+                ] as const) {
+                    node.publish(`t/${name}`, String(i), { retain });
+                    sent.push(`t/${name}=${i}`);
+                }
+                node.stream.uncork();
+                await sleep(5);
+            }
+            await sleep(200);
+            expect(got).to.deep.equal(sent);
+        }).timeout(10000);
+
         it('an empty message still deletes the retained one', async () => {
             const [a, late] = [await connect(), await connect()];
             await a.publishAsync('t/a/info', 'x', { retain: true, qos: 1 });

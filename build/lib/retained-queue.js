@@ -22,6 +22,12 @@ __export(retained_queue_exports, {
 });
 module.exports = __toCommonJS(retained_queue_exports);
 var import_node_stream = require("node:stream");
+const AT_ONCE = {
+  then(onFulfilled) {
+    onFulfilled == null ? void 0 : onFulfilled();
+    return Promise.resolve();
+  }
+};
 function storeRetainedInBackground(persistence, onError) {
   const store = persistence.storeRetained.bind(persistence);
   const stream = persistence.createRetainedStream.bind(persistence);
@@ -30,7 +36,7 @@ function storeRetainedInBackground(persistence, onError) {
   persistence.storeRetained = (packet) => {
     const copy = { ...packet };
     queue = queue.then(() => store(copy)).catch((e) => onError(copy.topic, e));
-    return Promise.resolve();
+    return AT_ONCE;
   };
   const afterQueue = (open) => import_node_stream.Readable.from(
     (async function* () {
