@@ -2953,7 +2953,10 @@ export class Espresense extends utils.Adapter {
                         this.writeDeviceList().catch(() => {});
                         if (obj.callback) {
                             this.log.debug(result ? JSON.stringify(result) : 'invalid result');
-                            this.sendTo(obj.from, obj.command, result ?? [], obj.callback);
+                            const received = (id: string): boolean =>
+                                this.deviceList.isReceived(id, this.roomOptions.staleMs);
+                            const list = (result ?? []).map(d => ({ ...d, received: received(d.value) }));
+                            this.sendTo(obj.from, obj.command, list, obj.callback);
                         }
                     }
                     break;

@@ -10,6 +10,14 @@ describe('device list', () => {
         expect(list.see('a', 'B', 3)).to.equal(true);
     });
 
+    it('tells whether a device is received at the moment', () => {
+        const list = new DeviceList(0);
+        list.see('a', 'A', 1000);
+        expect(list.isReceived('a', 30_000, 31_000)).to.equal(true);
+        expect(list.isReceived('a', 30_000, 31_001)).to.equal(false);
+        expect(list.isReceived('b', 30_000, 1000)).to.equal(false);
+    });
+
     it('is cleaned up and written every 10 minutes', () => {
         const list = new DeviceList(0);
         list.see('old', 'old', 0);

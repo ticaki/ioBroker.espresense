@@ -49,6 +49,19 @@ export class DeviceList {
     }
 
     /**
+     * Is a device received at the moment? Devices the user did not choose have no states that would tell it.
+     *
+     * @param id device id
+     * @param withinMs its last report is not older than this
+     * @param now current time in ms
+     * @returns true if it is
+     */
+    isReceived(id: string, withinMs: number, now: number = Date.now()): boolean {
+        const device = this.devices[id];
+        return !!device && now - device.lc <= withinMs;
+    }
+
+    /**
      * Remove the devices not heard lately.
      *
      * @param now current time in ms
