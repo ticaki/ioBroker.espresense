@@ -20,14 +20,18 @@ var room_test_exports = {};
 __export(room_test_exports, {
   EQUAL_SHARE: () => EQUAL_SHARE,
   PASS_SHARE: () => PASS_SHARE,
-  TEST_COUNT_MS: () => TEST_COUNT_MS,
+  PartsTally: () => PartsTally,
+  TEST_CARRIED_MS: () => TEST_CARRIED_MS,
   TEST_LEAD_MS: () => TEST_LEAD_MS,
+  TEST_STILL_MS: () => TEST_STILL_MS,
   TEST_TICK_MS: () => TEST_TICK_MS,
   TestTally: () => TestTally,
   WALKS_ENOUGH: () => WALKS_ENOUGH,
   isReady: () => isReady,
   parseRoomTest: () => parseRoomTest,
+  renameConfused: () => renameConfused,
   roomState: () => roomState,
+  sharesAgain: () => sharesAgain,
   verdictAgain: () => verdictAgain,
   verdictOf: () => verdictOf,
   withoutRecord: () => withoutRecord
@@ -35,32 +39,48 @@ __export(room_test_exports, {
 module.exports = __toCommonJS(room_test_exports);
 var import_room_assignment = require("./room-assignment");
 const TEST_LEAD_MS = 6e4;
-const TEST_COUNT_MS = 6e4;
+const TEST_STILL_MS = 45e3;
+const TEST_CARRIED_MS = 45e3;
 const TEST_TICK_MS = 2e3;
 const PASS_SHARE = 0.8;
 const EQUAL_SHARE = 0.1;
 const WALKS_ENOUGH = 3;
 const MIN_HEARD = 0.5;
+const PARTS = ["still", "carried"];
+const isText = (v) => typeof v === "string" && !!v;
+function parseShares(raw) {
+  const isShare = (v) => typeof v === "number" && v >= 0 && v <= 1;
+  const { learned, nearest, confused } = typeof raw === "object" && raw ? raw : {};
+  return isShare(learned) && isShare(nearest) ? { learned, nearest, ...isText(confused) ? { confused } : {} } : void 0;
+}
 function parseRoomTest(raw) {
   const t = typeof raw === "object" && raw ? raw : {};
-  const isText = (v) => typeof v === "string" && !!v;
-  const isShare = (v) => typeof v === "number" && v >= 0 && v <= 1;
-  const { device, room, time, learned, nearest, confused, verdict, record, stale } = t;
-  return isText(device) && isText(room) && typeof time === "number" && isShare(learned) && isShare(nearest) ? {
+  const { device, room, time, verdict, record, stale } = t;
+  const shares = parseShares(raw);
+  const still = parseShares(t.still);
+  const carried = parseShares(t.carried);
+  return isText(device) && isText(room) && typeof time === "number" && shares ? {
     device,
     room,
     time,
-    learned,
-    nearest,
-    ...isText(confused) ? { confused } : {},
+    ...shares,
+    ...still && carried ? { still, carried } : {},
     verdict: verdict === "pass" || verdict === "inseparable" ? verdict : "again",
     ...isText(record) ? { record } : {},
     ...stale === true ? { stale } : {}
   } : void 0;
 }
 function withoutRecord(test) {
-  const { device, room, time, learned, nearest, confused, verdict } = test;
-  return { device, room, time, learned, nearest, ...confused ? { confused } : {}, verdict };
+  const { device, room, time, learned, nearest, confused, still, carried, verdict } = test;
+  const parts = still && carried ? { still, carried } : {};
+  return { device, room, time, learned, nearest, ...confused ? { confused } : {}, ...parts, verdict };
+}
+function renameConfused(test, from, to) {
+  const wrong = [test, test.still, test.carried].filter((s) => (s == null ? void 0 : s.confused) === from);
+  for (const shares of wrong) {
+    shares.confused = to;
+  }
+  return !!wrong.length;
 }
 const share = (part, all) => Math.round(part / all * 100) / 100;
 class TestTally {
@@ -105,12 +125,57 @@ class TestTally {
     };
   }
 }
+class PartsTally extends TestTally {
+  parts = { still: new TestTally(), carried: new TestTally() };
+  /**
+   * @param found room recognised by what was learned
+   * @param nearest room of the nearest receiver, NOT_HOME if the device is not received
+   * @param room the room the user is in
+   * @param part part of the test, none in a test from before there were any
+   */
+  add(found, nearest, room, part) {
+    super.add(found, nearest, room);
+    if (part) {
+      this.parts[part].add(found, nearest, room);
+    }
+  }
+  /** First part in which the device was hardly received. */
+  get unheard() {
+    return PARTS.find((p) => this.parts[p].ticks && !this.parts[p].result);
+  }
+  /** Shares over all and for each part, undefined if the device was hardly received in one of them. */
+  get result() {
+    const all = super.result;
+    const still = this.parts.still.result;
+    const carried = this.parts.carried.result;
+    return all && !this.unheard ? { ...all, ...still && carried ? { still, carried } : {} } : void 0;
+  }
+}
 function verdictOf(result, walks, before) {
-  if (result.learned >= PASS_SHARE) {
+  var _a, _b;
+  const { still, carried } = result;
+  const parts = still && carried ? [
+    [still, (_a = before == null ? void 0 : before.still) != null ? _a : before],
+    [carried, (_b = before == null ? void 0 : before.carried) != null ? _b : before]
+  ] : [[result, before]];
+  const failed = parts.filter(([{ learned }]) => learned < PASS_SHARE);
+  if (!failed.length) {
     return "pass";
   }
-  const again = !!before && before.verdict !== "pass" && before.confused === result.confused;
+  const again = (before == null ? void 0 : before.verdict) !== "pass" && failed.some(([now, last]) => !!last && last.learned < PASS_SHARE && last.confused === now.confused);
   return again && walks >= WALKS_ENOUGH ? "inseparable" : "again";
+}
+function sharesAgain(result, test) {
+  const keep = (now, last) => ({
+    learned: now.learned,
+    nearest: (last != null ? last : now).nearest,
+    ...now.confused ? { confused: now.confused } : {}
+  });
+  const { still, carried } = result;
+  return {
+    ...keep(result, test),
+    ...still && carried ? { still: keep(still, test.still), carried: keep(carried, test.carried) } : {}
+  };
 }
 function verdictAgain(result, walks, test) {
   return test.verdict === "inseparable" ? verdictOf(result, walks, test) : verdictOf(result, 0, void 0);
@@ -133,14 +198,18 @@ const isReady = (states) => states.every((s) => s === "same" || s === "better") 
 0 && (module.exports = {
   EQUAL_SHARE,
   PASS_SHARE,
-  TEST_COUNT_MS,
+  PartsTally,
+  TEST_CARRIED_MS,
   TEST_LEAD_MS,
+  TEST_STILL_MS,
   TEST_TICK_MS,
   TestTally,
   WALKS_ENOUGH,
   isReady,
   parseRoomTest,
+  renameConfused,
   roomState,
+  sharesAgain,
   verdictAgain,
   verdictOf,
   withoutRecord

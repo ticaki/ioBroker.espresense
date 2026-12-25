@@ -32,7 +32,7 @@ var import_room_test = require("./room-test");
 const MAX_REPORTS = 2e4;
 const MOVED_M = 1;
 const FIELDS = 5;
-const MAX_MS = 2 * (import_room_test.TEST_LEAD_MS + import_room_test.TEST_COUNT_MS);
+const MAX_MS = 2 * (import_room_test.TEST_LEAD_MS + import_room_test.TEST_STILL_MS + import_room_test.TEST_CARRIED_MS);
 function noteReport(record, receiver, report, smoothed) {
   if (record.reports.length >= MAX_REPORTS * FIELDS) {
     return;
@@ -81,7 +81,7 @@ class TestRun {
       }
     );
   }
-  tally = new import_room_test.TestTally();
+  tally = new import_room_test.PartsTally();
   learned;
   tracker;
   online = /* @__PURE__ */ new Map();
@@ -123,7 +123,9 @@ class TestRun {
     const found = this.learned.update(nearest, this.model.match(tracker.signals(record.device)), this.clock);
     if (ms > import_room_test.TEST_LEAD_MS) {
       const { roomOf } = this.model;
-      this.tally.add(roomOf(found.room), roomOf(nearest), roomOf(record.room));
+      const { stillUntil } = record;
+      const part = stillUntil === void 0 ? void 0 : ms > stillUntil ? "carried" : "still";
+      this.tally.add(roomOf(found.room), roomOf(nearest), roomOf(record.room), part);
     }
     return true;
   }
@@ -159,8 +161,11 @@ function parseTestRecord(raw) {
   if (!isRecord(raw) || raw.version !== 1 || !isText(raw.room) || !isText(raw.device)) {
     return void 0;
   }
-  const { id, room, device, start, receivers, smoothed, reports, online, ticks } = raw;
+  const { id, room, device, start, stillUntil, receivers, smoothed, reports, online, ticks } = raw;
   if (typeof id !== "string" || !/^t[0-9a-z]{1,20}$/.test(id) || typeof start !== "number") {
+    return void 0;
+  }
+  if (stillUntil !== void 0 && !isTime(stillUntil)) {
     return void 0;
   }
   if (![receivers, smoothed, reports, online, ticks].every(Array.isArray)) {
@@ -195,6 +200,7 @@ function parseTestRecord(raw) {
     room,
     device,
     start,
+    ...stillUntil === void 0 ? {} : { stillUntil },
     receivers: ids,
     places: Object.fromEntries(places),
     smoothed,

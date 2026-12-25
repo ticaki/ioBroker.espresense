@@ -25,6 +25,7 @@ __export(learning_exports, {
   summarize: () => summarize
 });
 module.exports = __toCommonJS(learning_exports);
+var import_node_util = require("node:util");
 var import_fingerprint = require("./fingerprint");
 var import_extrapolate = require("./extrapolate");
 var import_wall_model = require("./wall-model");
@@ -53,6 +54,12 @@ const MOVED_DB = 8;
 const GOOD_PACKETS = 4;
 const NARROW = 1.15;
 const RAW_MS = 1e4;
+const percent = (share) => `${Math.round(share * 100)} %`;
+const recognised = (result) => {
+  const { learned, still, carried } = result;
+  const parts = still && carried;
+  return `${percent(learned)} of the time${parts ? ` (lying ${percent(still.learned)}, carried ${percent(carried.learned)})` : ""}`;
+};
 const CHECK_POINTS = 60;
 const CHECK_CELL_SIZE = 0.75;
 const WALL_REACH = 0.3;
@@ -686,7 +693,8 @@ class Learning {
     this.tracker.removeReceiver(from);
     const walked = this.renameInWalks(from, to);
     this.renameInTests(from, to);
-    if (!rooms.some((r) => r.id === from) && !points.some((p) => p.signals[from]) && !((_a = this.data.tests) == null ? void 0 : _a.some((t) => t.confused === from))) {
+    const mistaken = ((_a = this.data.tests) != null ? _a : []).filter((t) => (0, import_room_test.renameConfused)(t, from, to)).length > 0;
+    if (!rooms.some((r) => r.id === from) && !points.some((p) => p.signals[from]) && !mistaken) {
       if (walked) {
         this.walksChanged();
       }
@@ -2514,7 +2522,6 @@ class Learning {
       return "notLearned";
     }
     const start = this.host.now();
-    const from = start + import_room_test.TEST_LEAD_MS;
     const floors = this.tracker.receiverIds.flatMap((r) => {
       const floor = this.tracker.floor(device, r);
       return floor === void 0 ? [] : [[r, floor]];
@@ -2525,6 +2532,7 @@ class Learning {
       room,
       device,
       start,
+      stillUntil: import_room_test.TEST_LEAD_MS + import_room_test.TEST_STILL_MS,
       receivers: [...this.tracker.receiverIds],
       places: {},
       smoothed: [],
@@ -2533,8 +2541,7 @@ class Learning {
       online: [],
       ticks: []
     };
-    const until = from + import_room_test.TEST_COUNT_MS;
-    const testing = { room, device, from, until, record, run: this.runOf(record) };
+    const testing = { room, device, start, record, run: this.runOf(record) };
     this.testing = testing;
     this.testFailed = void 0;
     this.host.log.debug(`Test of ${room} with ${device}: started`);
@@ -2553,7 +2560,7 @@ class Learning {
     const now = this.host.now();
     (0, import_test_record.noteTick)(testing.record, now, this.host.roomByDistance(testing.device), this.tracker);
     testing.run.step();
-    if (now >= testing.until) {
+    if (now >= testing.start + import_room_test.TEST_LEAD_MS + import_room_test.TEST_STILL_MS + import_room_test.TEST_CARRIED_MS) {
       this.finishTest(testing);
     } else {
       this.host.later(() => this.testTick(testing), import_room_test.TEST_TICK_MS);
@@ -2577,9 +2584,9 @@ class Learning {
     const { tally } = run;
     const { result } = tally;
     if (!result) {
-      this.testFailed = { device, room: tested, error: "learnError_notHeard" };
+      this.testFailed = { device, room: tested, error: "learnError_notHeard", part: tally.unheard };
       this.host.log.debug(
-        `Test of ${tested} with ${device}: received only ${tally.heard} of ${tally.ticks} times`
+        `Test of ${tested} with ${device}: received only ${tally.heard} of ${tally.ticks} times${tally.unheard === "still" ? ", too rarely while it lay" : ""}`
       );
       return;
     }
@@ -2594,9 +2601,8 @@ class Learning {
     this.records.set(record.id, record);
     this.host.saveTest(record);
     this.pruneRecords();
-    const percent = (v) => `${Math.round(v * 100)} %`;
     this.host.log.info(
-      `Test of ${room} with ${device}: recognised ${percent(result.learned)} of the time, by the nearest receiver ${percent(result.nearest)}${result.confused ? `, taken for ${result.confused} most often` : ""}`
+      `Test of ${room} with ${device}: recognised ${recognised(result)}, by the nearest receiver ${percent(result.nearest)}${result.confused ? `, taken for ${result.confused} most often` : ""}`
     );
     this.store(false);
     if (mixed) {
@@ -2644,10 +2650,7 @@ class Learning {
       }, CALIBRATE_DELAY_MS);
     }
   }
-  /**
-   * Evaluate the stored tests with what is learned now, in small steps: the adapter goes on working in between. The
-   * share of the nearest receiver stays, it does not depend on what was learned.
-   */
+  /** Evaluate the stored tests with what is learned now, in small steps: the adapter goes on working in between. */
   async recalculate() {
     var _a, _b, _c;
     this.recalculation = "running";
@@ -2677,16 +2680,20 @@ class Learning {
       return;
     }
     let changed = false;
-    for (const [test, { learned, confused }] of results) {
+    for (const [test, result] of results) {
       if (!((_b = this.data.tests) == null ? void 0 : _b.includes(test))) {
         continue;
       }
-      const verdict = (0, import_room_test.verdictAgain)({ learned, nearest: test.nearest, confused }, this.walksOf(test), test);
-      if (learned !== test.learned || confused !== test.confused || verdict !== test.verdict) {
+      const shares2 = (0, import_room_test.sharesAgain)(result, test);
+      const after = { ...test, ...shares2, verdict: (0, import_room_test.verdictAgain)(shares2, this.walksOf(test), test) };
+      if (!shares2.confused) {
+        delete after.confused;
+      }
+      if (!(0, import_node_util.isDeepStrictEqual)(after, test)) {
         this.host.log.debug(
-          `Test of ${test.room} with ${test.device} evaluated again: recognised ${Math.round(learned * 100)} % of the time, was ${Math.round(test.learned * 100)} %`
+          `Test of ${test.room} with ${test.device} evaluated again: recognised ${recognised(after)}, was ${recognised(test)}`
         );
-        Object.assign(test, { learned, confused, verdict });
+        this.data.tests = this.data.tests.map((t) => t === test ? after : t);
         changed = true;
       }
     }
@@ -2771,14 +2778,16 @@ class Learning {
       };
     });
   }
-  testStatus({ room, device, from, until, run: { tally } }, now) {
-    const count = now >= from;
+  testStatus({ room, device, start, run: { tally } }, now) {
+    const until = (ms) => Math.max(Math.ceil((start + ms - now) / 1e3), 0);
+    const still = import_room_test.TEST_LEAD_MS + import_room_test.TEST_STILL_MS;
+    const end = still + import_room_test.TEST_CARRIED_MS;
+    const phase = now < start + import_room_test.TEST_LEAD_MS ? { phase: "lead", remaining: until(import_room_test.TEST_LEAD_MS), total: import_room_test.TEST_LEAD_MS / 1e3 } : now < start + still ? { phase: "still", remaining: until(still), total: import_room_test.TEST_STILL_MS / 1e3 } : { phase: "carried", remaining: until(end), total: import_room_test.TEST_CARRIED_MS / 1e3 };
     return {
       room,
       device,
-      phase: count ? "count" : "lead",
-      remaining: Math.max(Math.ceil(((count ? until : from) - now) / 1e3), 0),
-      total: (count ? import_room_test.TEST_COUNT_MS : import_room_test.TEST_LEAD_MS) / 1e3,
+      ...phase,
+      remainingAll: until(end),
       heard: tally.heard,
       learned: tally.learned,
       nearest: tally.nearest
@@ -2831,7 +2840,7 @@ class Learning {
     var _a, _b;
     for (const test of (_a = this.data.tests) != null ? _a : []) {
       test.room = test.room === from ? to : test.room;
-      test.confused = test.confused === from ? to : test.confused;
+      (0, import_room_test.renameConfused)(test, from, to);
       const record = this.recordOf(test);
       if (record && record.room !== test.room) {
         record.room = test.room;
