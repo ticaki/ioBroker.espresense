@@ -5,6 +5,9 @@ import type { DeviceUse, LearnRoom, LearnStatus, PlanRoom, TestResult } from './
 export type StepId = 'connect' | 'device' | 'map' | 'rooms' | 'test';
 export const SETUP_STEPS: StepId[] = ['connect', 'device', 'map', 'rooms', 'test'];
 
+/** The step to unfold when the setup is opened by a link on another tab */
+export const setupTarget: { step?: StepId } = {};
+
 /** partly = it goes on, but something is missing; locked = a step before is missing */
 export type StepState = 'open' | 'partly' | 'done' | 'locked';
 

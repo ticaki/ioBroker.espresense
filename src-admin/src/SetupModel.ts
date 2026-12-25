@@ -97,4 +97,9 @@ export interface SetupModel {
     renderPlacing: (height: number, canvas?: LearnCanvas) => React.JSX.Element;
     /** plan for a walk */
     renderPlan: (canvas: LearnCanvas) => React.JSX.Element;
+
+    /** entrances are set up and saved: the adapter tells who is at home */
+    entrances: boolean;
+    /** shows the tab about who is at home, missing if the page cannot do that */
+    openPresence?: () => void;
 }

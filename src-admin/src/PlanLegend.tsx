@@ -2,6 +2,7 @@ import type React from 'react';
 import { Box, Typography } from '@mui/material';
 import type { FloorplanCanvasProps } from './FloorplanCanvas';
 import type { Translate } from './learn';
+import { PASS_SHARE } from '../../src/lib/room-test';
 import { groupMarks } from '../../src/lib/same-mark';
 
 /** Colours of the plan that are explained by the legend */
@@ -11,8 +12,8 @@ export const PLAN_COLORS = {
     window: '#5aa9e6',
 };
 
-/** A room found again at least this often is green, from the second value yellow, below red */
-const QUALITY_GOOD = 0.85;
+/** A room found again at least this often is green, as in the final test; from the second value yellow, below red */
+const QUALITY_GOOD = PASS_SHARE;
 const QUALITY_FAIR = 0.6;
 const QUALITY_COLORS = { good: '#43a047', fair: '#fbc02d', bad: '#e53935' };
 

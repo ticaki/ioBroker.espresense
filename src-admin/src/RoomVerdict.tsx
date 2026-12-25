@@ -6,6 +6,7 @@ import RadioButtonUnchecked from '@mui/icons-material/RadioButtonUnchecked';
 import { roomFits } from './setup-state';
 import type { SetupModel } from './SetupModel';
 import type { Run } from './SetupRun';
+import { percent, sharesText, weakPart, worsePart, worseText } from './test-text';
 
 interface Verdict {
     mark: 'good' | 'unsure' | 'open';
@@ -14,8 +15,6 @@ interface Verdict {
     /** the first one is what makes sense next */
     actions: { label: string; run?: Run }[];
 }
-
-const percent = (share: number, lang: string): string => share.toLocaleString(lang, { style: 'percent' });
 
 /**
  * What the final test says about a room and what makes sense next.
@@ -45,8 +44,10 @@ export function verdictOf(m: SetupModel, room: string): Verdict {
     if (test.outdated || state === 'retest') {
         return { mark: 'open', title: t('suVerdictRetest'), actions: [again] };
     }
-    const share = t('suShare', { share: percent(test.learned, lang) });
-    const confused = test.confused && test.confused !== room ? test.confused : undefined;
+    const share = sharesText(test, t, lang);
+    const weak = weakPart(test);
+    const mistaken = (weak && test[weak]?.confused) ?? test.confused;
+    const confused = mistaken !== room ? mistaken : undefined;
     const partner = confused ? t('suConfused', { room: m.roomName(confused) }) : '';
     if (roomFits(facts, room)) {
         return { mark: 'good', title: t('suVerdictPass'), text: share, actions: [again] };
@@ -63,7 +64,7 @@ export function verdictOf(m: SetupModel, room: string): Verdict {
         return {
             mark: 'unsure',
             title: t('suVerdictWorse'),
-            text: `${share} ${t('suNearest', { share: percent(test.nearest, lang) })}`,
+            text: `${worsePart(test) ? share : t('suShare', { share: percent(test.learned, lang) })} ${worseText(test, t, lang)}`,
             actions: [walk(room), again],
         };
     }
@@ -71,7 +72,14 @@ export function verdictOf(m: SetupModel, room: string): Verdict {
     return {
         mark: 'unsure',
         title: t('suVerdictAgain'),
-        text: `${share} ${partner}`,
+        text: [
+            share,
+            partner,
+            state === 'worse' && worseText(test, t, lang),
+            weak && t(weak === 'still' ? 'suTipStill' : 'suTipCarried'),
+        ]
+            .filter(Boolean)
+            .join(' '),
         actions: [walk(room), ...other, again],
     };
 }

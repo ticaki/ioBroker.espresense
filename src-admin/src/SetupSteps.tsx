@@ -8,6 +8,7 @@ import {
     enoughReceivers,
     nextStep,
     SETUP_STEPS,
+    setupTarget,
     stepStates,
     untested,
     type StepId,
@@ -110,14 +111,19 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
         const timer = setTimeout(() => setWaited(true), START_MS);
         return () => clearTimeout(timer);
     }, []);
-    const ready = !!facts.connected && !!learn;
+    // the receivers are read apart from the status: without them a finished step would look open
+    const ready = !!facts.connected && !!learn && (facts.receivers.length > 0 || !learn.setup.receivers);
     const settled = !loading && (facts.connected ? ready : !configured || waited);
     /** opened without a connection that may still come, and nothing was touched since */
     const waiting = React.useRef(false);
     React.useEffect(() => {
         if (settled && (open === undefined || (ready && waiting.current))) {
             waiting.current = !ready && configured;
-            setOpen(next ?? (states.test === 'locked' ? null : 'test'));
+            const target = setupTarget.step;
+            setupTarget.step = undefined;
+            setOpen(
+                target && states[target] !== 'locked' ? target : (next ?? (states.test === 'locked' ? null : 'test')),
+            );
         }
     }, [settled, ready]);
     const touched = m.unsaved('MQTTUseServer', 'MQTTServerIp', 'MQTTServerPort', 'MQTTUsername', 'MQTTPassword');
@@ -281,6 +287,23 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
                         need: learn?.setup.needed ?? 3,
                     })}
                 </Alert>
+            )}
+            {facts.chosen && enough && (
+                <Box
+                    sx={{ mt: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}
+                    data-testid="setup-presence"
+                >
+                    <Typography>{t('prFromSetup')}</Typography>
+                    {m.openPresence && (
+                        <Button
+                            sx={{ minHeight: 44, textTransform: 'none', px: 0 }}
+                            onClick={m.openPresence}
+                            data-testid="setup-to-presence"
+                        >
+                            {t('prToPresence')}
+                        </Button>
+                    )}
+                </Box>
             )}
             {run && learn && (
                 <SetupRun

@@ -3,7 +3,7 @@
 import { LOOK_COLORS, type DeviceIcon, type DeviceLook } from '../../src/lib/device-looks';
 import type { House, HousePlacement } from '../../src/lib/house-plan';
 import type { RoomQuality } from '../../src/lib/room-quality';
-import type { RoomState, RoomTest } from '../../src/lib/room-test';
+import type { RoomState, RoomTest, TestPart } from '../../src/lib/room-test';
 import type { ObstacleLevel } from '../../src/lib/wall-model';
 
 export type RoomSize = 'small' | 'medium' | 'large';
@@ -164,6 +164,8 @@ export interface LearnStatus {
     rooms: LearnRoom[];
     points: LearnPoint[];
     walks: WalkInfo[];
+    /** walks where the device is still received but nobody is at home; the room is NOT_HOME */
+    notHome: WalkInfo[];
     routes: Route[];
     /** walk in progress, times in seconds */
     walking?: {
@@ -193,18 +195,21 @@ export interface LearnStatus {
     };
     /** a restart of the adapter ended this walk */
     walkInterrupted?: { room: string; device: string; start: number };
-    /** test in progress: time to go there, then it is counted */
+    /** test in progress: time to go there and put the device down, then it lies, then it is carried around */
     testing?: {
         room: string;
         device: string;
-        phase: 'lead' | 'count';
+        phase: 'lead' | TestPart;
+        /** of the phase */
         remaining: number;
         total: number;
+        /** until the end of the test */
+        remainingAll: number;
         heard: number;
         learned: number;
         nearest: number;
     };
-    testFailed?: { room: string; device: string; error: string };
+    testFailed?: { room: string; device: string; error: string; part?: TestPart };
     tests: TestResult[];
     /** tests are calculated again after a recording */
     recalculating?: boolean;

@@ -14,6 +14,7 @@ import { VerdictRow } from './RoomVerdict';
 import type { SetupModel } from './SetupModel';
 import type { Run } from './SetupRun';
 import { roomFits, untested } from './setup-state';
+import { worsePart } from './test-text';
 
 /** Step 5: a test in every room. The adapter switches on by itself what passed; here it can be switched off again. */
 export default function SetupTest(props: {
@@ -42,8 +43,14 @@ export default function SetupTest(props: {
         if (use?.offer) {
             return ['info', t('suStateOffer')];
         }
-        const worse = rooms.filter(r => r.state === 'worse');
-        return ['warning', worse.length ? t('suStateWorse', { rooms: names(worse) }) : t('suStateSame')];
+        const worse = rooms
+            .filter(r => r.state === 'worse')
+            .map(r => {
+                const test = facts.tests.find(o => o.room === r.room);
+                const part = test && worsePart(test);
+                return `${m.roomName(r.room)}${part ? ` (${t(`suPart_${part}`)})` : ''}`;
+            });
+        return ['warning', worse.length ? t('suStateWorse', { rooms: worse.join(', ') }) : t('suStateSame')];
     };
     const [severity, text] = state();
     const enable = (enabled: boolean): void => void m.command('learnDeviceEnable', { device: m.device, enabled });

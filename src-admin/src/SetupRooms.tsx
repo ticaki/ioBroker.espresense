@@ -3,7 +3,8 @@ import { Alert, Box, Button, ButtonBase, Collapse, LinearProgress, Paper, TextFi
 import CheckCircle from '@mui/icons-material/CheckCircle';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import RadioButtonUnchecked from '@mui/icons-material/RadioButtonUnchecked';
-import { formatNumber } from './learn';
+import { NOT_HOME } from '../../src/lib/room-assignment';
+import { formatNumber, type WalkInfo } from './learn';
 import { BIG, ConfirmButton, DeviceChips, minutes } from './parts';
 import RoomSelect from './RoomSelect';
 import { openPlanRooms, type SetupRoom } from './setup-state';
@@ -14,6 +15,84 @@ export async function ensureRoom(m: SetupModel, room: SetupRoom, name = room.nam
     return !!room.room || m.command('learnRoomSave', { id: room.receiver, name });
 }
 
+/** Stored walks, the newest first, each can be deleted */
+function WalkList(props: { model: SetupModel; walks: WalkInfo[] }): React.JSX.Element {
+    const { model: m, walks } = props;
+    const { t, lang } = m;
+    return (
+        <>
+            {[...walks]
+                .sort((a, b) => b.start - a.start)
+                .map(w => (
+                    <Box
+                        key={w.id}
+                        sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                        data-testid={`setup-walk-stored-${w.id}`}
+                    >
+                        <Typography
+                            variant="body2"
+                            sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
+                        >
+                            {[
+                                m.deviceName(w.device),
+                                new Date(w.start).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }),
+                                minutes(w.seconds),
+                                w.anchored && t('flWalkGuided'),
+                                w.height !== undefined && t('flPointHeight', { m: formatNumber(w.height, lang) }),
+                                w.marks > 0 && t('flWalkMarks', { n: w.marks }),
+                                w.note,
+                            ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                        </Typography>
+                        <ConfirmButton
+                            label={t('flDeleteLast')}
+                            confirm={t('flWalkDeleteConfirm')}
+                            disabled={m.busy}
+                            onConfirm={() => void m.command('walkDelete', { id: w.id })}
+                            testId={`setup-walk-delete-${w.id}`}
+                        />
+                    </Box>
+                ))}
+        </>
+    );
+}
+
+/** Walks outside, only for who is at home: no room, so it stands apart and nothing is missing without it */
+function NotHome(props: { model: SetupModel; onWalk: (room: string) => void }): React.JSX.Element {
+    const { model: m } = props;
+    const { t } = m;
+    const walks = m.learn?.notHome ?? [];
+    return (
+        <Paper
+            variant="outlined"
+            sx={{ mt: 4, p: 1.5, borderStyle: 'dashed' }}
+            data-testid="setup-not-home"
+        >
+            <Typography sx={{ fontWeight: 600 }}>{t('prNotHomeTitle')}</Typography>
+            <Typography
+                variant="body2"
+                sx={{ my: 1 }}
+            >
+                {t('prNotHomeText')}
+            </Typography>
+            <WalkList
+                model={m}
+                walks={walks}
+            />
+            <Button
+                variant="outlined"
+                sx={{ minHeight: 44, textTransform: 'none', mt: 0.5 }}
+                disabled={m.busy || !m.device}
+                onClick={() => props.onWalk(NOT_HOME)}
+                data-testid="setup-walk-not-home"
+            >
+                {t(walks.length ? 'suWalkAgain' : 'suWalk')}
+            </Button>
+        </Paper>
+    );
+}
+
 function RoomRow(props: {
     model: SetupModel;
     room: SetupRoom;
@@ -22,7 +101,7 @@ function RoomRow(props: {
     onWalk: (room: string) => void;
 }): React.JSX.Element {
     const { model: m, room } = props;
-    const { t, learn, lang } = m;
+    const { t, learn } = m;
     const [open, setOpen] = React.useState(false);
     const [draft, setDraft] = React.useState<string | undefined>();
     const rename = async (): Promise<void> => {
@@ -32,7 +111,7 @@ function RoomRow(props: {
         }
         setDraft(undefined);
     };
-    const walks = (learn?.walks ?? []).filter(w => w.room === room.key).sort((a, b) => b.start - a.start);
+    const walks = (learn?.walks ?? []).filter(w => w.room === room.key);
     const floor = m.floorName(room.floor);
     const done = [
         room.walks === 1
@@ -129,36 +208,10 @@ function RoomRow(props: {
                             {!!m.enums?.rooms.length && t('suRoomEnumHint')}
                         </Typography>
                     </Box>
-                    {walks.map(w => (
-                        <Box
-                            key={w.id}
-                            sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
-                            data-testid={`setup-walk-stored-${w.id}`}
-                        >
-                            <Typography
-                                variant="body2"
-                                sx={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}
-                            >
-                                {[
-                                    m.deviceName(w.device),
-                                    new Date(w.start).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }),
-                                    minutes(w.seconds),
-                                    w.anchored && t('flWalkGuided'),
-                                    w.height !== undefined && t('flPointHeight', { m: formatNumber(w.height, lang) }),
-                                    w.marks > 0 && t('flWalkMarks', { n: w.marks }),
-                                    w.note,
-                                ]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                            </Typography>
-                            <ConfirmButton
-                                label={t('flDeleteLast')}
-                                confirm={t('flWalkDeleteConfirm')}
-                                disabled={m.busy}
-                                onConfirm={() => void m.command('walkDelete', { id: w.id })}
-                            />
-                        </Box>
-                    ))}
+                    <WalkList
+                        model={m}
+                        walks={walks}
+                    />
                     {room.room && (!room.receiver || room.walks + room.points > 0) && (
                         <Box>
                             <ConfirmButton
@@ -325,6 +378,12 @@ export default function SetupRooms(props: { model: SetupModel; onWalk: (room: st
                 >
                     {t('suNeedRooms', { n: learn?.needed.rooms ?? 2 })}
                 </Alert>
+            )}
+            {m.entrances && (
+                <NotHome
+                    model={m}
+                    onWalk={props.onWalk}
+                />
             )}
         </>
     );

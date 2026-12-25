@@ -15,6 +15,8 @@ export default function RunFrame(props: {
     state?: string;
     /** 0..100 */
     progress?: number;
+    /** the head stands out: something has to be done now, to be seen from some steps away */
+    alert?: boolean;
     /** the content begins at its top again when this changes, as with another title */
     section?: number;
     /** missing while something runs */
@@ -29,7 +31,17 @@ export default function RunFrame(props: {
     }, [props.title, props.section]);
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
-            <Box sx={{ p: { xs: 1.5, sm: 2 }, pb: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
+            <Box
+                sx={{
+                    p: { xs: 1.5, sm: 2 },
+                    pb: 1,
+                    borderBottom: '1px solid',
+                    borderColor: 'divider',
+                    ...(props.alert && { bgcolor: 'primary.main', color: 'primary.contrastText' }),
+                }}
+                data-testid="run-head"
+                data-alert={!!props.alert}
+            >
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                     {props.device && (
                         <LookIcon
@@ -47,7 +59,7 @@ export default function RunFrame(props: {
                         {props.device && (
                             <Typography
                                 variant="body2"
-                                color="text.secondary"
+                                color={props.alert ? 'inherit' : 'text.secondary'}
                                 noWrap
                             >
                                 {m.deviceName(props.device)}
@@ -80,7 +92,7 @@ export default function RunFrame(props: {
                 )}
                 {props.state && (
                     <Typography
-                        sx={{ fontWeight: 600 }}
+                        sx={{ fontWeight: 600, ...(props.alert && { fontSize: 24, lineHeight: 1.2 }) }}
                         data-testid="run-state"
                     >
                         {props.state}
@@ -90,6 +102,7 @@ export default function RunFrame(props: {
                     <LinearProgress
                         variant="determinate"
                         value={Math.min(Math.max(props.progress, 0), 100)}
+                        color={props.alert ? 'inherit' : 'primary'}
                         sx={{ mt: 1, height: 8, borderRadius: 4 }}
                     />
                 )}

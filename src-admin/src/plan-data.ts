@@ -2,6 +2,7 @@
 
 import type { CanvasPoint, FloorplanCanvasProps } from './FloorplanCanvas';
 import { formatNumber, type LearnRoom, type LearnStatus, type Look, type Translate } from './learn';
+import { decidingShare, percent, sharesText, testOf, worseText } from './test-text';
 
 /** What the wizard shows on the plan */
 export type LearnCanvas = Partial<
@@ -60,14 +61,13 @@ export function toCanvasPoints(
  * @param roomName name of a learned room
  * @param lang language of the page
  */
-export function qualityText(
+function qualityText(
     quality: NonNullable<LearnRoom['quality']>,
     t: Translate,
     roomName: (id: string) => string,
     lang: string,
 ): string {
-    // rounded down like on the plan
-    const share = (Math.floor(quality.share * 100 + 1e-9) / 100).toLocaleString(lang, { style: 'percent' });
+    const share = percent(quality.share, lang);
     const checked = t(quality.n === 1 ? 'flRoomQualityOne' : 'flRoomQuality', { share, n: quality.n });
     if (quality.few) {
         return `${checked}. ${t('flRoomQualityFew')}`;
@@ -75,7 +75,46 @@ export function qualityText(
     return quality.confused ? `${checked}. ${t('flRoomConfused', { room: roomName(quality.confused) })}` : checked;
 }
 
-/** Quality per room of the floor plan, for the colours. */
+/** How well a room is recognised: colour and text */
+export interface RoomRating {
+    share: number;
+    text: string;
+    /** too few checks to say anything */
+    few?: boolean;
+}
+
+/**
+ * How well a room is recognised. The final test was made in the room itself, so it counts more than the check of the
+ * recordings: that one is only shown as long as there is no valid test.
+ *
+ * @param status state of learning
+ * @param room id of the learned room
+ * @param t translation
+ * @param roomName name of a learned room
+ * @param lang language of the page
+ * @returns undefined if nothing is known yet
+ */
+export function rateRoom(
+    status: LearnStatus,
+    room: string,
+    t: Translate,
+    roomName: (id: string) => string,
+    lang: string,
+): RoomRating | undefined {
+    const test = testOf(status, room);
+    if (test) {
+        const state = status.devices.find(d => d.device === test.device)?.rooms.find(r => r.room === test.room)?.state;
+        const text = `${t('suStep_test')}: ${sharesText(test, t, lang)}`;
+        return {
+            share: decidingShare(test),
+            text: state === 'worse' ? `${text} ${worseText(test, t, lang)}` : text,
+        };
+    }
+    const quality = status.rooms.find(r => r.id === room)?.quality;
+    return quality && { share: quality.share, few: quality.few, text: qualityText(quality, t, roomName, lang) };
+}
+
+/** Rating per room of the floor plan, for the colours. */
 export function toRoomQuality(
     status: LearnStatus,
     t: Translate,
@@ -84,11 +123,9 @@ export function toRoomQuality(
 ): NonNullable<FloorplanCanvasProps['roomQuality']> {
     return Object.fromEntries(
         (status.planRooms ?? []).flatMap(p => {
-            const quality = status.rooms.find(r => r.id === p.room)?.quality;
+            const rating = p.room && rateRoom(status, p.room, t, roomName, lang);
             // too few checks: no colour, it would say more than is known
-            return quality && !quality.few
-                ? [[p.id, { share: quality.share, info: `${p.name}: ${qualityText(quality, t, roomName, lang)}` }]]
-                : [];
+            return rating && !rating.few ? [[p.id, { share: rating.share, info: `${p.name}: ${rating.text}` }]] : [];
         }),
     );
 }

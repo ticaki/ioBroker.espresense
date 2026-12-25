@@ -1,12 +1,45 @@
 import React from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
+import { TEST_CARRIED_MS, TEST_LEAD_MS, TEST_STILL_MS } from '../../src/lib/room-test';
+import type { Translate } from './learn';
 import { BIG, ConfirmButton, DeviceChips, minutes } from './parts';
 import { VerdictActions, VerdictMark, verdictOf } from './RoomVerdict';
 import RunFrame from './RunFrame';
 import { untested } from './setup-state';
 import type { RunProps } from './SetupRun';
+import { allowSignal, signal } from './signal';
 
-/** One room: go there, stay there, see how well it is found and go on. */
+/** What to do in a test, one line per phase */
+const PHASES = [
+    { phase: 'lead', seconds: TEST_LEAD_MS / 1000 },
+    { phase: 'still', seconds: TEST_STILL_MS / 1000 },
+    { phase: 'carried', seconds: TEST_CARRIED_MS / 1000 },
+] as const;
+const TEST_S = PHASES.reduce((sum, p) => sum + p.seconds, 0);
+
+function TestSteps(props: { t: Translate; room: string; current?: string }): React.JSX.Element {
+    const { t, current } = props;
+    return (
+        <ol style={{ margin: '4px 0 12px', paddingLeft: 24, fontSize: 16 }}>
+            {PHASES.map(({ phase, seconds }) => (
+                <li
+                    key={phase}
+                    style={{ fontWeight: phase === current ? 700 : undefined }}
+                    aria-current={phase === current ? 'step' : undefined}
+                >
+                    <Typography
+                        sx={{ py: 0.5, fontWeight: 'inherit' }}
+                        color={current && phase !== current ? 'text.secondary' : undefined}
+                    >
+                        {t(`suTestStep_${phase}`, { room: props.room, n: seconds })}
+                    </Typography>
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+/** One room: go there, let the device lie, carry it around, see how well the room is found and go on. */
 export default function TestRun(props: RunProps): React.JSX.Element {
     const { model: m, learn, room, onRun, onClose } = props;
     const { t } = m;
@@ -26,20 +59,34 @@ export default function TestRun(props: RunProps): React.JSX.Element {
         }
     }, [!!testing]);
     const failed = !testing && learn.testFailed?.room === room ? learn.testFailed : undefined;
-    const start = (): void => void m.command('testStart', { device: m.device, room });
+    const start = (): void => {
+        allowSignal();
+        void m.command('testStart', { device: m.device, room });
+    };
     /** The way to the next room is part of the test, so it starts at once; if it does not, that room shows why */
-    const startNext = (next: string): void =>
+    const startNext = (next: string): void => {
+        allowSignal();
         void m.command('testStart', { device: m.device, room: next }).then(() => onRun({ kind: 'test', room: next }));
+    };
+    const phase = testing?.phase;
+    const phaseBefore = React.useRef(phase);
+    React.useEffect(() => {
+        // the device lies somewhere, the user stands some steps away
+        if (phase !== phaseBefore.current && (phase === 'carried' || (!phase && phaseBefore.current === 'carried'))) {
+            signal();
+        }
+        phaseBefore.current = phase;
+    }, [phase]);
 
     if (testing) {
-        const lead = testing.phase === 'lead';
         return (
             <RunFrame
                 model={m}
                 title={t('suTestIn', { room: name })}
                 device={testing.device}
                 time={minutes(testing.remaining)}
-                state={t(lead ? 'suGoThere' : 'suStayThere', { room: name })}
+                state={t(`suTestNow_${testing.phase}`, { room: name })}
+                alert={testing.phase === 'carried'}
                 progress={(1 - testing.remaining / testing.total) * 100}
                 footer={
                     <>
@@ -55,8 +102,18 @@ export default function TestRun(props: RunProps): React.JSX.Element {
                     </>
                 }
             >
-                <Typography sx={{ mb: 1 }}>{t(lead ? 'suTestLead' : 'suTestCount', { room: name })}</Typography>
-                {!lead && testing.heard > 0 && (
+                <TestSteps
+                    t={t}
+                    room={name}
+                    current={testing.phase}
+                />
+                {testing.phase === 'lead' && <Typography sx={{ mb: 1 }}>{t('suTestLead')}</Typography>}
+                {testing.phase !== 'carried' && (
+                    <Typography data-testid="test-left">
+                        {t('suTestEnd', { time: minutes(testing.remainingAll) })}
+                    </Typography>
+                )}
+                {testing.phase !== 'lead' && testing.heard > 0 && (
                     <Typography data-testid="test-tally">
                         {t('suTally', { n: testing.learned, total: testing.heard })}
                     </Typography>
@@ -169,7 +226,7 @@ export default function TestRun(props: RunProps): React.JSX.Element {
                     sx={{ mb: 2 }}
                     data-testid="test-failed"
                 >
-                    {t(failed.error)}
+                    {t(failed.part ? `suTestFailed_${failed.part}` : failed.error)}
                 </Alert>
             )}
             {m.devices.length > 1 && (
@@ -183,7 +240,11 @@ export default function TestRun(props: RunProps): React.JSX.Element {
                     />
                 </Box>
             )}
-            <Typography>{t('suTestText', { room: name })}</Typography>
+            <Typography>{t('suTestText', { time: minutes(TEST_S) })}</Typography>
+            <TestSteps
+                t={t}
+                room={name}
+            />
         </RunFrame>
     );
 }

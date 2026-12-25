@@ -10,6 +10,7 @@ import {
     ToggleButtonGroup,
     Typography,
 } from '@mui/material';
+import { NOT_HOME } from '../../src/lib/room-assignment';
 import { parseHeight } from './HeightField';
 import { formatNumber, type WalkInfo } from './learn';
 import { BIG, ConfirmButton, DeviceChips, minutes, ReceiverChips } from './parts';
@@ -69,9 +70,13 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
     const { model: m, learn, room, onRun, onClose } = props;
     const { t, lang } = m;
     const { walking } = learn;
+    /** outside there is no room: no plan, no next room, and few receivers are nothing bad */
+    const outside = room === NOT_HOME;
     const plan = m.planRoomOf(room);
-    const name = m.roomName(room);
-    const hasPlan = (m.facts.map === 'house' || m.facts.map === 'image') && m.nodes.some(n => n.pos);
+    const name = outside ? t('prNotHome') : m.roomName(room);
+    const hint = t(outside ? 'prNotHomeHint' : 'suWalkHint');
+    const storedWalks = outside ? learn.notHome : learn.walks;
+    const hasPlan = !outside && (m.facts.map === 'house' || m.facts.map === 'image') && m.nodes.some(n => n.pos);
     const floor = walking?.anchor?.floor ?? learn.rooms.find(r => r.id === room)?.floor;
     React.useEffect(() => m.showFloor(floor), [floor]);
 
@@ -94,12 +99,12 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
     const [stored, setStored] = React.useState<WalkInfo | undefined>();
     React.useEffect(() => {
         if (walking) {
-            known.current ??= new Set(learn.walks.map(w => w.id));
+            known.current ??= new Set(storedWalks.map(w => w.id));
         } else if (known.current) {
             const before = known.current;
             known.current = undefined;
             // nothing new: it was discarded or too short, then the preparation is shown again
-            setStored(learn.walks.find(w => w.room === room && !before.has(w.id)));
+            setStored(storedWalks.find(w => w.room === room && !before.has(w.id)));
         }
     }, [!!walking]);
 
@@ -149,7 +154,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                 }
                 state={
                     waiting
-                        ? t('suStartsSoon')
+                        ? t(outside ? 'prNotHomeSoon' : 'suStartsSoon')
                         : steps && steps.countdown > 0
                           ? t('flWalkCountdown', { n: steps.countdown })
                           : t(open ? 'suRecordingOpen' : 'suRecording', { max: Math.round(walking.max / 60) })
@@ -206,9 +211,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                         {t(WALK_STEP_TEXTS[steps.current - 1])}
                     </Typography>
                 ) : (
-                    <Typography sx={{ mb: 1 }}>
-                        {t(waiting && walking.anchor ? 'flWalkStep1' : 'suWalkHint')}
-                    </Typography>
+                    <Typography sx={{ mb: 1 }}>{waiting && walking.anchor ? t('flWalkStep1') : hint}</Typography>
                 )}
                 {hasPlan && (
                     <>
@@ -273,7 +276,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
     }
 
     if (stored) {
-        const next = m.facts.rooms.find(r => r.missing && r.key !== room);
+        const next = outside ? undefined : m.facts.rooms.find(r => r.missing && r.key !== room);
         const heard = Object.values(stored.reports).filter(n => n > 0).length;
         return (
             <RunFrame
@@ -308,10 +311,10 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                             <Button
                                 variant="contained"
                                 sx={BIG}
-                                onClick={() => onClose('test')}
-                                data-testid="walk-to-test"
+                                onClick={() => onClose(outside ? undefined : 'test')}
+                                data-testid={outside ? 'walk-close' : 'walk-to-test'}
                             >
-                                {t('suToTest')}
+                                {t(outside ? 'fpClose' : 'suToTest')}
                             </Button>
                         )}
                         <Box sx={{ display: 'flex', gap: 1 }}>
@@ -322,18 +325,22 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                             >
                                 {t('suWalkAgain')}
                             </Button>
-                            <Button
-                                sx={{ ...BIG, flex: 1 }}
-                                onClick={() => onClose()}
-                                data-testid="walk-later"
-                            >
-                                {t('suLater')}
-                            </Button>
+                            {!outside && (
+                                <Button
+                                    sx={{ ...BIG, flex: 1 }}
+                                    onClick={() => onClose()}
+                                    data-testid="walk-later"
+                                >
+                                    {t('suLater')}
+                                </Button>
+                            )}
                         </Box>
                     </>
                 }
             >
-                {heard < learn.needed.receivers ? (
+                {outside ? (
+                    <Alert severity="success">{t('prNotHomeStored')}</Alert>
+                ) : heard < learn.needed.receivers ? (
                     <Alert severity="warning">{t('suWalkFew', { n: heard })}</Alert>
                 ) : (
                     <Alert severity="success">{t('suWalkGood', { n: heard })}</Alert>
@@ -459,7 +466,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                     data-testid="walk-hint"
                 >
                     {hasPlan && `${t('suFreeText')} `}
-                    {t('suWalkHint')}
+                    {hint}
                 </Typography>
             )}
             <Box sx={{ mt: 1.5 }}>

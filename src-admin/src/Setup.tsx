@@ -5,6 +5,7 @@ import { cleanId, roundCm } from './geometry';
 import { ask, type DeviceUse } from './learn';
 import type { LearnCanvas } from './plan-data';
 import PlanBase from './PlanBase';
+import { hasEntrance } from './presence-state';
 import { setupRooms, type MapKind, type SetupFacts } from './setup-state';
 import type { SetupModel } from './SetupModel';
 import SetupSteps from './SetupSteps';
@@ -86,9 +87,6 @@ export default class Setup extends PlanBase {
 
     private change = (name: string, value: unknown): void => void this.onChange(name, value);
 
-    /** The page asks whether to save, as with its own button. */
-    private save = (): void => this.props.onChange(undefined, null, undefined, true);
-
     private suggestPort = async (): Promise<number | undefined> => {
         try {
             const { MQTTUseServer: useServer, MQTTServerPort: port } = this.props.data as Record<string, unknown>;
@@ -97,19 +95,6 @@ export default class Setup extends PlanBase {
         } catch {
             return undefined;
         }
-    };
-
-    private whereIs = (device: string): string | undefined => {
-        const { learn } = this.state;
-        const value = (state: string): string | undefined => {
-            const val = this.values[`${this.ns}.devices.${device}.${state}`];
-            return typeof val === 'string' && val ? val : undefined;
-        };
-        const nearest = value('room');
-        if (!nearest || nearest === 'not_home') {
-            return undefined;
-        }
-        return (learn?.devices.some(d => d.device === device && d.on) && value('roomName')) || this.roomName(nearest);
     };
 
     private setHeight = (id: string, z: number): void => {
@@ -155,6 +140,7 @@ export default class Setup extends PlanBase {
         const device = this.device;
         const use = learn?.devices.find(d => d.device === device);
         const nodes = this.nodes();
+        const { openTab } = this;
         return {
             t: this.tr,
             lang: this.language,
@@ -172,7 +158,7 @@ export default class Setup extends PlanBase {
                 )[];
                 return names.some(name => JSON.stringify(now?.[name]) !== JSON.stringify(saved?.[name]));
             },
-            save: this.save,
+            save: this.saveSettings,
             suggestPort: this.suggestPort,
             selected: this.selectedDevices,
             select: async devices => {
@@ -234,6 +220,8 @@ export default class Setup extends PlanBase {
             setHeight: this.setHeight,
             renderPlacing: this.renderPlacing,
             renderPlan: canvas => this.renderLearnPlan(this.onFloor(nodes), canvas),
+            entrances: hasEntrance(this.props.originalData as Record<string, unknown> | undefined),
+            openPresence: openTab && (() => openTab('_presence')),
         };
     }
 

@@ -38,10 +38,11 @@ import {
 } from './learn';
 import HouseBar from './HouseBar';
 import { elevationOf } from '../../src/lib/house-plan';
+import { NOT_HOME } from '../../src/lib/room-assignment';
 import { groupMarks } from '../../src/lib/same-mark';
 import { PointHeight } from './HeightField';
 import LearnWizard from './LearnWizard';
-import { qualityText, toRoomQuality } from './plan-data';
+import { rateRoom, toRoomQuality } from './plan-data';
 import PlanBase from './PlanBase';
 import { qualityColor } from './PlanLegend';
 import NumberInput from './NumberInput';
@@ -505,12 +506,17 @@ export default class Floorplan extends PlanBase {
     private renderRoomQuality(learn: LearnStatus): React.JSX.Element | null {
         const t = this.tr;
         const rooms = learn.rooms
-            .flatMap(r => (r.quality ? [{ id: r.id, name: this.roomName(r.id), quality: r.quality }] : []))
-            .sort((a, b) => a.quality.share - b.quality.share);
+            .flatMap(r => {
+                const rating = rateRoom(learn, r.id, t, this.roomName, this.language);
+                return rating ? [{ id: r.id, name: this.roomName(r.id), rating }] : [];
+            })
+            .sort((a, b) => a.rating.share - b.rating.share);
         const conflicts = (learn.points ?? []).filter(p => p.conflict);
         const points = learn.points ?? [];
         const untrained = points.length
-            ? learn.rooms.filter(r => !r.quality && !points.some(p => p.room === r.id)).map(r => this.roomName(r.id))
+            ? learn.rooms
+                  .filter(r => !rooms.some(o => o.id === r.id) && !points.some(p => p.room === r.id))
+                  .map(r => this.roomName(r.id))
             : [];
         if (!rooms.length && !conflicts.length && !untrained.length) {
             return null;
@@ -527,10 +533,11 @@ export default class Floorplan extends PlanBase {
                         key={r.id}
                         variant="body2"
                         sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
+                        data-testid={`room-quality-${r.id}`}
                     >
-                        <span style={{ color: r.quality.few ? '#9e9e9e' : qualityColor(r.quality.share) }}>■</span>
+                        <span style={{ color: r.rating.few ? '#9e9e9e' : qualityColor(r.rating.share) }}>■</span>
                         <span>
-                            <b>{r.name}</b>: {qualityText(r.quality, t, this.roomName, this.language)}
+                            <b>{r.name}</b>: {r.rating.text}
                         </span>
                     </Typography>
                 ))}
@@ -961,7 +968,9 @@ export default class Floorplan extends PlanBase {
                                     src={d.icon}
                                 />
                             }
-                            label={[d.name, d.room, this.floorName(d.floor)].filter(Boolean).join(' · ')}
+                            label={[d.name, d.room === NOT_HOME ? t('prAway') : d.room, this.floorName(d.floor)]
+                                .filter(Boolean)
+                                .join(' · ')}
                             color={d.id === this.state.selectedDevice ? 'primary' : 'default'}
                             variant={d.pos ? 'filled' : 'outlined'}
                             onClick={() => {

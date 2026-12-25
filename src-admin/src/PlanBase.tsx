@@ -33,6 +33,7 @@ import {
     type Translate,
 } from './learn';
 import { toCanvasPoints, toRoomQuality, type LearnCanvas } from './plan-data';
+import { setupTarget, type StepId } from './setup-state';
 import { deleteSketch, loadSketch, normalizePlacement, prepareImage, saveSketch, type Sketch } from './sketch';
 
 /** Device chosen in the settings (native.selectedDevices) */
@@ -608,6 +609,7 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
                 ...answer,
                 points: answer.points ?? state.learn?.points ?? [],
                 walks: answer.walks ?? state.learn?.walks ?? [],
+                notHome: answer.notHome ?? state.learn?.notHome ?? [],
                 routes: answer.routes ?? state.learn?.routes ?? [],
                 devices: answer.devices ?? [],
                 tests: answer.tests ?? [],
@@ -700,6 +702,38 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
             return undefined;
         }
     };
+
+    /** The page asks whether to save, as with its own button. */
+    protected saveSettings = (): void => this.props.onChange(undefined, null, undefined, true);
+
+    /** Room or nearest receiver a device is at */
+    protected whereIs = (device: string): string | undefined => {
+        const { learn } = this.state;
+        const value = (state: string): string | undefined => {
+            const val = this.values[`${this.ns}.devices.${device}.${state}`];
+            return typeof val === 'string' && val ? val : undefined;
+        };
+        const nearest = value('room');
+        if (!nearest || nearest === 'not_home') {
+            return undefined;
+        }
+        return (learn?.devices.some(d => d.device === device && d.on) && value('roomName')) || this.roomName(nearest);
+    };
+
+    /**
+     * Shows another tab of the settings, the setup with one of its steps. The tabs follow the address of the page; if
+     * it does not name them there is no way to do that.
+     */
+    protected get openTab(): ((tab: string, step?: StepId) => void) | undefined {
+        const parts = window.location.hash.split('/');
+        return parts.length >= 3 && parts[1] === 'config'
+            ? (tab, step) => {
+                  setupTarget.step = step;
+                  parts[3] = tab;
+                  window.location.hash = parts.join('/');
+              }
+            : undefined;
+    }
 
     protected async loadEnums(): Promise<void> {
         if (!this.props.alive) {
