@@ -9,6 +9,8 @@ import { ROUTE_MAX, ROUTE_MIN } from './route';
 export const WALK_MIN_MS = 20_000;
 /** A walk ends and is stored by itself after this time */
 export const WALK_MAX_MS = 30 * 60_000;
+/** Seconds between the start in the admin and the first report that counts: time to go into the room */
+export const WALK_DELAYS_S = [0, 20, 60];
 /** Reports of one walk: ten receivers with six reports a second each for the whole time */
 export const WALK_MAX_SAMPLES = 120_000;
 /** Changes of the recognised room within one walk */
@@ -171,6 +173,29 @@ function parseAnchor(v: unknown): WalkAnchor | undefined {
               ...(height === undefined ? {} : { height }),
           }
         : undefined;
+}
+
+/**
+ * When a walk starts and ends by itself.
+ *
+ * @param msg delay (one of WALK_DELAYS_S, 0 if missing) and duration (the longest possible one if missing), both in s
+ * @param now current time in ms
+ * @returns start and end in ms, undefined if a value cannot be used
+ */
+export function walkTimes(
+    msg: { delay?: unknown; duration?: unknown },
+    now: number,
+): { start: number; end: number } | undefined {
+    const { delay = 0, duration = WALK_MAX_MS / 1000 } = msg;
+    if (typeof delay !== 'number' || !WALK_DELAYS_S.includes(delay)) {
+        return undefined;
+    }
+    const length = typeof duration === 'number' ? Math.round(duration * 1000) : NaN;
+    if (!(length >= WALK_MIN_MS && length <= WALK_MAX_MS)) {
+        return undefined;
+    }
+    const start = now + delay * 1000;
+    return { start, end: start + length };
 }
 
 /**

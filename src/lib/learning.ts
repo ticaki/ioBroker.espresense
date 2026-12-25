@@ -44,13 +44,13 @@ import {
     routePoints,
     WALK_MAX_DECISIONS,
     WALK_MAX_MARKS,
-    WALK_MAX_MS,
     WALK_MAX_SAMPLES,
     WALK_MAX_STEPS,
     WALK_MIN_MS,
     WALK_STEP_KINDS,
     walkInfo,
     walkNote,
+    walkTimes,
     type Walk,
     type WalkAnchor,
     type WalkDecision,
@@ -160,7 +160,12 @@ export type LearnData = {
     pending?: StoredPoint & { replaces?: string };
     /** recording in progress; still there after a restart = interrupted */
     recording?: Place & { device: string };
+    /** walk in progress; still there after a restart = lost */
+    walking?: WalkNote;
 };
+
+/** What is left of a walk that was interrupted by a restart */
+export type WalkNote = { room: string; device: string; start: number };
 
 export type LearnError =
     | 'invalid'
@@ -222,7 +227,10 @@ type Walking = {
     room: string;
     device: string;
     note: string;
+    /** in the future as long as the user is on the way to the room */
     start: number;
+    /** it ends by itself */
+    end: number;
     samples: Map<string, WalkSample[]>;
     smoothed: Set<string>;
     count: number;
@@ -425,6 +433,14 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
             };
         }
     }
+    const { walking } = raw;
+    if (isRecord(walking) && text(walking.device) && data.rooms.some(r => r.id === walking.room)) {
+        data.walking = {
+            room: walking.room as string,
+            device: text(walking.device),
+            start: Number(walking.start) || 0,
+        };
+    }
     return data;
 }
 
@@ -547,6 +563,11 @@ export class Learning {
         if (this.data.recording) {
             this.host.log.info('The recording of a point was interrupted by a restart, please repeat it');
         }
+        if (this.data.walking) {
+            this.host.log.info(
+                `The walk in ${this.data.walking.room} was interrupted by a restart and is lost, please repeat it`,
+            );
+        }
         if (this.data.points.length) {
             this.host.log.info(
                 `${this.data.points.length} learned points in ${new Set(this.data.points.map(p => p.room)).size} rooms, ${this.active ? 'used for rooms and positions' : 'not used'}`,
@@ -582,7 +603,8 @@ export class Learning {
 
     /** The adapter stops: a walk in progress is lost, the receivers go back to their rate. */
     shutdown(): void {
-        this.endWalk();
+        // the note of the walk stays: the next start reports it
+        this.stopWalking();
     }
 
     /** Learned points decide on rooms and positions. */
@@ -658,7 +680,7 @@ export class Learning {
         if (
             walking?.device === device &&
             report.t >= walking.start &&
-            report.t <= walking.start + WALK_MAX_MS &&
+            report.t <= walking.end &&
             walking.count < WALK_MAX_SAMPLES
         ) {
             const list = walking.samples.get(receiver) ?? [];
@@ -693,11 +715,12 @@ export class Learning {
     }
 
     private noteDecision(walking: Walking, room: string, learned: 0 | 1): void {
-        const { decisions, start } = walking;
+        const { decisions, start, end } = walking;
         const last = decisions[decisions.length - 1];
-        const time = this.host.now() - start;
+        const now = this.host.now();
+        const time = now - start;
         const changed = last?.[1] !== room || last[2] !== learned;
-        if (changed && time <= WALK_MAX_MS && decisions.length < WALK_MAX_DECISIONS) {
+        if (changed && time >= 0 && now <= end && decisions.length < WALK_MAX_DECISIONS) {
             decisions.push([time, room, learned]);
         }
     }
@@ -796,6 +819,9 @@ export class Learning {
             if (data.session?.room === id) {
                 data.session.room = undefined;
             }
+            if (data.walking?.room === id) {
+                data.walking = undefined;
+            }
             this.pruneRoutes();
         }
         if (room) {
@@ -841,7 +867,7 @@ export class Learning {
                 delete point.signals[from];
             }
         }
-        for (const place of [recording, session, this.recording]) {
+        for (const place of [recording, session, this.data.walking, this.recording]) {
             if (place?.room === from) {
                 place.room = to;
             }
@@ -947,6 +973,7 @@ export class Learning {
             error = this.walkStop();
         } else if (command === 'walkCancel') {
             this.endWalk();
+            this.forgetLostWalk();
         } else if (command === 'walkMark') {
             error = this.walkMark(msg);
         } else if (command === 'walkUnmark') {
@@ -971,6 +998,9 @@ export class Learning {
         } else if (command === 'learnDiscard') {
             this.data.pending = undefined;
             this.data.recording = undefined;
+            if (!this.walking) {
+                this.data.walking = undefined;
+            }
             this.store(false);
         } else if (command === 'learnSkip') {
             error = this.skip(msg);
@@ -1366,7 +1396,14 @@ export class Learning {
             room.id = to;
             room.receiver = !standalone;
         }
-        for (const place of [...data.points, data.pending, data.recording, data.session, this.recording]) {
+        for (const place of [
+            ...data.points,
+            data.pending,
+            data.recording,
+            data.walking,
+            data.session,
+            this.recording,
+        ]) {
             if (place?.room === from) {
                 place.room = to;
             }
@@ -1704,8 +1741,11 @@ export class Learning {
             walking: walking && {
                 room: walking.room,
                 device: walking.device,
-                elapsed: Math.min(Math.floor((now - walking.start) / 1000), WALK_MAX_MS / 1000),
-                max: WALK_MAX_MS / 1000,
+                phase: now < walking.start ? 'delay' : 'walk',
+                delay: Math.max(Math.ceil((walking.start - now) / 1000), 0),
+                elapsed: Math.floor((this.walkedMs(walking) ?? 0) / 1000),
+                remaining: Math.max(Math.ceil((walking.end - Math.max(now, walking.start)) / 1000), 0),
+                max: (walking.end - walking.start) / 1000,
                 reports: countReports(walking.samples),
                 marks: walking.marks.map(([, x, y]) => [x, y]),
                 anchor: walking.anchor,
@@ -1715,6 +1755,7 @@ export class Learning {
             pending: data.pending && this.onFloor(data.pending),
             last: this.last && data.points.some(p => p.id === this.last?.id) ? this.last : undefined,
             interrupted: recording || !data.recording ? undefined : this.onFloor(data.recording),
+            walkInterrupted: walking ? undefined : data.walking,
             recording: recording && {
                 room: recording.room,
                 x: recording.x,
@@ -1867,6 +1908,9 @@ export class Learning {
         if (data.recording && gone.has(data.recording.room)) {
             data.recording = undefined;
         }
+        if (data.walking && gone.has(data.walking.room)) {
+            data.walking = undefined;
+        }
         if (data.session?.room && gone.has(data.session.room)) {
             data.session.room = undefined;
         }
@@ -1888,6 +1932,7 @@ export class Learning {
         // also those of rooms that are not known any more
         this.deleteWalks(() => true);
         this.data.recording = undefined;
+        this.data.walking = undefined;
         this.data.pending = undefined;
         this.data.session = undefined;
         this.data.enabled = false;
@@ -2317,11 +2362,18 @@ export class Learning {
         if (typeof anchor === 'string') {
             return anchor;
         }
+        const now = this.host.now();
+        const times = walkTimes(msg, now);
+        if (!times) {
+            return 'invalid';
+        }
+        const { start, end } = times;
         const walking: Walking = {
             room,
             device,
             note: walkNote(msg.note),
-            start: this.host.now(),
+            start,
+            end,
             samples: new Map(),
             smoothed: new Set(),
             count: 0,
@@ -2331,15 +2383,22 @@ export class Learning {
             steps: [],
         };
         this.walking = walking;
-        this.revision++;
+        this.data.walking = { room, device, start };
+        this.store(false);
+        // during the delay already: the receivers need a moment to take it over
         this.host.boost(true);
-        this.host.log.debug(`Walk in ${room} with ${device}: started`);
+        this.host.log.debug(
+            `Walk in ${room} with ${device}: starts in ${(start - now) / 1000} s, at most ${(end - start) / 1000} s`,
+        );
         // a little longer: the last reports are still on their way
-        this.host.later(() => {
-            if (this.walking === walking) {
-                this.finishWalk(walking, walking.start + WALK_MAX_MS);
-            }
-        }, WALK_MAX_MS + 1500);
+        this.host.later(
+            () => {
+                if (this.walking === walking) {
+                    this.finishWalk(walking, end);
+                }
+            },
+            end - now + 1500,
+        );
         return undefined;
     }
 
@@ -2386,17 +2445,44 @@ export class Learning {
             this.endWalk();
             return 'tooShort';
         }
-        this.finishWalk(walking, Math.min(now, walking.start + WALK_MAX_MS));
+        this.finishWalk(walking, Math.min(now, walking.end));
         return undefined;
     }
 
     /** Every end of a walk goes through here. */
-    private endWalk(): void {
-        if (this.walking) {
-            this.walking = undefined;
-            this.revision++;
-            this.host.boost(false);
+    private stopWalking(): boolean {
+        if (!this.walking) {
+            return false;
         }
+        this.walking = undefined;
+        this.revision++;
+        this.host.boost(false);
+        return true;
+    }
+
+    /** Every end but a restart: there is nothing left to report. */
+    private endWalk(): void {
+        if (this.stopWalking()) {
+            this.forgetLostWalk();
+        }
+    }
+
+    private forgetLostWalk(): void {
+        if (this.data.walking && !this.walking) {
+            this.data.walking = undefined;
+            this.store(false);
+        }
+    }
+
+    /**
+     * Time within the walk, for what the user says meanwhile.
+     *
+     * @param walking the walk
+     * @returns ms since its start, undefined if it did not start yet
+     */
+    private walkedMs(walking: Walking): number | undefined {
+        const now = this.host.now();
+        return now < walking.start ? undefined : Math.min(now, walking.end) - walking.start;
     }
 
     /**
@@ -2407,7 +2493,8 @@ export class Learning {
      */
     private walkMark(msg: Record<string, unknown>): LearnError | undefined {
         const walking = this.walking;
-        if (!walking) {
+        const time = walking && this.walkedMs(walking);
+        if (!walking || time === undefined) {
             return 'invalid';
         }
         if (walking.marks.length >= WALK_MAX_MARKS) {
@@ -2417,7 +2504,7 @@ export class Learning {
         if (typeof place === 'string') {
             return place;
         }
-        walking.marks.push([Math.min(this.host.now() - walking.start, WALK_MAX_MS), place.x, place.y]);
+        walking.marks.push([time, place.x, place.y]);
         return undefined;
     }
 
@@ -2437,14 +2524,15 @@ export class Learning {
      */
     private walkStep(msg: Record<string, unknown>): LearnError | undefined {
         const walking = this.walking;
+        const time = walking && this.walkedMs(walking);
         const kind = msg.kind as WalkStepKind;
-        if (!walking || !WALK_STEP_KINDS.includes(kind)) {
+        if (!walking || time === undefined || !WALK_STEP_KINDS.includes(kind)) {
             return 'invalid';
         }
         if (walking.steps.length >= WALK_MAX_STEPS) {
             return 'tooMany';
         }
-        walking.steps.push([Math.min(this.host.now() - walking.start, WALK_MAX_MS), kind]);
+        walking.steps.push([time, kind]);
         return undefined;
     }
 

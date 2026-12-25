@@ -853,7 +853,10 @@ describe('walks', () => {
         expect(running.walking).to.deep.equal({
             room: 'kueche',
             device: 'phone',
+            phase: 'walk',
+            delay: 0,
             elapsed: 30,
+            remaining: 1770,
             max: 1800,
             reports: { kueche: 30, flur: 31, schlafen: 30 },
             marks: [],
@@ -954,6 +957,66 @@ describe('walks', () => {
         expect(file.samples.kueche).to.have.length(WALK_MAX_MS / 1000);
         w.learning.loadWalks(Array.from({ length: 200 }, (_v, i) => ({ ...file, id: `w${i}` })));
         expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_tooMany');
+    });
+
+    it('with a delay and a duration: what is heard on the way does not count, it ends without the admin', () => {
+        const w = world();
+        const start = w.time + 20_000;
+        const started = w.send('walkStart', { room: 'kueche', delay: 20, duration: 180 });
+        expect(started.walking).to.include({ phase: 'delay', delay: 20, elapsed: 0, remaining: 180, max: 180 });
+        // the receivers report faster from now on
+        expect(w.boosts).to.deep.equal([true]);
+        w.stay('flur', 10);
+        expect(w.send('learnGet').walking).to.include({ phase: 'delay', delay: 10, elapsed: 0, remaining: 180 });
+        expect(w.send('walkMark', { x: 1, y: 1 }).error).to.equal('learnError_invalid');
+        expect(w.send('walkStep', { kind: 'free' }).error).to.equal('learnError_invalid');
+        w.stay('flur', 9);
+        w.stay('kueche', 61);
+        expect(w.send('learnGet').walking).to.include({ phase: 'walk', delay: 0, elapsed: 60, remaining: 120 });
+        w.stay('kueche', 125);
+        expect(w.send('learnGet').walking).to.equal(undefined);
+        expect(w.boosts).to.deep.equal([true, false]);
+        const [file] = stored(w);
+        expect([file.start, file.end]).to.deep.equal([start, start + 180_000]);
+        expect(file.samples.kueche).to.have.length(181);
+        expect(Math.min(...file.samples.kueche.map(s => s[1]))).to.equal(-56);
+        expect(file.decisions?.every(([ms]) => ms >= 0 && ms <= 180_000)).to.equal(true);
+    });
+
+    it('delay and duration: only usable values, stopped during the delay nothing is stored', () => {
+        const w = world();
+        for (const msg of [{ delay: 5 }, { delay: '20' }, { duration: 19 }, { duration: 1801 }, { duration: 'x' }]) {
+            expect(w.send('walkStart', { room: 'kueche', ...msg }).error).to.equal('learnError_invalid');
+        }
+        expect(w.boosts).to.deep.equal([]);
+        w.send('walkStart', { room: 'kueche', delay: 60 });
+        w.stay('flur', 50);
+        expect(w.send('walkStop').error).to.equal('learnError_tooShort');
+        expect(w.send('learnGet').walking).to.equal(undefined);
+        expect(w.files).to.deep.equal({});
+        expect(w.data).to.not.have.property('walking');
+    });
+
+    it('a walk lost with a restart is reported until it is confirmed or repeated', () => {
+        const w = world();
+        const lost = { room: 'kueche', device: 'phone', start: w.time };
+        w.send('walkStart', { room: 'kueche' });
+        w.stay('kueche', 30);
+        expect(w.send('learnGet').walkInterrupted).to.equal(undefined);
+        // stopped as usual or killed: the same
+        w.learning.shutdown();
+        w.restart();
+        expect(w.log.some(l => /walk in kueche was interrupted/.test(l))).to.equal(true);
+        expect(w.send('learnGet').walkInterrupted).to.deep.equal(lost);
+        w.restart();
+        expect(w.send('learnGet').walkInterrupted).to.deep.equal(lost);
+        expect(w.send('learnDiscard').walkInterrupted).to.equal(undefined);
+        w.send('walkStart', { room: 'kueche' });
+        w.restart();
+        walk(w);
+        expect(w.send('learnGet').walkInterrupted).to.equal(undefined);
+        w.restart();
+        expect(w.send('learnGet').walkInterrupted).to.equal(undefined);
     });
 
     it('loaded after a restart, deleted alone, with their room or with everything', () => {
