@@ -2,6 +2,7 @@ import { expect } from 'chai';
 import {
     BEFORE_DOOR_MS,
     homeButton,
+    insideMs,
     HomePresence,
     isOn,
     parseEntrances,
@@ -42,6 +43,7 @@ class Flat {
         private readonly entrances: Entrance[],
         private readonly states: HomeState[] = [],
         values: { [id: string]: unknown } = {},
+        private readonly inside?: number,
     ) {
         for (const id of [...entrances.flatMap(e => e.sensors), ...states.map(s => s.state)]) {
             const val = id in values ? values[id] : false;
@@ -76,6 +78,7 @@ class Flat {
             },
             this.entrances,
             this.states,
+            this.inside,
         );
         presence.load(this.saved, this.values, stoppedAt);
         return presence;
@@ -289,28 +292,6 @@ describe('home presence', () => {
                 .is('phone', undefined)
                 .wait(60 * MIN);
             expect(flat.events).to.deep.equal(['phone left', 'phone arrived']);
-        });
-
-        it('4 after airing the room a phone that falls silent in it is away, wrongly', () => {
-            const flat = new Flat([FRONT, TERRACE]).is('phone', 'living').wait(5 * MIN);
-            flat.set('terrace', true)
-                .wait(5 * MIN)
-                .set('terrace', false)
-                .wait(30 * MIN);
-            expect(flat.marker()).to.equal('running');
-            flat.is('phone', undefined).wait(MIN);
-            expect(flat.home.phone).to.equal(false);
-        });
-
-        it('4 a phone that lies in the hallway while somebody else opens the door is away, wrongly, once it is silent', () => {
-            const flat = new Flat([FRONT]).is('phone', 'hall').wait(5 * MIN);
-            flat.set('door', true)
-                .wait(5 * S)
-                .set('door', false)
-                .wait(30 * MIN);
-            expect(flat.home.phone).to.equal(true);
-            flat.is('phone', undefined).wait(MIN);
-            expect(flat.home.phone).to.equal(false);
         });
 
         it('5 the terrace door is open, somebody leaves through the front door', () => {
@@ -824,6 +805,198 @@ describe('home presence', () => {
             for (const other of ['devices.a.home', 'devices.a.b.setHome', 'rooms.a.setHome', 'devices.a.setHomes']) {
                 expect(homeButton(other, { val: true, ack: false })).to.equal(undefined);
             }
+        });
+    });
+
+    describe('staying in the room of the entrance', () => {
+        const arrived = (flat = new Flat([FRONT])): Flat => {
+            leave(flat.is('phone', 'living').wait(MIN))
+                .is('phone', undefined)
+                .wait(10 * MIN);
+            return flat
+                .set('door', true)
+                .is('phone', 'hall')
+                .wait(5 * S)
+                .set('door', false);
+        };
+
+        it('24 the phone stays in the hallway after coming home and falls silent 5 h later', () => {
+            const flat = arrived().wait(58 * S);
+            expect(flat.marker()).to.equal('running');
+            flat.wait(4 * S);
+            expect(flat.marker()).to.equal('none');
+            flat.wait(5 * 60 * MIN)
+                .is('phone', undefined)
+                .wait(60 * MIN);
+            expect(flat.events).to.deep.equal(['phone left', 'phone arrived']);
+            expect(flat.shown.phone).to.equal('hall');
+        });
+
+        it('25 the phone lies in the hallway, somebody else leaves', () => {
+            const flat = new Flat([FRONT]).is('phone', 'hall').wait(5 * MIN);
+            flat.set('door', true)
+                .wait(5 * S)
+                .set('door', false)
+                .wait(2 * MIN)
+                .is('phone', undefined)
+                .wait(60 * MIN);
+            expect(flat.home.phone).to.equal(true);
+            // silent within the time: like somebody who leaves, wrongly
+            flat.is('phone', 'hall')
+                .wait(MIN)
+                .set('door', true)
+                .wait(5 * S)
+                .set('door', false)
+                .wait(20 * S);
+            flat.is('phone', undefined).wait(MIN);
+            expect(flat.home.phone).to.equal(false);
+        });
+
+        it('26 leaving, heard as the hallway for 20 s after the door was closed', () => {
+            for (const seconds of [5, 20, 50]) {
+                const flat = leave(new Flat([FRONT]).is('phone', 'living').wait(5 * MIN)).wait(seconds * S);
+                expect(flat.marker()).to.equal('running');
+                flat.is('phone', undefined).wait(40 * S);
+                expect(flat.home.phone).to.equal(false);
+            }
+        });
+
+        it('27 leaving, 90 s in front of the door: away with a recording from outside, without one at home', () => {
+            for (const [place, home] of [
+                ['outside', false],
+                ['hall', true],
+            ] as const) {
+                const flat = leave(new Flat([FRONT]).is('phone', 'living').wait(5 * MIN)).is('phone', place);
+                flat.wait(90 * S)
+                    .is('phone', undefined)
+                    .wait(60 * MIN);
+                expect(flat.home.phone, place).to.equal(home);
+            }
+        });
+
+        it('28 only a door that is opened later sets the marker again', () => {
+            const flat = arrived(new Flat([FRONT], [], {}, 10 * S)).wait(18 * S);
+            expect(flat.marker()).to.equal('running');
+            flat.wait(4 * S);
+            // the door was closed less than 60 s ago
+            for (let i = 0; i < 40; i++) {
+                expect(flat.wait(S).marker()).to.equal('none');
+            }
+            flat.set('door', true)
+                .wait(3 * S)
+                .set('door', false)
+                .is('phone', undefined)
+                .wait(MIN);
+            expect(flat.home.phone).to.equal(false);
+        });
+
+        it('29 room with a terrace door after airing: the phone falls silent there', () => {
+            const flat = new Flat([FRONT, TERRACE]).is('phone', 'living').wait(5 * MIN);
+            flat.set('terrace', true).wait(5 * MIN);
+            expect(flat.marker()).to.equal('running');
+            flat.set('terrace', false).wait(62 * S);
+            expect(flat.marker()).to.equal('none');
+            flat.is('phone', undefined).wait(60 * MIN);
+            expect(flat.home.phone).to.equal(true);
+        });
+
+        it('30 the door is open all the time: a phone that falls silent in the room of the entrance is away, wrongly', () => {
+            const flat = new Flat([FRONT, TERRACE])
+                .is('phone', 'living')
+                .set('terrace', true)
+                .wait(5 * 60 * MIN);
+            expect(flat.marker()).to.equal('running');
+            flat.is('phone', undefined).wait(MIN);
+            expect(flat.home.phone).to.equal(false);
+            // in any other room it stays at home
+            const other = new Flat([FRONT, TERRACE]).is('phone', 'living').set('terrace', true).wait(MIN);
+            other
+                .is('phone', 'kitchen')
+                .wait(MIN)
+                .is('phone', undefined)
+                .wait(60 * MIN);
+            expect(other.home.phone).to.equal(true);
+        });
+
+        it('the time starts again: door opened again, clearly outside, restart; not if it is unclear', () => {
+            expect(
+                arrived()
+                    .wait(40 * S)
+                    .set('door', true)
+                    .wait(3 * S)
+                    .set('door', false)
+                    .wait(40 * S)
+                    .marker(),
+            ).to.equal('running');
+            const outside = arrived()
+                .wait(30 * S)
+                .is('phone', 'outside')
+                .wait(10 * S)
+                .is('phone', 'hall')
+                .wait(40 * S);
+            expect(outside.marker()).to.equal('running');
+            expect(outside.wait(25 * S).marker()).to.equal('none');
+            const flat = arrived().wait(40 * S);
+            expect(
+                flat
+                    .start(flat.stop().now)
+                    .wait(40 * S)
+                    .marker(),
+            ).to.equal('running');
+            expect(flat.wait(25 * S).marker()).to.equal('none');
+            // single measurements outside are not clear
+            let n = 0;
+            const some = arrived().is('phone', () =>
+                ++n % 5 < 1 ? 'outside' : n % 5 < 3 ? 'unclear' : { room: 'hall' },
+            );
+            expect(some.wait(62 * S).marker()).to.equal('none');
+        });
+
+        it('goes on counting if the device changes between the hallway and other rooms', () => {
+            const flat = arrived()
+                .wait(25 * S)
+                .is('phone', 'living')
+                .wait(10 * S);
+            expect(flat.marker()).to.equal('paused');
+            flat.is('phone', 'hall').wait(10 * S);
+            expect(flat.marker()).to.equal('running');
+            flat.wait(17 * S);
+            expect(flat.marker()).to.equal('none');
+        });
+
+        it('without a sensor nothing ends it there', () => {
+            const flat = new Flat([OPEN_HALL]).is('phone', 'hall').wait(10 * MIN);
+            expect(flat.marker()).to.equal('running');
+            // the hallway has another way out without sensor
+            const two = new Flat([FRONT, { ...OPEN_HALL, name: 'Cellar' }]).is('phone', 'hall').wait(10 * MIN);
+            expect(two.marker()).to.equal('running');
+        });
+
+        it('time left for the admin', () => {
+            const left = (flat: Flat): number | undefined =>
+                (flat.presence.status as { devices: { markerLeft?: number }[] }).devices[0].markerLeft;
+            const flat = arrived();
+            expect(left(flat)).to.equal(60);
+            expect(left(flat.wait(20 * S))).to.equal(40);
+            flat.is('phone', 'living').wait(5 * S);
+            expect(left(flat)).to.be.within(27, 29);
+            expect(left(flat.wait(MIN))).to.equal(undefined);
+            expect(left(flat.is('phone', 'hall').set('door', true).wait(S))).to.equal(undefined);
+        });
+
+        it('the setting', () => {
+            expect([30, 5, 0, 1000, '45', undefined, null, '', 'x'].map(insideMs)).to.deep.equal(
+                [30, 10, 10, 600, 45, 30, 30, 30, 30].map(v => v * S),
+            );
+            // twice the time in the hallway, once in other rooms
+            const flat = arrived(new Flat([FRONT], [], {}, 100 * S)).wait(195 * S);
+            expect(flat.marker()).to.equal('running');
+            expect(flat.wait(7 * S).marker()).to.equal('none');
+            const inside = arrived(new Flat([FRONT], [], {}, 100 * S))
+                .is('phone', 'living')
+                .wait(98 * S);
+            expect(inside.marker()).to.equal('paused');
+            expect(inside.wait(8 * S).marker()).to.equal('none');
         });
     });
 

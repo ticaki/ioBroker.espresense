@@ -192,6 +192,7 @@
     "presenceFallback": 10,
     "entrances": [],
     "homeStates": [],
+    "insideSeconds": 30,
     "nodeTuning": "balanced",
     "nodeSkipMs": 3000,
     "nodeRssiWindowMs": 8000,

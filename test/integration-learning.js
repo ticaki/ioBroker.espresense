@@ -855,6 +855,7 @@ tests.integration(path.join(__dirname, '..'), {
                     entryRoom: 'kueche',
                     entrances: [{ name: 'Haustür', rooms: ['flur'], sensors: [DOOR] }],
                     homeStates: [{ device: 'phone:tim', state: OWN, away: 'take', present: 'off' }],
+                    insideSeconds: 10,
                 },
                 prepare: strangers,
             },
@@ -989,6 +990,26 @@ tests.integration(path.join(__dirname, '..'), {
                     await press('setHome');
                     await ctx.until(async () => presence(ctx).length === before + 4, 'pressed twice', 5000);
                     expect(await device(ctx, 'home')).to.equal(true);
+                });
+
+                it('the phone stays in the room of the entrance: at home, also when it falls silent there', async function () {
+                    this.timeout(120000);
+                    await set(ctx, DOOR, true);
+                    ctx.place = 'flur';
+                    const status = async () => (await ctx.send('presenceGet')).devices[0];
+                    await ctx.until(async () => (await status()).marker === 'running', 'marker', 8000);
+                    await sleep(3000);
+                    expect(await status()).to.not.have.property('markerLeft');
+                    await set(ctx, DOOR, false);
+                    await sleep(1000);
+                    expect((await status()).markerLeft).to.be.within(17, 20);
+                    await sleep(12000);
+                    expect((await status()).marker).to.equal('running');
+                    await ctx.until(async () => (await status()).marker === 'none', 'stays', 10000);
+                    ctx.place = undefined;
+                    await sleep(45000);
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    expect(await device(ctx, 'roomName')).to.equal('flur');
                 });
             },
         );

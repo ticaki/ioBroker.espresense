@@ -24,6 +24,7 @@ declare global {
             presenceDoorWindow: number;
             presenceFallback: number;
             entrances: { name: string; rooms: string[]; sensors: string[]; invert?: boolean }[];
+            insideSeconds: number;
             homeStates: {
                 device: string;
                 state: string;

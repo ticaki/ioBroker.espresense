@@ -30,7 +30,7 @@ export type Place = { room: string } | 'outside' | 'unclear';
 /** The device was in a room with a door to the outside: silence means that it left. */
 export type Marker = {
     at: number;
-    /** keys of the rooms of its entrance: being there does not mean to be back inside, also after the door was closed */
+    /** keys of the rooms of its entrance: being there does not pause it, but ends it later */
     rooms: string[];
     /** most of the last measurements are inside since then: silence does not mean anything */
     inside?: number;
@@ -79,7 +79,7 @@ export const BEFORE_DOOR_MS = 10_000;
 /** The majority of so many measurements tells whether the device is inside */
 const WINDOW = 5;
 const MAJORITY = 3;
-/** Inside for this long: it did not leave */
+/** Inside for this long: it did not leave. Twice as long in a room of the entrance, since its door was closed */
 export const INSIDE_MS = 30_000;
 /** After a start: a device that was at home left if it is not received for this long and a door was opened meanwhile */
 export const RESTART_MS = 5 * 60_000;
@@ -111,6 +111,15 @@ export function parseEntrances(raw: unknown): Entrance[] {
               ]
             : [];
     });
+}
+
+/**
+ * @param raw native.insideSeconds
+ * @returns the time inside after which a device did not leave (ms)
+ */
+export function insideMs(raw: unknown): number {
+    const seconds = typeof raw === 'number' || (typeof raw === 'string' && raw.trim()) ? Number(raw) : NaN;
+    return Number.isFinite(seconds) ? Math.min(Math.max(seconds, 10), 600) * 1000 : INSIDE_MS;
 }
 
 /**
@@ -226,6 +235,8 @@ export type HomeStatus = {
         marker: 'none' | 'running' | 'paused';
         /** seconds since the marker was set */
         markerAge?: number;
+        /** seconds until it is deleted if nothing changes; missing: not as long as a door is open or without sensor */
+        markerLeft?: number;
         /** this change waits for the state of the user */
         waiting?: HomeEvent;
         /** a button was pressed: the state of the user is ignored until it changes */
@@ -243,14 +254,21 @@ export type HomeStatus = {
     }[];
 };
 
+/** What one measurement says about the marker; anything else is a room of an entrance, or unclear */
+type Side = 'inside' | 'outside' | undefined;
+
 /** Times of the last change to true and to false */
 type Sensor = { on: boolean; onAt: number; offAt: number };
 
 type Device = StoredHome & {
     /** why it is home or away */
     reason: string;
-    /** the last measurements since the marker was set, true = inside */
-    window: boolean[];
+    /** the last measurements since the marker was set */
+    window: Side[];
+    /** most of the last measurements were outside until then */
+    outsideAt?: number;
+    /** the marker was deleted in a room of its entrance: the door that was closed before does not set it again */
+    clearedAt?: number;
     /** last report; undefined: none since the start */
     heard?: number;
     measured: number;
@@ -286,11 +304,13 @@ export class HomePresence {
      * @param host the adapter
      * @param entrances at least one
      * @param homeStates states of the user
+     * @param insideMs inside for this long: the device did not leave
      */
     constructor(
         private readonly host: HomeHost,
         private readonly entrances: Entrance[],
         private readonly homeStates: HomeState[] = [],
+        private readonly insideMs: number = INSIDE_MS,
     ) {
         this.started = host.now();
     }
@@ -319,7 +339,7 @@ export class HomePresence {
     ): void {
         for (const [id, stored] of Object.entries(data?.devices ?? {})) {
             // it was paused by a majority inside
-            const window = stored.marker?.inside === undefined ? [] : new Array<boolean>(MAJORITY).fill(true);
+            const window = stored.marker?.inside === undefined ? [] : new Array<Side>(MAJORITY).fill('inside');
             const shown = stored.home ? (stored.shown ?? this.host.before(id).shown) : undefined;
             this.devices.set(id, { ...stored, shown, reason: 'as before the start', window, measured: 0 });
         }
@@ -441,10 +461,17 @@ export class HomePresence {
      * @returns true if the door is open or was a moment ago, and always without a sensor
      */
     private passable(e: Entrance, now: number): boolean {
-        const closed = e.sensors.map(
-            s => (e.invert ? this.sensors.get(s)?.onAt : this.sensors.get(s)?.offAt) ?? -Infinity,
+        return !this.hasSensor(e) || this.isOpen(e) || now - this.closedAt(e) <= DOOR_MS;
+    }
+
+    /**
+     * @param e entrance
+     * @returns when the last of its doors was closed, -Infinity if that is not known
+     */
+    private closedAt(e: Entrance): number {
+        return Math.max(
+            ...e.sensors.map(s => (e.invert ? this.sensors.get(s)?.onAt : this.sensors.get(s)?.offAt) ?? -Infinity),
         );
-        return !this.hasSensor(e) || this.isOpen(e) || now - Math.max(...closed) <= DOOR_MS;
     }
 
     private leadsFrom(e: Entrance, room: string): boolean {
@@ -608,21 +635,50 @@ export class HomePresence {
         if (!marker) {
             return;
         }
-        d.window = [...d.window, this.isInside(marker, place, now)].slice(-WINDOW);
-        const inside = d.window.filter(Boolean).length >= MAJORITY;
-        if (!inside && marker.inside !== undefined) {
+        const side: Side = this.isInside(marker, place, now) ? 'inside' : place === 'outside' ? place : undefined;
+        d.window = [...d.window, side].slice(-WINDOW);
+        const most = (s: Side): boolean => d.window.filter(w => w === s).length >= MAJORITY;
+        const inside = most('inside');
+        if (most('outside')) {
+            d.outsideAt = now;
+        }
+        if (now >= this.staysAt(d, marker)) {
+            d.marker = undefined;
+            d.clearedAt = now;
+            this.debug(
+                device,
+                `still here ${(2 * this.insideMs) / 1000} s after the door was closed, it did not leave`,
+            );
+        } else if (!inside && marker.inside !== undefined) {
             marker.inside = undefined;
             this.debug(device, 'not inside any more, it may leave');
         } else if (inside && marker.inside === undefined) {
             marker.inside = now;
             this.debug(device, 'inside again, silence means nothing for now');
-        } else if (inside && now - (marker.inside ?? now) >= INSIDE_MS) {
+        } else if (inside && now - (marker.inside ?? now) >= this.insideMs) {
             d.marker = undefined;
-            this.debug(device, `inside for ${INSIDE_MS / 1000} s, it did not leave`);
+            this.debug(device, `inside for ${this.insideMs / 1000} s, it did not leave`);
         } else {
             return;
         }
         this.store();
+    }
+
+    /**
+     * Whoever is still received this long after the door was closed did not go out, also in the room of the entrance. The
+     * time starts again if the door was opened meanwhile, or the device was clearly outside.
+     *
+     * @param d the device
+     * @param marker its marker
+     * @returns when the marker ends in the room of the entrance, Infinity while a door is open or without sensor
+     */
+    private staysAt(d: Device, marker: Marker): number {
+        const entrances = this.entrances.filter(e => marker.rooms.some(r => this.leadsFrom(e, r)));
+        return entrances.length && entrances.every(e => this.hasSensor(e) && !this.isOpen(e))
+            ? // nobody knows what was measured before the start
+              Math.max(marker.at, d.outsideAt ?? 0, this.started, ...entrances.map(e => this.closedAt(e))) +
+                  2 * this.insideMs
+            : Infinity;
     }
 
     /**
@@ -638,8 +694,13 @@ export class HomePresence {
         if (typeof place !== 'object') {
             return;
         }
-        const out = this.entrances.filter(e => this.leadsFrom(e, place.room) && this.passable(e, now));
-        const { marker } = d;
+        const { marker, clearedAt = -Infinity } = d;
+        const out = this.entrances.filter(
+            e =>
+                this.leadsFrom(e, place.room) &&
+                this.passable(e, now) &&
+                (!this.hasSensor(e) || this.isOpen(e) || this.closedAt(e) > clearedAt),
+        );
         if (!out.length || (marker && !out.some(e => this.openedAt(e) > marker.at))) {
             return;
         }
@@ -651,6 +712,7 @@ export class HomePresence {
     private setMarker(d: Device, rooms: string[], now: number): void {
         d.marker = { at: now, rooms };
         d.window = [];
+        d.outsideAt = undefined;
     }
 
     private debug(device: string, text: string): void {
@@ -910,6 +972,8 @@ export class HomePresence {
     get status(): HomeStatus {
         const now = this.host.now();
         const ago = (at: number): number => Math.max(Math.round((now - at) / 1000), 0);
+        const left = (d: Device, marker: Marker): number =>
+            Math.min(this.staysAt(d, marker), (marker.inside ?? Infinity) + this.insideMs) - now;
         return {
             entrances: this.entrances.map(e => ({
                 name: e.name,
@@ -926,6 +990,9 @@ export class HomePresence {
                     since: d.at,
                     marker: d.marker ? (d.marker.inside === undefined ? 'running' : 'paused') : 'none',
                     ...(d.marker ? { markerAge: ago(d.marker.at) } : {}),
+                    ...(d.marker && left(d, d.marker) < Infinity
+                        ? { markerLeft: Math.max(Math.ceil(left(d, d.marker) / 1000), 0) }
+                        : {}),
                     ...(d.waiting ? { waiting: d.waiting } : {}),
                     ...(d.pressed ? { overridden: true as const } : {}),
                     ...(d.untilGone ? { untilGone: true as const } : {}),

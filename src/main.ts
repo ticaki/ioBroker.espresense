@@ -22,6 +22,7 @@ import { defaultPresenceOptions, Presence } from './lib/presence.js';
 import {
     homeButton,
     HomePresence,
+    insideMs,
     parseEntrances,
     parseHomeData,
     parseHomeStates,
@@ -738,6 +739,7 @@ export class Espresense extends utils.Adapter {
             },
             entrances,
             parseHomeStates(this.config.homeStates, clean),
+            insideMs(this.config.insideSeconds),
         );
         let data: HomeData | undefined;
         try {
