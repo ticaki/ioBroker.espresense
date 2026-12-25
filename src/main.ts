@@ -1225,7 +1225,11 @@ export class Espresense extends utils.Adapter {
             return;
         }
         if (/^(learn|walk|route|test)/.test(obj.command)) {
-            answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
+            answer = {
+                ...this.learning.command(obj.command, msg),
+                panels: this.panels?.panelRooms ?? [],
+                connected: this.mqttClient?.client.connected === true,
+            };
             if (obj.command === 'walkStart') {
                 this.applyNodeRanges();
             }

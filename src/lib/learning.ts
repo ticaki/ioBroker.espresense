@@ -1872,6 +1872,17 @@ export class Learning {
         return this.planRoomCache.rooms;
     }
 
+    /** Learning makes sense with enough receivers only, a node that is just switched off counts too */
+    private get setup(): { receivers: number; online: number; needed: number; enough: boolean } {
+        const ids = this.tracker.receiverIds;
+        return {
+            receivers: ids.length,
+            online: ids.filter(r => this.tracker.isOnline(r)).length,
+            needed: MIN_RECEIVERS,
+            enough: ids.length >= MIN_RECEIVERS,
+        };
+    }
+
     private status(msg: Record<string, unknown>): object {
         const now = this.host.now();
         const { data, recording } = this;
@@ -1883,6 +1894,7 @@ export class Learning {
         const signals = device ? this.tracker.signals(device) : {};
         return {
             rev: this.revision,
+            setup: this.setup,
             enabled: data.enabled,
             useWalks: data.useWalks === true,
             walkPlaces: this.checked.walkPoints.length,
@@ -2885,7 +2897,7 @@ export class Learning {
         if (!room) {
             return 'noRoom';
         }
-        if (this.tracker.receiverIds.filter(r => this.tracker.isOnline(r)).length < MIN_RECEIVERS) {
+        if (this.setup.online < MIN_RECEIVERS) {
             return 'tooFewReceivers';
         }
         if (!this.recordedRooms().has(this.canonical(room))) {

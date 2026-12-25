@@ -304,6 +304,19 @@ describe('learning', () => {
         expect(JSON.stringify(w.data.points)).to.equal(points);
     });
 
+    it('tells whether there are enough receivers to learn rooms', () => {
+        const w = new World();
+        const setup = (): object => w.send('learnGet').setup;
+        expect(setup()).to.deep.equal({ receivers: 4, online: 4, needed: 3, enough: true });
+        // switched off for a moment
+        w.tracker.setOnline('flur', false);
+        w.tracker.setOnline('kueche', false);
+        expect(setup()).to.deep.equal({ receivers: 4, online: 2, needed: 3, enough: true });
+        w.offline = new Set(['flur', 'kueche']);
+        w.restart();
+        expect(setup()).to.deep.equal({ receivers: 2, online: 2, needed: 3, enough: false });
+    });
+
     it('a new room called like a receiver is the room of this receiver', () => {
         const w = new World();
         // the receiver is called kueche
