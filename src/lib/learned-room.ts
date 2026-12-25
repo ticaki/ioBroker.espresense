@@ -18,8 +18,10 @@ export type LearnedRoomState = {
     room: string;
     /** false: the room by distance is used */
     learned: boolean;
-    /** position in the room, missing while the last learned room is only held */
+    /** position in the room, missing while the last learned room is only held and if noPlace is set */
     estimate?: Estimate;
+    /** the room is recognised, but it was learned without any place: only the distances can tell the position */
+    noPlace?: true;
     /** how far the position can be trusted, 0..1 */
     trust: number;
 };
@@ -79,6 +81,10 @@ export class LearnedRoom {
             this.current = best.room;
         }
         const estimate = result.estimate(this.current);
+        const own = estimate ? undefined : result.rooms.find(r => r.room === this.current);
+        if (own) {
+            return { room: this.current, learned: true, noPlace: true, trust: trustOf(own.deviation) };
+        }
         return {
             room: this.current,
             learned: true,

@@ -1315,12 +1315,74 @@ describe('walks: used for recognising', () => {
         expect(there(w)).to.not.equal('kueche');
     });
 
-    it('places of walks alone are nothing learned', () => {
+    it('a walk in a single room is nothing learned', () => {
         const w = world();
         w.send('learnUseWalks', { on: true });
         for (const point of w.data.points) {
             w.send('learnPointDelete', { id: point.id });
         }
+        expect(w.learning.active).to.equal(false);
+    });
+});
+
+describe('walks: learning without a floor plan', () => {
+    const ROOMS = { kueche: 'kueche', flur: 'flur', schlafen: 'schlafen' };
+    /** free walks only: no plan, no points, no place anywhere */
+    const world = (): World => {
+        const w = new World();
+        for (const [room, place] of Object.entries(ROOMS)) {
+            w.send('learnRoomSave', { id: room, name: room });
+            expect(w.send('walkStart', { room })).to.not.have.property('error');
+            w.stay(place, 40);
+            expect(w.send('walkStop')).to.not.have.property('error');
+        }
+        return w;
+    };
+
+    it('the walks alone recognise the rooms once they are used and switched on', () => {
+        const w = world();
+        expect(w.send('learnGet').usable).to.equal(false);
+        expect(w.send('learnEnable', { enabled: true }).error).to.equal('learnError_notEnough');
+        expect(w.send('learnUseWalks', { on: true }).usable).to.equal(true);
+        expect(w.learning.active).to.equal(false);
+        expect(w.send('learnEnable', { enabled: true })).to.not.have.property('error');
+        for (const [room, place] of Object.entries(ROOMS)) {
+            w.stay(place, 90);
+            expect(w.room()).to.equal(room);
+        }
+    });
+
+    it('no position is made up', () => {
+        const w = world();
+        w.send('learnUseWalks', { on: true });
+        w.send('learnEnable', { enabled: true });
+        w.stay('flur', 90);
+        const state = w.learning.decide('phone', w.byDistance);
+        expect(state).to.include({ room: 'flur', learned: true, noPlace: true });
+        expect(state).to.not.have.property('estimate');
+        expect(w.send('learnGet', { live: true }).live).to.not.have.any.keys('position', 'uncertainty');
+    });
+
+    it('a point in one room gives a position there and leaves the other rooms without', () => {
+        const w = world();
+        w.send('learnUseWalks', { on: true });
+        w.record('kueche', 'kueche', 10, 10);
+        w.send('learnEnable', { enabled: true });
+        w.stay('kueche', 90);
+        const { estimate } = w.learning.decide('phone', w.byDistance)!;
+        // the walks at 0/0 must neither move the position nor make it uncertain
+        expect(estimate).to.include({ x: 10, y: 10 });
+        expect(estimate!.raw).to.be.below(0.5);
+        w.stay('flur', 90);
+        expect(w.learning.decide('phone', w.byDistance)).to.include({ room: 'flur', noPlace: true });
+    });
+
+    it('switching the walks off again ends it', () => {
+        const w = world();
+        w.send('learnUseWalks', { on: true });
+        w.send('learnEnable', { enabled: true });
+        expect(w.learning.active).to.equal(true);
+        w.send('learnUseWalks', { on: false });
         expect(w.learning.active).to.equal(false);
     });
 });

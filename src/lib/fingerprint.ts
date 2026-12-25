@@ -39,6 +39,8 @@ export type LearnedPoint = {
     walk?: string;
     /** only the room is known, not the place in it; x and y are a place holder inside the room */
     vague?: boolean;
+    /** nothing at all is known about the place: x and y mean nothing, it only tells the room */
+    placeless?: boolean;
     /** places of walks only: middle of their time window, ms since the start of the walk */
     at?: number;
 };
@@ -99,7 +101,7 @@ export type FingerprintResult = {
     rooms: RoomMatch[];
     /** receivers that could be compared */
     receivers: number;
-    /** position if the device is in this room; undefined if the room has no comparable point */
+    /** position if the device is in this room; undefined if the room has no comparable point with a known place */
     estimate(room: string): Estimate | undefined;
 };
 
@@ -178,6 +180,8 @@ type Reference = {
     dense?: boolean;
     /** the place in the room is not known */
     vague?: boolean;
+    /** x and y mean nothing */
+    placeless?: boolean;
     /** learned points behind it with their share */
     parts: [LearnedPoint, number][];
 };
@@ -250,6 +254,7 @@ export class FingerprintModel {
                     : {}),
                 ...(p.walk ? { dense: true } : {}),
                 ...(p.vague ? { vague: true } : {}),
+                ...(p.placeless ? { placeless: true } : {}),
                 parts: [[p, 1]],
             }));
         this.references.push(...single, ...places.map(p => this.fromPlace(p)));
@@ -669,7 +674,7 @@ export class FingerprintModel {
         room: string,
         receivers: number,
     ): RawEstimate | undefined {
-        const candidates = all.filter(a => a.reference.room === room);
+        const candidates = all.filter(a => a.reference.room === room && !a.reference.placeless);
         if (!candidates.length) {
             return undefined;
         }
@@ -689,6 +694,9 @@ export class FingerprintModel {
         let spread = 0;
         let sum = 0;
         for (const { reference, deviation } of all) {
+            if (reference.placeless) {
+                continue;
+            }
             const weight = Math.exp((-evidence * (deviation ** 2 - best ** 2)) / 2);
             spread += weight * ((reference.x - x) ** 2 + (reference.y - y) ** 2);
             sum += weight;

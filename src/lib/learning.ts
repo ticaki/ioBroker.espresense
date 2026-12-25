@@ -296,6 +296,13 @@ function sameName(room: string, other: string): boolean {
     return words(room).join(' ') === words(other).join(' ');
 }
 
+/**
+ * @param points learned points and places of walks
+ * @returns true if they are enough to compare rooms
+ */
+const enough = (points: LearnedPoint[]): boolean =>
+    points.length >= MIN_POINTS && new Set(points.map(p => p.room)).size >= MIN_ROOMS;
+
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim().slice(0, 100) : '');
 const round1 = (v: number): number => Math.round(v * 10) / 10;
@@ -566,15 +573,15 @@ export class Learning {
 
     /** Learned points decide on rooms and positions. */
     get active(): boolean {
-        // places of walks alone do not count as learned
-        const { learned } = this;
-        return this.model.usable && ((this.data.enabled && learned) || (this.withoutPoints && !learned));
+        return (
+            this.model.usable &&
+            ((this.data.enabled && this.learned) || (this.withoutPoints && !enough(this.groupedPoints)))
+        );
     }
 
-    /** Enough was learned to do without the plan. */
+    /** Enough was learned to recognise rooms: points, walks (if they are used) or both. */
     private get learned(): boolean {
-        const points = this.groupedPoints;
-        return points.length >= MIN_POINTS && new Set(points.map(p => p.room)).size >= MIN_ROOMS;
+        return enough(this.modelPoints);
     }
 
     /** The user allowed to use the plan before anything was learned. */
@@ -659,7 +666,7 @@ export class Learning {
      */
     decide(device: string, byDistance: string): LearnedRoomState | undefined {
         if (
-            (this.openFloor || (this.withoutPoints && !this.learned)) &&
+            (this.openFloor || (this.withoutPoints && !enough(this.groupedPoints))) &&
             this.tracker.receiverIds.length !== this.modelReceivers
         ) {
             this.rebuild();
@@ -1072,15 +1079,12 @@ export class Learning {
                 : walk.anchor
                   ? [walk.anchor.x, walk.anchor.y]
                   : mark && [mark[1], mark[2]];
-            if (!at) {
-                return [];
-            }
             const outline = this.planRoomOf(room);
-            if (outline) {
+            if (at && outline) {
                 // the mean of points of a room that is not convex can lie outside of it
                 at = clampIntoRoom(at, outline);
             }
-            return walkPlaces(walk, { x: at[0], y: at[1] }).map((p): StoredPoint => ({
+            return walkPlaces(walk, at && { x: at[0], y: at[1] }).map((p): StoredPoint => ({
                 ...this.onFloor({ ...p, room }),
                 device: walk.device,
                 time: walk.start,
@@ -1519,7 +1523,7 @@ export class Learning {
         }
         this.modelReceivers = this.tracker.receiverIds.length;
         if (!house || !rooms.length || !(measured.length || withoutPoints)) {
-            return new FingerprintModel(points);
+            return new FingerprintModel(points, [], false, floorOf);
         }
         const ids = new Set(measured.flatMap(p => Object.keys(p.signals)));
         if (withoutPoints) {

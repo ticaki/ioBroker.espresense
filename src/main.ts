@@ -2134,7 +2134,7 @@ export class Espresense extends utils.Adapter {
             if (this.debugEnabled) {
                 this.log.debug(maskIrk(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
             }
-            if (!learned.estimate) {
+            if (!learned.estimate && !learned.noPlace) {
                 return; // the room is only held, keep the last position in it
             }
         }

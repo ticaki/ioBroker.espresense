@@ -188,10 +188,11 @@ function signalsOf(walk: Walk, from: number, to: number): Signals {
  * Places of a walk for the comparison. They are never stored, the walk is.
  *
  * @param walk the walk
- * @param fallback a place inside the room, for windows of which only the room is known
+ * @param fallback a place inside the room, for windows of which only the room is known; undefined if no place in the
+ * room is known at all
  * @returns the places
  */
-export function walkPlaces(walk: Walk, fallback: Position): LearnedPoint[] {
+export function walkPlaces(walk: Walk, fallback: Position | undefined): LearnedPoint[] {
     const duration = walk.end - walk.start;
     let width = WALK_PLACE_MS;
     // a last part shorter than half a window is left out
@@ -228,6 +229,11 @@ export function walkPlaces(walk: Walk, fallback: Position): LearnedPoint[] {
         const [mark] = marks
             .filter(([ms]) => Math.abs(ms - middle) <= MARK_MS)
             .sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle));
-        return mark ? { ...place, x: mark[1], y: mark[2] } : { ...place, x: fallback.x, y: fallback.y, vague: true };
+        if (mark) {
+            return { ...place, x: mark[1], y: mark[2] };
+        }
+        return fallback
+            ? { ...place, x: fallback.x, y: fallback.y, vague: true }
+            : { ...place, x: 0, y: 0, vague: true, placeless: true };
     }).filter(p => p !== undefined);
 }
