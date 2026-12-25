@@ -8,10 +8,10 @@
 import { NOT_HOME } from './room-assignment';
 
 /**
- * Time to go into the room, put the device down and go away, and until the recognition has settled: a room that fits only
- * a little better than the one before wins after a minute (see learned-room.ts).
+ * Time to go into the room, put the device down and go away (about 20 s), and until the recognition has settled: a room
+ * that fits only a little better than the one before wins after a minute (see learned-room.ts).
  */
-export const TEST_LEAD_MS = 60_000;
+export const TEST_LEAD_MS = 80_000;
 /** Then this long is counted while the device lies ... */
 export const TEST_STILL_MS = 45_000;
 /** ... and this long while it is carried around ... */

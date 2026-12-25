@@ -441,16 +441,16 @@ tests.integration(path.join(__dirname, '..'), {
                 });
 
                 it('final test without the admin page: learned room against the nearest receiver', async function () {
-                    this.timeout(180000);
+                    this.timeout(200000);
                     const before = await ctx.ids('');
                     expect((await ctx.send('testStart', { room: 'wohnen' })).error).to.equal('learnError_noRoom');
                     const { testing, setup, connected } = await ctx.send('testStart', { room: 'flur' });
-                    expect(testing).to.include({ room: 'flur', device: 'phone_tim', phase: 'lead', total: 60 });
-                    expect(testing.remainingAll).to.be.within(149, 150);
+                    expect(testing).to.include({ room: 'flur', device: 'phone_tim', phase: 'lead', total: 80 });
+                    expect(testing.remainingAll).to.be.within(169, 170);
                     expect(setup).to.deep.equal({ receivers: 4, online: 4, needed: 3, enough: true });
                     expect(connected).to.equal(true);
                     expect((await ctx.send('walkStart', { room: 'flur' })).error).to.equal('learnError_testRunning');
-                    await sleep(63000);
+                    await sleep(83000);
                     expect((await ctx.send('learnGet')).testing).to.include({ phase: 'still', total: 45 });
                     await sleep(45000);
                     expect((await ctx.send('learnGet')).testing).to.include({ phase: 'carried', total: 45 });
@@ -474,10 +474,10 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(results[0].outdated).to.equal(false);
                     const { file } = await ctx.harness.objects.readFile(NS, `learning/tests/${stored[0].record}.json`, null);
                     const { ticks, reports, receivers, stillUntil } = JSON.parse(file.toString());
-                    expect(stillUntil).to.equal(105000);
+                    expect(stillUntil).to.equal(125000);
                     expect(receivers).to.have.members(NODES);
-                    expect(ticks.length).to.be.within(74, 76);
-                    expect(reports.length / 5).to.be.within(375, 625);
+                    expect(ticks.length).to.be.within(84, 86);
+                    expect(reports.length / 5).to.be.within(425, 710);
                     expect(await ctx.ids('')).to.deep.equal(before);
                 });
 
@@ -662,6 +662,77 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(rest).to.deep.equal(before);
                     expect(anchor.x).to.be.within(3.6, 4.6);
                     expect(await walks()).to.have.length(1);
+                });
+            },
+        );
+
+        const ATTIC = [-85, -88, -91, -50];
+        const atticData = stored(true);
+        atticData.useWalks = true;
+        atticData.rooms.push({ id: 'wohnen', name: 'Dach', receiver: true, size: 'medium', target: 1 });
+        learnSuite(
+            suite,
+            'a room that is not on the map',
+            {
+                data: atticData,
+                prepare: async ctx => {
+                    const db = ctx.harness.objects;
+                    await db.setObjectAsync('system.adapter.home3d.0', { type: 'instance', common: { name: 'home3d' }, native: {} });
+                    await db.setObjectAsync('home3d.0', { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
+                    await db.writeFileAsync('home3d.0', 'default/data.json', JSON.stringify(plan('Bad')));
+                    await db.setObjectAsync(NS, { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
+                    // walked around freely: nothing tells a place
+                    const { anchor: _, ...walk } = WALK;
+                    const samples = Object.fromEntries(
+                        NODES.map((r, k) => [r, Array.from({ length: 60 }, (_v, i) => [i * 1000 + k, ATTIC[k] - (i % 3) / 2, 2])]),
+                    );
+                    const attic = { ...walk, room: 'wohnen', working: NODES, samples, decisions: [[0, 'wohnen', 0]] };
+                    await db.writeFileAsync(NS, 'learning/walks/w1.json', JSON.stringify(attic));
+                },
+            },
+            ctx => {
+                it('no position there, although three other receivers hear the device', async function () {
+                    this.timeout(150000);
+                    const position = async () => JSON.parse((await ctx.state('devices.phone_tim.position')) ?? '[]');
+                    await ctx.until(async () => !(await ctx.send('houseGet')).error, 'ready');
+                    await ctx.until(async () => (await ctx.ids('rooms.wohnen.')).some(id => id.endsWith('roomEnum')), 'nodes');
+                    await sleep(2000);
+                    const source = { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'eg' };
+                    expect(await ctx.send('houseSelect', source)).to.not.have.property('error');
+                    await ctx.send('housePlace', { x: 0, y: 0, turns: 0 });
+                    for (const [i, p] of [[5, 3, 1.1], [1, 5, 1.1], [1, 1, 1.1]].entries()) {
+                        await ctx.harness.states.setStateAsync(`${NS}.rooms.${NODES[i]}.positionsArray`, {
+                            val: JSON.stringify(p),
+                            ack: false,
+                        });
+                    }
+                    PLACES.attic = ATTIC;
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await ctx.learned()) === 'kueche', 'kitchen');
+                    await ctx.until(async () => (await position()).length === 3, 'position in the kitchen');
+                    ctx.place = 'attic';
+                    await ctx.until(async () => (await ctx.learned()) === 'wohnen', 'attic');
+                    await ctx.until(async () => !(await position()).length, 'no position');
+                    await sleep(10000);
+                    expect(await position()).to.deep.equal([]);
+                    expect(await ctx.state('devices.phone_tim.positionQuality')).to.equal(-100);
+                    expect(await ctx.learned()).to.equal('wohnen');
+                    // as soon as its receiver has a place on the map there is one again
+                    await ctx.harness.states.setStateAsync(`${NS}.rooms.wohnen.positionsArray`, {
+                        val: JSON.stringify([4.5, 4, 1]),
+                        ack: false,
+                    });
+                    await ctx.until(async () => (await position()).length === 3, 'position with a place');
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await ctx.learned()) === 'kueche', 'back in the kitchen');
+                });
+
+                it('"not on this map" is stored', async function () {
+                    this.timeout(30000);
+                    const { receivers } = await ctx.send('receiverOffMap', { id: 'wohnen', off: true });
+                    expect(receivers.find(r => r.id === 'wohnen').offMap).to.equal(true);
+                    await ctx.until(async () => (await ctx.file()).offMap?.[0] === 'wohnen', 'file');
+                    expect((await ctx.send('receiverOffMap', { id: 'x', off: true })).error).to.equal('learnError_invalid');
                 });
             },
         );

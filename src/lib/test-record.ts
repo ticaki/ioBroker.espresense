@@ -3,7 +3,7 @@
  * being repeated. The same code evaluates a test while it runs and later. Never used for learning.
  */
 
-import type { FingerprintResult, Signals } from './fingerprint';
+import { trustOf, type FingerprintResult, type Signals } from './fingerprint';
 import { LearnedRoom, type LearnedRoomOptions } from './learned-room';
 import { PartsTally, TEST_CARRIED_MS, TEST_LEAD_MS, TEST_STILL_MS } from './room-test';
 import type { SignalTracker } from './signal-tracker';
@@ -113,12 +113,17 @@ export type TestModel = {
     roomOf(id: string): string;
 };
 
-/** Evaluates a record like the adapter does in operation, with smoothing and inertia of its own. */
+/**
+ * Evaluates a record like the adapter does in operation, with smoothing and inertia of its own. It begins at a
+ * disadvantage: in operation the device comes from another room and that one is held at first, so the test begins with
+ * the room that is hardest to leave.
+ */
 export class TestRun {
     readonly tally = new PartsTally();
     private readonly learned: LearnedRoom;
     private readonly tracker: SignalTracker;
     private readonly online = new Map<number, number | null>();
+    private started = false;
     private clock: number;
     private ticks = 0;
     private reports = 0;
@@ -174,9 +179,19 @@ export class TestRun {
                 tracker.setOnline(record.receivers[index], true, record.start + since);
             }
         }
-        const found = this.learned.update(nearest, this.model.match(tracker.signals(record.device)), this.clock);
+        const { roomOf } = this.model;
+        const result = this.model.match(tracker.signals(record.device));
+        if (!this.started && result?.rooms.length && trustOf(result.rooms[0].deviation) > 0) {
+            this.started = true;
+            const other = result.rooms.find(r => roomOf(r.room) !== roomOf(record.room));
+            // missing: nothing else is learned
+            if (other) {
+                this.learned.start(other.room);
+            }
+        }
+        const found = this.learned.update(nearest, result, this.clock);
+        // also for a record from before the lead time was longer: what it counts in between is not settled yet
         if (ms > TEST_LEAD_MS) {
-            const { roomOf } = this.model;
             const { stillUntil } = record;
             const part = stillUntil === undefined ? undefined : ms > stillUntil ? 'carried' : 'still';
             this.tally.add(roomOf(found.room), roomOf(nearest), roomOf(record.room), part);

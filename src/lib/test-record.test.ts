@@ -45,7 +45,7 @@ const loudest = (signals: Signals): FingerprintResult | undefined => {
 };
 const model = { match: loudest, roomOf: (id: string): string => id };
 
-/** 30 s in the hallway, then in the bathroom; evaluated while it runs */
+/** 100 s in the hallway, then 60 s in the bathroom; evaluated while it runs */
 function recorded(): { record: TestRecord; live: TestRun; signals: string[]; tracker: SignalTracker } {
     let now = START;
     const tracker = new SignalTracker(
@@ -67,11 +67,11 @@ function recorded(): { record: TestRecord; live: TestRun; signals: string[]; tra
             return loudest(s);
         },
     });
-    for (let s = 1; s <= 120; s++) {
+    for (let s = 1; s <= 160; s++) {
         now = START + s * 1000;
         tracker.setOnline('flur', true);
         tracker.setOnline('bad', s < 50 || s > 90);
-        const levels = s < 80 ? [-80, -60] : [-55.04, -85];
+        const levels = s < 100 ? [-80, -60] : [-55.04, -85];
         ['bad', 'flur'].forEach((r, i) => {
             // the hallway is silent for a while
             if (i && s > 60 && s < 75) {
@@ -87,7 +87,7 @@ function recorded(): { record: TestRecord; live: TestRun; signals: string[]; tra
             signals.push(JSON.stringify(tracker.signals('phone')));
         }
     }
-    expect(seen).to.have.length(60);
+    expect(seen).to.have.length(80);
     // what is noted gives the signals the adapter had itself, but for the rounding to 0.1 dB
     const rounded = (list: string[]): unknown =>
         list.map(l => JSON.parse(l, (_, v) => (typeof v === 'number' ? Math.round(v) : v)));
@@ -143,13 +143,68 @@ describe('raw values of a final test', () => {
             }
             return run;
         };
-        // it is in the bathroom from 80 s on
-        const { tally } = evaluated(80_000);
+        // it is in the bathroom from 100 s on
+        const { tally } = evaluated(100_000);
         expect(tally.unheard).to.equal(undefined);
         const { still, carried, ...whole } = tally.result!;
         expect(whole).to.deep.equal(live.tally.result);
         expect(still).to.deep.equal({ learned: 0, nearest: 0, confused: 'flur' });
         expect(carried!.learned).to.be.greaterThan(whole.learned);
+    });
+
+    describe('begins with the room that is hardest to leave', () => {
+        /**
+         * Evaluate 170 s without reports.
+         *
+         * @param fits deviation per room at a second
+         * @param roomOf room of an id
+         * @returns share of the time the bathroom was recognised
+         */
+        const share = (fits: (s: number) => Record<string, number>, roomOf = model.roomOf): number => {
+            const record = empty();
+            for (let s = 2; s <= 170; s += 2) {
+                record.ticks.push([s * 1000, 'flur', 0]);
+            }
+            let tick = 0;
+            const run = new TestRun(record, new SignalTracker(30_000, 5000, () => true), OPTIONS, {
+                roomOf,
+                match: () => {
+                    tick += 2;
+                    const rooms = Object.entries(fits(tick))
+                        .map(([room, deviation]) => ({ room, deviation }))
+                        .sort((a, b) => a.deviation - b.deviation);
+                    return { rooms, estimate: () => undefined } as unknown as FingerprintResult;
+                },
+            });
+            while (run.step()) {
+                // all of them
+            }
+            expect(run.tally.ticks).to.equal(45);
+            return run.tally.result!.learned;
+        };
+        const NEARLY = { bad: 0.6, flur: 0.65, kueche: 0.9 };
+
+        it('a room that fits a little better all the time passes, one that does half of the time does not', () => {
+            expect(share(() => NEARLY)).to.equal(1);
+            // 20 s to go there
+            expect(share(s => (s <= 20 ? { bad: 1, flur: 0.5 } : NEARLY))).to.equal(1);
+            // in operation the hallway would be shown for ever, although the bathroom fitted best at first
+            expect(share(s => (s % 20 <= 10 ? NEARLY : { bad: 0.65, flur: 0.6 }))).to.equal(0);
+        });
+
+        it('the first comparison that is of use counts', () => {
+            // nothing fits at first: then the hallway is left 45 s after something does
+            expect(share(s => (s < 60 ? { kueche: 5, bad: 6 } : NEARLY))).to.be.within(0.5, 0.9);
+        });
+
+        it('without another room it begins with none', () => {
+            expect(share(() => ({ bad: 1.2 }))).to.equal(1);
+            // two receivers in the bathroom
+            const roomOf = (id: string): string => (id === 'bad2' ? 'bad' : id);
+            expect(share(s => (s % 20 <= 10 ? { bad: 0.6, bad2: 0.65 } : { bad: 0.65, bad2: 0.6 }), roomOf)).to.equal(
+                1,
+            );
+        });
     });
 
     it('receivers added, moved or on another floor', () => {

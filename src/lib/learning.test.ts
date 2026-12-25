@@ -6,6 +6,7 @@ import type { HouseOptions } from './house-source';
 import { roomId } from './panel-bridge';
 import { SignalTracker } from './signal-tracker';
 import { parseTestRecord } from './test-record';
+import { TEST_LEAD_MS } from './room-test';
 import { walkHead } from './walk-places';
 import { parseWalk, WALK_MAX_MS, type Walk } from './walks';
 
@@ -208,6 +209,10 @@ class World {
         return this.learning.decide(device, this.byDistance)?.room;
     }
 }
+
+/** seconds until a final test counts, and until it has ended for sure */
+const LEAD_S = TEST_LEAD_MS / 1000;
+const TEST_S = LEAD_S + 92;
 
 describe('learning', () => {
     it('records raw values, also that a receiver does not hear the device, but not if it is offline', () => {
@@ -1767,7 +1772,7 @@ describe('final test', () => {
      */
     const test = (w: World, room: string, place = room, device = 'phone'): any => {
         expect(w.send('testStart', { room, device })).to.not.have.property('error');
-        w.stay(place, 152, 0, device);
+        w.stay(place, TEST_S, 0, device);
         return w.send('learnGet', { device });
     };
 
@@ -1780,15 +1785,15 @@ describe('final test', () => {
             room: 'kueche',
             device: 'phone',
             phase: 'lead',
-            remaining: 60,
-            total: 60,
-            remainingAll: 150,
+            remaining: 80,
+            total: 80,
+            remainingAll: 170,
             heard: 0,
             learned: 0,
             nearest: 0,
         });
         w.stay('flur', 40);
-        w.stay('kueche', 50);
+        w.stay('kueche', 70);
         expect(w.send('learnGet').testing).to.deep.equal({
             room: 'kueche',
             device: 'phone',
@@ -1812,7 +1817,7 @@ describe('final test', () => {
         const after = w.send('learnGet');
         expect(after.testing).to.equal(undefined);
         const shares = { learned: 1, nearest: 0 };
-        const result = { device: 'phone', room: 'kueche', time: start + 150_000, ...shares };
+        const result = { device: 'phone', room: 'kueche', time: start + 170_000, ...shares };
         Object.assign(result, { still: shares, carried: shares });
         expect(after.tests).to.deep.equal([{ ...result, verdict: 'pass', outdated: false }]);
         expect(after).to.include({ enabled: false, useWalks: false, usable: false, testable: true });
@@ -1849,8 +1854,8 @@ describe('final test', () => {
         expect(test(w, 'kueche').tests[0].verdict).to.equal('pass');
         // on its way to the room for too long: the carried part passes, that is not enough
         w.send('testStart', { room: 'kueche' });
-        w.stay('flur', 80);
-        w.stay('kueche', 72);
+        w.stay('flur', LEAD_S + 20);
+        w.stay('kueche', TEST_S - LEAD_S - 20);
         const [late] = w.send('learnGet').tests.filter((t: any) => t.room === 'kueche');
         expect(late.still.learned).to.be.below(0.8);
         expect(late.carried).to.deep.equal({ learned: 1, nearest: 0 });
@@ -1912,7 +1917,7 @@ describe('final test', () => {
         expect(w.send('learnStart', { room: 'flur', x: 1, y: 1 }).error).to.equal('learnError_testRunning');
         expect(w.send('learnRoomDelete', { id: 'kueche' }).error).to.equal('learnError_testRunning');
         expect(w.send('testStop').testing).to.equal(undefined);
-        w.stay('kueche', 160);
+        w.stay('kueche', TEST_S);
         expect(w.send('learnGet').tests).to.deep.equal([]);
     });
 
@@ -1921,7 +1926,7 @@ describe('final test', () => {
         test(w, 'kueche');
         w.send('testStart', { room: 'kueche' });
         w.byDistance = 'not_home';
-        w.stay('kueche', 152);
+        w.stay('kueche', TEST_S);
         const after = w.send('learnGet');
         const failed = { device: 'phone', room: 'kueche', error: 'learnError_notHeard' };
         expect(after.testFailed).to.deep.equal({ ...failed, part: 'still' });
@@ -1931,7 +1936,7 @@ describe('final test', () => {
         // received while it lay only: the result would hide that nothing is known about the other part
         w.send('testStart', { room: 'kueche' });
         w.byDistance = 'kueche';
-        w.stay('kueche', 105);
+        w.stay('kueche', LEAD_S + 45);
         w.byDistance = 'not_home';
         w.stay('kueche', 47);
         expect(w.send('learnGet').testFailed).to.deep.equal({ ...failed, part: 'carried' });
@@ -1945,7 +1950,7 @@ describe('final test', () => {
      */
     const lyingWrong = (w: World): any => {
         w.send('testStart', { room: 'kueche' });
-        w.stay('flur', 105);
+        w.stay('flur', LEAD_S + 45);
         w.stay('kueche', 47);
         return w.send('learnGet').tests.find((t: any) => t.room === 'kueche');
     };
@@ -2147,8 +2152,8 @@ describe('final test', () => {
         const mixedTest = (w: World, room: string, seed: number): void => {
             expect(w.send('testStart', { room })).to.not.have.property('error');
             const places = ['kueche', 'flur', 'bad', 'schlafen', 'kueche2', 'flur2'];
-            for (let t = 0, i = seed; t < 152; i = (i * 7 + 3) % 101) {
-                const seconds = Math.min(3 + (i % 17), 152 - t);
+            for (let t = 0, i = seed; t < TEST_S; i = (i * 7 + 3) % 101) {
+                const seconds = Math.min(3 + (i % 17), TEST_S - t);
                 w.byDistance = RECEIVERS[i % 4];
                 w.stay(places[i % places.length], seconds, (i % 5) - 2);
                 t += seconds;
@@ -2202,7 +2207,7 @@ describe('final test', () => {
                         const ms = w.time - start;
                         if (ms % 2000 === 0) {
                             const { room } = w.learning.decide('phone', w.byDistance)!;
-                            if (ms > 60_000 && ms <= 150_000) {
+                            if (ms > TEST_LEAD_MS && ms <= TEST_LEAD_MS + 90_000) {
                                 inOperation.push(room);
                             }
                         }
@@ -2213,7 +2218,7 @@ describe('final test', () => {
                 const share = (rooms: string[]): number => rooms.filter(r => r === 'kueche').length / rooms.length;
                 const { learned, still, carried } = result(w, 'kueche');
                 expect(learned, `seed ${seed}`).to.be.closeTo(share(inOperation), 0.006);
-                // evaluated at 62 to 104 s and at 106 to 150 s
+                // evaluated 22 times while it lies and 23 times while it is carried
                 expect(still.learned, `seed ${seed}`).to.be.closeTo(share(inOperation.slice(0, 22)), 0.006);
                 expect(carried.learned, `seed ${seed}`).to.be.closeTo(share(inOperation.slice(22)), 0.006);
             }
@@ -2465,7 +2470,7 @@ describe('final test', () => {
             w.send('testStart', { room: 'kueche' });
             w.stay('kueche', 80);
             w.send('walkDelete', { id: w.learning.walks[0].id });
-            w.stay('kueche', 72);
+            w.stay('kueche', TEST_S - 80);
             expect(w.send('learnGet').recalculating).to.equal(true);
             await settle(w);
             expect(result(w, 'kueche')).to.include({ learned: 1, outdated: false });
@@ -2596,7 +2601,7 @@ describe('walks outside (not_home)', () => {
                 }
             }
             w.send('testStart', { room: 'kueche' });
-            w.stay('outside', 152);
+            w.stay('outside', TEST_S);
             const { tests, devices, rooms, points, walkPlaces } = w.send('learnGet');
             await (w.learning as any).calibrate();
             const { rooms: checked, calibration } = w.send('learnGet');
@@ -2612,7 +2617,7 @@ describe('walks outside (not_home)', () => {
     it('a new walk outside does not reset the inertia of the rooms or make tests outdated', () => {
         const w = world();
         w.send('testStart', { room: 'kueche' });
-        w.stay('kueche', 152);
+        w.stay('kueche', TEST_S);
         const states = (w.learning as any).rooms;
         const before = states.get('phone');
         expect(before).to.not.equal(undefined);
