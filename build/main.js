@@ -144,6 +144,8 @@ class Espresense extends utils.Adapter {
   /** who is at home, only if entrances are configured; presences are not used then */
   homePresence;
   homeFile;
+  /** devices that have their buttons since the start */
+  homeButtons = /* @__PURE__ */ new Set();
   /** the adapter was running until then */
   lastRun = 0;
   /** Time of the last restart command sent by the adapter, per cleaned room id ('*' = all rooms). */
@@ -631,11 +633,16 @@ class Espresense extends utils.Adapter {
   // ---------------------------------------------------------------- who is at home
   /** Entrances are configured: they replace the entry room. */
   async loadHome() {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const entrances = (0, import_home_presence.parseEntrances)(this.config.entrances);
     if (!entrances.length) {
+      for (const id of Object.keys(this.library.getStates("^devices\\.[^.]+\\.set(Home|Away)$"))) {
+        await this.library.deleteTree(id);
+      }
       return;
     }
+    await this.subscribeStatesAsync("devices.*.setHome");
+    await this.subscribeStatesAsync("devices.*.setAway");
     const clean = (id) => this.library.cleandp(id, false, true);
     const presence = new import_home_presence.HomePresence(
       {
@@ -668,10 +675,12 @@ class Espresense extends utils.Adapter {
           }
         },
         save: (data2) => this.homeFile.save(data2),
-        roomDelayMs: () => Math.min(this.mqttHandleIntervalMs + 2 * ROOM_UPDATE_MS, 1e4)
+        roomDelayMs: () => Math.min(this.mqttHandleIntervalMs + 2 * ROOM_UPDATE_MS, 1e4),
+        staleMs: () => this.roomOptions.staleMs
       },
       entrances,
-      (0, import_home_presence.parseHomeStates)(this.config.homeStates, clean)
+      (0, import_home_presence.parseHomeStates)(this.config.homeStates, clean),
+      (0, import_home_presence.insideMs)(this.config.insideSeconds)
     );
     let data;
     try {
@@ -697,10 +706,25 @@ class Espresense extends utils.Adapter {
     }
     presence.load(data, values, this.lastRun);
     this.homePresence = presence;
+    for (const device of /* @__PURE__ */ new Set([...selected, ...Object.keys((_d = data == null ? void 0 : data.devices) != null ? _d : {})])) {
+      await this.createHomeButtons(device);
+    }
     for (const device of presence.present) {
       if (this.library.readdb(`devices.${device}.room`)) {
         await this.updateRoom(device);
       }
+    }
+  }
+  /**
+   * Buttons for "is at home" and "is not at home". They never have a value.
+   *
+   * @param device cleaned device id
+   */
+  async createHomeButtons(device) {
+    if (!this.homeButtons.has(device) && this.library.readdb(`devices.${device}.room`)) {
+      this.homeButtons.add(device);
+      await this.library.writedp(`devices.${device}.setHome`, void 0, import_definition.genericStateObjects.setHome);
+      await this.library.writedp(`devices.${device}.setAway`, void 0, import_definition.genericStateObjects.setAway);
     }
   }
   /**
@@ -1932,11 +1956,7 @@ class Espresense extends utils.Adapter {
     } else {
       delete this.learnedStates[device];
     }
-    const home = this.homePresence && this.ownsDevice(device) ? this.homePresence.update(
-      device,
-      room === import_room_assignment.NOT_HOME ? void 0 : { room, node },
-      this.roomOptions.staleMs
-    ) : void 0;
+    const home = this.homePresence && this.ownsDevice(device) ? this.homePresence.update(device, room === import_room_assignment.NOT_HOME ? void 0 : { room, node }) : void 0;
     if (home) {
       await this.library.writedp(`devices.${device}.home`, home.home, import_definition.genericStateObjects.home);
       if (home.event) {
@@ -1996,6 +2016,9 @@ class Espresense extends utils.Adapter {
     await this.writeArea(device, room);
     await this.library.writedp(`devices.${device}.room`, node, import_definition.genericStateObjects.room);
     await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, import_definition.genericStateObjects.roomDistance);
+    if (home) {
+      await this.createHomeButtons(device);
+    }
     if (statesBefore !== roomStates()) {
       for (const key of ["position", "positionHome3d", "positionQuality"]) {
         this.library.throttle.expire(`devices.${device}.${key}`);
@@ -2450,8 +2473,16 @@ class Espresense extends utils.Adapter {
    * @param state The new state object, or null/undefined when the state has been deleted.
    */
   async onStateChange(id, state) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     if ((_a = this.homePresence) == null ? void 0 : _a.state(id, state == null ? void 0 : state.val)) {
+      return;
+    }
+    const button = this.homePresence && state && (0, import_home_presence.homeButton)(id.replace(`${this.namespace}.`, ""), state);
+    if (button) {
+      if (button.home !== void 0 && this.ownsDevice(button.device)) {
+        (_b = this.homePresence) == null ? void 0 : _b.press(button.device, button.home);
+        await this.setState(id, { val: false, ack: true });
+      }
       return;
     }
     if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
@@ -2475,7 +2506,7 @@ class Espresense extends utils.Adapter {
         this.roomEnums.choose(assigned[1], state.val);
         return;
       }
-      if (await ((_b = this.panels) == null ? void 0 : _b.onRoomState(id, state.val))) {
+      if (await ((_c = this.panels) == null ? void 0 : _c.onRoomState(id, state.val))) {
         return;
       }
       const dbEntry = this.library.readdb(id);
@@ -2558,7 +2589,7 @@ class Espresense extends utils.Adapter {
             }
             payload = JSON.stringify(cmd);
           }
-          const key = led ? led[2] : (_c = id.split(".").pop()) != null ? _c : "";
+          const key = led ? led[2] : (_d = id.split(".").pop()) != null ? _d : "";
           const neverRetain = ["restart", "update", "enroll", "cancelEnroll"].includes(key) || /^(output|led)_\d+$/.test(key);
           if (key === "update" && !payload.trim()) {
             this.log.warn(`${id}: empty value ignored (the node would restart without updating)`);

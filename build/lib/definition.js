@@ -238,6 +238,30 @@ const genericStateObjects = {
     },
     native: { noReset: true }
   },
+  setHome: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.setHome",
+      type: "boolean",
+      role: "button",
+      read: false,
+      write: true
+    },
+    native: { noReset: true }
+  },
+  setAway: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.setAway",
+      type: "boolean",
+      role: "button",
+      read: false,
+      write: true
+    },
+    native: { noReset: true }
+  },
   presenceEvent: {
     _id: "",
     type: "state",
