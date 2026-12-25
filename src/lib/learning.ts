@@ -162,6 +162,8 @@ export type LearnData = {
     recording?: Place & { device: string };
     /** walk in progress; still there after a restart = lost */
     walking?: WalkNote;
+    /** a walk was started: weak readings are needed from then on, see node-range.ts */
+    weak?: boolean;
 };
 
 /** What is left of a walk that was interrupted by a restart */
@@ -346,6 +348,9 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
     data.enabled = raw.enabled === true;
     if (raw.useWalks === true) {
         data.useWalks = true;
+    }
+    if (raw.weak === true) {
+        data.weak = true;
     }
     for (const r of raw.rooms as unknown[]) {
         if (isRecord(r) && text(r.id) && !data.rooms.some(o => o.id === r.id)) {
@@ -623,6 +628,11 @@ export class Learning {
     /** The user allowed to use the plan before anything was learned. */
     private get withoutPoints(): boolean {
         return !!this.host.house() && this.host.houseOptions().withoutPoints === true;
+    }
+
+    /** Nodes shall report weak devices too: since the first walk, or as learned rooms are used. */
+    get needsWeak(): boolean {
+        return this.data.weak === true || this.data.enabled;
     }
 
     get learnRooms(): readonly LearnRoom[] {
@@ -1955,6 +1965,7 @@ export class Learning {
         this.data.session = undefined;
         this.data.enabled = false;
         this.data.useWalks = undefined;
+        this.data.weak = undefined;
         this.host.log.info(`All learned points deleted (${this.data.points.length})`);
         this.dropRooms([...this.data.rooms]);
     }
@@ -2402,6 +2413,7 @@ export class Learning {
         };
         this.walking = walking;
         this.data.walking = { room, device, start };
+        this.data.weak = true;
         this.store(false);
         // during the delay already: the receivers need a moment to take it over
         this.host.boost(true);

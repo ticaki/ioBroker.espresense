@@ -303,6 +303,18 @@ tests.integration(path.join(__dirname, '..'), {
                 await ctx.until(async () => (await ctx.file())?.points.length === 1, 'stored');
                 expect(await ctx.state('devices.phone_tim.room')).to.equal('schlafen');
             });
+
+            it('the first walk switches max_distance off: weak readings belong to the recording', async function () {
+                this.timeout(30000);
+                await ctx.node.publishAsync('espresense/rooms/wohnen/max_distance', '16', { retain: true });
+                await ctx.until(async () => (await ctx.state('rooms.wohnen.max_distance')) === 16, 'setting');
+                await sleep(2000);
+                expect(ctx.ranges).to.deep.equal([]);
+                expect(await ctx.send('walkStart', { room: 'flur', delay: 20 })).to.not.have.property('error');
+                await ctx.until(() => ctx.ranges.includes('wohnen=0'), 'max_distance/set');
+                expect((await ctx.send('walkCancel')).walking).to.equal(undefined);
+                expect((await ctx.send('learnGet')).enabled).to.equal(false);
+            });
         });
 
         learnSuite(

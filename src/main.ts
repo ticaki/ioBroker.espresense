@@ -1165,9 +1165,8 @@ export class Espresense extends utils.Adapter {
         if (this.nodeRangeDone.has(node) || !this.mqttClient?.client.connected) {
             return;
         }
-        // rarely needed: not asked any more once the node is done
-        const enabled = (this.learning.command('learnGet', {}) as { enabled?: boolean }).enabled === true;
-        const action = nodeRangeAction(node, value, enabled, !!this.panels?.isPanelRoom(node), false);
+        const wanted = this.learning.needsWeak;
+        const action = nodeRangeAction(node, value, wanted, !!this.panels?.isPanelRoom(node), false);
         if (action === 'none') {
             return;
         }
@@ -1183,6 +1182,13 @@ export class Espresense extends utils.Adapter {
             this.mqttClient
                 .publish(`espresense/rooms/${node}/max_distance/set`, '0', { retain: false })
                 .catch(e => this.log.warn(`Node ${node}: max_distance cannot be set: ${e}`));
+        }
+    }
+
+    /** Weak readings may be needed from now on. */
+    private applyNodeRanges(): void {
+        for (const [node, value] of this.nodeRanges) {
+            this.applyNodeRange(node, value);
         }
     }
 
@@ -1219,10 +1225,8 @@ export class Espresense extends utils.Adapter {
         }
         if (/^(learn|walk|route)/.test(obj.command)) {
             answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
-            if (obj.command === 'learnEnable') {
-                for (const [node, value] of this.nodeRanges) {
-                    this.applyNodeRange(node, value);
-                }
+            if (obj.command === 'learnEnable' || obj.command === 'walkStart') {
+                this.applyNodeRanges();
             }
         } else {
             let error: CalibrationError | undefined;

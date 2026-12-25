@@ -958,6 +958,25 @@ describe('walks', () => {
         expect(w.files).to.deep.equal({});
     });
 
+    it('weak readings are needed from the first walk on, not because of recordings of an earlier version', () => {
+        const w = world();
+        expect(w.learning.needsWeak).to.equal(false);
+        expect(w.send('walkStart', { room: 'nowhere' })).to.have.property('error');
+        expect(w.learning.needsWeak).to.equal(false);
+        walk(w);
+        w.restart();
+        expect(w.learning.needsWeak).to.equal(true);
+        const { weak, ...before } = w.data;
+        expect(weak).to.equal(true);
+        w.saved = JSON.stringify(before);
+        w.restart();
+        expect(w.learning.walks).to.have.length(1);
+        expect(w.learning.needsWeak).to.equal(false);
+        w.saved = JSON.stringify({ ...before, enabled: true });
+        w.restart();
+        expect(w.learning.needsWeak).to.equal(true);
+    });
+
     it('not at the same time as another walk or a point, only with device and known room', () => {
         const w = world();
         expect(w.send('walkStart', { room: 'kueche', device: '' }).error).to.equal('learnError_noDevice');
