@@ -1223,7 +1223,7 @@ export class Espresense extends utils.Adapter {
                 .catch(e => this.log.warn(`${obj.command}: ${e}`));
             return;
         }
-        if (/^(learn|walk|route)/.test(obj.command)) {
+        if (/^(learn|walk|route|test)/.test(obj.command)) {
             answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
             if (obj.command === 'learnEnable' || obj.command === 'walkStart') {
                 this.applyNodeRanges();
@@ -2472,7 +2472,7 @@ export class Espresense extends utils.Adapter {
                     .catch(e => this.log.warn(`${obj.command}: ${e}`));
                 return;
             }
-            if (/^(learn|walk|route|calibrate)[A-Z]/.test(obj.command)) {
+            if (/^(learn|walk|route|test|calibrate)[A-Z]/.test(obj.command)) {
                 try {
                     // not logged: the admin asks every second
                     this.onLearnMessage(obj);
