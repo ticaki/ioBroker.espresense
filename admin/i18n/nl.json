@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Om het geleerde te vergelijken moeten minstens drie ontvangers online zijn.",
     "learnError_testRunning": "Er loopt een test. Wacht tot die klaar is of stop hem.",
     "learnError_notHeard": "Het apparaat werd tijdens de test te zelden ontvangen, daarom is er geen resultaat. Herhaal de test.",
+    "lookError_icon": "Dit pictogram bestaat niet.",
+    "lookError_color": "Deze kleur kan niet: groen, geel en rood geven aan hoe goed een kamer wordt herkend.",
     "statePositionLive": "Positie en nauwkeurigheid doorlopend schrijven",
     "statePositionLiveHelp": "Aan (standaard): de positie wordt geschreven zodra het apparaat een kwart van de nauwkeurigheid is verplaatst, minstens 0,1 m; de nauwkeurigheid vanaf 0,3 m verandering. Een liggend apparaat schrijft nauwelijks, een gedragen apparaat doorlopend. Uit: pas vanaf 0,25 m, hooguit elke 5 seconden.",
     "stateDetails": "Afzonderlijke waarden per ontvanger schrijven (signaalsterkte, afstand, statistiek)",

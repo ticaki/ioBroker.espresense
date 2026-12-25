@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Au moins trois récepteurs doivent être en ligne pour comparer ce qui a été appris.",
     "learnError_testRunning": "Un test est en cours. Attendez la fin ou arrêtez-le.",
     "learnError_notHeard": "L’appareil a été capté trop rarement pendant le test, il n’y a donc pas de résultat. Veuillez le répéter.",
+    "lookError_icon": "Cette icône n’existe pas.",
+    "lookError_color": "Cette couleur n’est pas possible : le vert, le jaune et le rouge indiquent la qualité de la reconnaissance d’une pièce.",
     "statePositionLive": "Écrire la position et la précision en continu",
     "statePositionLiveHelp": "Activé (par défaut) : la position est écrite dès que l’appareil s’est déplacé d’un quart de sa précision, au moins 0,1 m ; la précision à partir d’un changement de 0,3 m. Un appareil posé n’écrit presque pas, un appareil porté en continu. Désactivé : seulement à partir de 0,25 m, au plus toutes les 5 secondes.",
     "stateDetails": "Écrire les valeurs individuelles par récepteur (niveau du signal, distance, statistiques)",

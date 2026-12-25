@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Um Gelerntes zu vergleichen, müssen mindestens drei Empfänger online sein.",
     "learnError_testRunning": "Es läuft gerade ein Test. Warte das Ende ab oder brich ihn ab.",
     "learnError_notHeard": "Das Gerät wurde während des Tests zu selten empfangen, deshalb gibt es kein Ergebnis. Bitte wiederhole ihn.",
+    "lookError_icon": "Dieses Icon gibt es nicht.",
+    "lookError_color": "Diese Farbe geht nicht: Grün, Gelb und Rot zeigen, wie gut ein Raum erkannt wird.",
     "statePositionLive": "Position und Genauigkeit laufend schreiben",
     "statePositionLiveHelp": "Ein (Vorgabe): Die Position wird geschrieben, sobald sich das Gerät um ein Viertel ihrer Genauigkeit bewegt hat, mindestens 0,1 m; die Genauigkeit ab 0,3 m Änderung. Ein liegendes Gerät schreibt so kaum, ein getragenes laufend. Aus: erst ab 0,25 m, höchstens alle 5 Sekunden.",
     "stateDetails": "Einzelwerte je Empfänger schreiben (Signalstärke, Abstand, Statistik)",

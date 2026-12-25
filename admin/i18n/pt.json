@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Para comparar o que foi aprendido, pelo menos três recetores têm de estar online.",
     "learnError_testRunning": "Está a decorrer um teste. Aguarde o fim ou interrompa-o.",
     "learnError_notHeard": "O dispositivo foi recebido poucas vezes durante o teste, por isso não há resultado. Repita-o.",
+    "lookError_icon": "Este ícone não existe.",
+    "lookError_color": "Esta cor não pode ser usada: verde, amarelo e vermelho mostram até que ponto uma divisão é bem reconhecida.",
     "statePositionLive": "Gravar posição e precisão continuamente",
     "statePositionLiveHelp": "Ligado (predefinição): a posição é gravada assim que o dispositivo se move um quarto da sua precisão, pelo menos 0,1 m; a precisão a partir de uma alteração de 0,3 m. Um dispositivo parado quase não grava, um transportado grava continuamente. Desligado: só a partir de 0,25 m, no máximo a cada 5 segundos.",
     "stateDetails": "Gravar os valores individuais por recetor (nível do sinal, distância, estatísticas)",

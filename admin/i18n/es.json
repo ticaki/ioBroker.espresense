@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Para comparar lo aprendido deben estar en línea al menos tres receptores.",
     "learnError_testRunning": "Hay una prueba en curso. Espera a que termine o detenla.",
     "learnError_notHeard": "El dispositivo se recibió muy pocas veces durante la prueba, por eso no hay resultado. Repítela, por favor.",
+    "lookError_icon": "Este icono no existe.",
+    "lookError_color": "Este color no se puede usar: el verde, el amarillo y el rojo muestran lo bien que se reconoce una habitación.",
     "statePositionLive": "Escribir posición y precisión de forma continua",
     "statePositionLiveHelp": "Activado (predeterminado): la posición se escribe en cuanto el dispositivo se ha movido una cuarta parte de su precisión, al menos 0,1 m; la precisión a partir de un cambio de 0,3 m. Un dispositivo en reposo apenas escribe, uno en movimiento de forma continua. Desactivado: solo a partir de 0,25 m, como máximo cada 5 segundos.",
     "stateDetails": "Escribir los valores individuales por receptor (intensidad de señal, distancia, estadística)",

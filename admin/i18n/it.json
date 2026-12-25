@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Per confrontare ciò che è stato appreso devono essere online almeno tre ricevitori.",
     "learnError_testRunning": "È in corso un test. Attendi la fine o interrompilo.",
     "learnError_notHeard": "Durante il test il dispositivo è stato ricevuto troppo raramente, quindi non c’è alcun risultato. Ripetilo.",
+    "lookError_icon": "Questa icona non esiste.",
+    "lookError_color": "Questo colore non è utilizzabile: verde, giallo e rosso indicano quanto bene viene riconosciuta una stanza.",
     "statePositionLive": "Scrivere posizione e precisione in continuo",
     "statePositionLiveHelp": "Attivato (predefinito): la posizione viene scritta non appena il dispositivo si è spostato di un quarto della sua precisione, almeno 0,1 m; la precisione da una variazione di 0,3 m. Un dispositivo fermo scrive pochissimo, uno portato in continuo. Disattivato: solo da 0,25 m, al massimo ogni 5 secondi.",
     "stateDetails": "Scrivere i valori singoli per ricevitore (livello del segnale, distanza, statistiche)",

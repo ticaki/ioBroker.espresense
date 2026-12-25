@@ -777,6 +777,13 @@ export class Learning {
         return this.data.weak === true || this.data.enabled || this.data.devices?.some(d => d.on) === true;
     }
 
+    /** Devices with recordings: those with points in the order of their first one, then those with walks only */
+    get recordedDevices(): string[] {
+        const { points } = this.data;
+        const walks = [...this.storedWalks].sort((a, b) => a.start - b.start);
+        return [...new Set([...[...points].sort((a, b) => a.time - b.time), ...walks].map(r => r.device))];
+    }
+
     get learnRooms(): readonly LearnRoom[] {
         return this.data.rooms;
     }

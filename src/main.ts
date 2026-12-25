@@ -37,6 +37,7 @@ import { JsonFile, WalkFiles } from './lib/json-file.js';
 import { writeRule } from './lib/write-throttle.js';
 import { DeviceList } from './lib/device-list.js';
 import { clampIntoRoom, elevationOf } from './lib/house-plan.js';
+import { DEVICE_ICONS, DeviceLooks, LOOK_COLORS, lookChange, parseLooks, type LookFor } from './lib/device-looks.js';
 import { HouseSource, parseHouseData } from './lib/house-source.js';
 import type { PlanFollow } from './lib/plan-follow.js';
 
@@ -46,6 +47,8 @@ const RESTART_BONUS_MS = 15_000;
 const LEARN_FILE = 'learning/points';
 /** One file per recorded walk */
 const WALK_DIR = 'learning/walks';
+/** Icon and colour per device */
+const LOOKS_FILE = 'learning/devices';
 /** Report interval of the nodes during a walk */
 const WALK_SKIP_MS = 500;
 const HOUSE_FILE = 'floorplan/house';
@@ -104,6 +107,13 @@ export class Espresense extends utils.Adapter {
     private effectiveAreas: { [device: string]: string } = Object.create(null);
     private learnFile: JsonFile;
     private walkFiles: WalkFiles;
+    private looksFile: JsonFile;
+    /** icon and colour per device */
+    private looks = new DeviceLooks(looks => this.looksFile.save(looks));
+    /** false: the file could not be read, nothing may be stored */
+    private looksLoaded = false;
+    /** devices whose object has its icon since the start */
+    private lookShown = new Set<string>();
     private houseFile: JsonFile;
     /** Floor plan of home3d, if one was chosen */
     house: HouseSource;
@@ -165,6 +175,7 @@ export class Espresense extends utils.Adapter {
         this.roomEnums = this.createRoomEnums();
         this.learnFile = new JsonFile(this, LEARN_FILE);
         this.walkFiles = new WalkFiles(this, WALK_DIR);
+        this.looksFile = new JsonFile(this, LOOKS_FILE);
         this.houseFile = new JsonFile(this, HOUSE_FILE);
         this.house = this.createHouse();
         [this.learning, this.signalTracker] = this.createLearning();
@@ -343,6 +354,7 @@ export class Espresense extends utils.Adapter {
 
         await this.loadHouse();
         await this.loadLearning();
+        await this.loadLooks();
         await this.loadRoomEnums();
         if (this.houseLoaded) {
             // only now it is known on which floors the devices are
@@ -714,6 +726,104 @@ export class Espresense extends utils.Adapter {
             if (!room.receiver) {
                 await this.writeLearnedRoom(room);
             }
+        }
+    }
+
+    private async loadLooks(): Promise<void> {
+        try {
+            this.looks.load((await this.looksFile.load(parseLooks)) ?? []);
+        } catch (e: any) {
+            // do not go on without: other colours would be stored
+            this.log.warn(`Loading the icons and colours of the devices failed: ${e?.message || e}`);
+            return;
+        }
+        this.looksLoaded = true;
+        for (const device of this.learning.recordedDevices) {
+            this.looks.ensure({ device, name: this.nameOf(device) });
+        }
+    }
+
+    /**
+     * Write icon and colour to the object of a device, once per start.
+     *
+     * @param device cleaned device id
+     * @param chosen the user has just chosen them, else those set in ioBroker stay
+     */
+    private async showLook(device: string, chosen = false): Promise<void> {
+        const look = this.looks.get(device);
+        if (!look || (this.lookShown.has(device) && !chosen)) {
+            return;
+        }
+        this.lookShown.add(device);
+        const id = `devices.${device}`;
+        const obj = await this.getObjectAsync(id);
+        const change = obj && lookChange(obj.common, obj.native?.look, look, chosen);
+        if (change) {
+            await this.extendObjectAsync(id, change);
+        }
+    }
+
+    /**
+     * A device of the user gets its icon and colour.
+     *
+     * @param device cleaned device id
+     */
+    private addLook(device: string): void {
+        if (this.looksLoaded && device) {
+            this.looks.ensure({ device, id: this.rawDeviceIds[device], name: this.nameOf(device) });
+            this.showLook(device).catch(e => this.log.warn(`Icon of ${device}: ${e}`));
+        }
+    }
+
+    private nameOf(device: string): string | undefined {
+        const selected = (this.config.selectedDevices || []).find(
+            d => this.library.cleandp(d.id, false, true) === device,
+        );
+        return selected?.name || this.namedDevices[this.rawDeviceIds[device] ?? device];
+    }
+
+    /**
+     * Requests of the admin for icon and colour of the devices.
+     *
+     * @param obj message from admin
+     */
+    private async onLookMessage(obj: ioBroker.Message): Promise<void> {
+        const msg = (obj.message ?? {}) as { [key: string]: unknown };
+        const lookFor = (raw: unknown): LookFor[] => {
+            const { device: id, name } = (raw ?? {}) as { device?: unknown; name?: unknown };
+            if (typeof id !== 'string' || !id) {
+                return [];
+            }
+            // as the nodes send it or as below devices.
+            const device = this.library.cleandp(id, false, true);
+            return [{ device, id, name: typeof name === 'string' ? name : this.nameOf(device) }];
+        };
+        let error: string | undefined;
+        if (!this.looksLoaded) {
+            error = 'learnError_notReady';
+        } else if (obj.command === 'lookSave') {
+            const [device] = lookFor(msg);
+            const problem = device ? this.looks.choose(device, msg.icon, msg.color) : 'noDevice';
+            if (problem) {
+                error = problem === 'noDevice' ? 'learnError_noDevice' : `lookError_${problem}`;
+            } else {
+                await this.showLook(device.device, true);
+            }
+        } else if (obj.command !== 'lookGet') {
+            error = 'learnError_invalid';
+        }
+        const asked = (Array.isArray(msg.devices) ? msg.devices : []).flatMap(lookFor);
+        const answer = {
+            error,
+            looks: this.looks.list,
+            proposals: this.looks
+                .propose(asked)
+                .map((look, i) => ({ ...look, asked: asked[i].id, stored: !!this.looks.get(look.device) })),
+            icons: DEVICE_ICONS,
+            colors: LOOK_COLORS,
+        };
+        if (obj.callback) {
+            this.sendTo(obj.from, obj.command, answer, obj.callback);
         }
     }
 
@@ -1233,6 +1343,9 @@ export class Espresense extends utils.Adapter {
             if (obj.command === 'walkStart') {
                 this.applyNodeRanges();
             }
+            if (/^(learn|walk|test)Start$/.test(obj.command) && typeof msg.device === 'string') {
+                this.addLook(msg.device);
+            }
         } else {
             let error: CalibrationError | undefined;
             if (obj.command === 'calibrateStart') {
@@ -1508,6 +1621,9 @@ export class Espresense extends utils.Adapter {
                 subDevice = subDevice ? subDevice : 'no_name';
                 subDevice = this.library.cleandp(subDevice, false, true);
                 this.rawDeviceIds[device] = rawDevice;
+                if (this.looks.get(device) || this.isOwnDevice(rawDevice)) {
+                    this.addLook(device);
+                }
                 const temp = this.library.cloneGenericObject(statesObjects[typ]._channel) as ioBroker.DeviceObject;
                 temp.common.name = this.namedDevices[`node:${subDevice}`] || subDevice;
                 message.friendlyRoomName = this.namedDevices[`node:${subDevice}`] || 'Error: Report to developer';
@@ -2034,6 +2150,17 @@ export class Espresense extends utils.Adapter {
     }
 
     /**
+     * Selected in the device table or with an ESPresense alias. Random BLE devices of the neighbourhood would otherwise
+     * get a presence of their own.
+     *
+     * @param rawId device id as the nodes send it
+     * @returns true if the device belongs to the user
+     */
+    private isOwnDevice(rawId: string): boolean {
+        return (this.config.selectedDevices || []).some(d => d.id === rawId) || !!this.settingsKeyByAlias[rawId];
+    }
+
+    /**
      * Entry room for the coming-home logic: per device (selectedDevices) or the global default.
      * Only devices selected in the config or with an ESPresense alias take part.
      *
@@ -2042,12 +2169,10 @@ export class Espresense extends utils.Adapter {
      */
     private getEntryRoom(device: string): string {
         const rawId = this.rawDeviceIds[device] ?? device;
-        const selected = (this.config.selectedDevices || []).find(d => d.id === rawId);
-        // Only for own devices: selected in the device table or with an ESPresense alias.
-        // Random BLE devices of the neighbourhood would otherwise get a presence of their own.
-        if (!selected && !this.settingsKeyByAlias[rawId]) {
+        if (!this.isOwnDevice(rawId)) {
             return '';
         }
+        const selected = (this.config.selectedDevices || []).find(d => d.id === rawId);
         const entry = (selected?.entryRoom || this.config.entryRoom || '').trim();
         if (!entry) {
             return '';
@@ -2475,6 +2600,10 @@ export class Espresense extends utils.Adapter {
                         }
                     })
                     .catch(e => this.log.warn(`${obj.command}: ${e}`));
+                return;
+            }
+            if (/^look[A-Z]/.test(obj.command)) {
+                this.onLookMessage(obj).catch(e => this.log.warn(`${obj.command}: ${e}`));
                 return;
             }
             if (/^(learn|walk|route|test|calibrate)[A-Z]/.test(obj.command)) {

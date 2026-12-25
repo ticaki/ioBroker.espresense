@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "至少需要三个接收器在线，才能与已学习的内容进行比较。",
     "learnError_testRunning": "正在进行测试。请等待其结束或将其停止。",
     "learnError_notHeard": "测试期间设备被接收到的次数太少，因此没有结果。请重新测试。",
+    "lookError_icon": "此图标不存在。",
+    "lookError_color": "不能使用此颜色：绿色、黄色和红色用于表示房间识别的好坏。",
     "statePositionLive": "持续写入位置和精度",
     "statePositionLiveHelp": "开启（默认）：设备移动达到其精度的四分之一（至少 0.1 米）时写入位置；精度变化达到 0.3 米时写入。静止的设备几乎不写入，移动中的设备持续写入。关闭：变化达到 0.25 米才写入，最多每 5 秒一次。",
     "stateDetails": "写入每个接收器的单项数值（信号强度、距离、统计）",

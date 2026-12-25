@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "Aby porównywać z tym, czego się nauczono, co najmniej trzy odbiorniki muszą być online.",
     "learnError_testRunning": "Trwa test. Poczekaj na jego koniec albo go przerwij.",
     "learnError_notHeard": "Podczas testu urządzenie było odbierane zbyt rzadko, dlatego nie ma wyniku. Powtórz test.",
+    "lookError_icon": "Ta ikona nie istnieje.",
+    "lookError_color": "Tego koloru nie można użyć: zielony, żółty i czerwony pokazują, jak dobrze rozpoznawane jest pomieszczenie.",
     "statePositionLive": "Zapisuj pozycję i dokładność na bieżąco",
     "statePositionLiveHelp": "Włączone (domyślnie): pozycja jest zapisywana, gdy urządzenie przesunie się o jedną czwartą jej dokładności, co najmniej 0,1 m; dokładność od zmiany o 0,3 m. Leżące urządzenie prawie nie zapisuje, noszone na bieżąco. Wyłączone: dopiero od 0,25 m, najwyżej co 5 sekund.",
     "stateDetails": "Zapisuj pojedyncze wartości dla każdego odbiornika (siła sygnału, odległość, statystyki)",

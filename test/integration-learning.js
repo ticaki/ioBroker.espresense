@@ -179,6 +179,9 @@ function learnSuite(suite, name, options, defineTests) {
             // the test directory is kept between two runs
             await ctx.harness.objects.unlinkAsync(NS, 'learning/points.json').catch(() => {});
             await ctx.harness.objects.unlinkAsync(NS, 'learning/points.bak.json').catch(() => {});
+            await ctx.harness.objects.unlinkAsync(NS, 'learning/devices.json').catch(() => {});
+            await ctx.harness.objects.unlinkAsync(NS, 'learning/devices.bak.json').catch(() => {});
+            await ctx.harness.objects.delObjectAsync(`${NS}.devices.phone_tim`).catch(() => {});
             await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.json').catch(() => {});
             await ctx.harness.objects.unlinkAsync(NS, 'floorplan/house.bak.json').catch(() => {});
             await ctx.harness.objects.delObjectAsync('system.adapter.home3d.0').catch(() => {});
@@ -302,6 +305,34 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(last.signals.schlafen.rssi).to.be.closeTo(-66, 1);
                 await ctx.until(async () => (await ctx.file())?.points.length === 1, 'stored');
                 expect(await ctx.state('devices.phone_tim.room')).to.equal('schlafen');
+            });
+
+            it('icon and colour of a device: at its object, chosen in the admin, a user icon stays', async function () {
+                this.timeout(30000);
+                const object = async () =>
+                    (await ctx.harness.objects.getObjectAsync(`${NS}.devices.phone_tim`))?.common ?? {};
+                const svg = async () => Buffer.from(((await object()).icon ?? '').split(',')[1] ?? '', 'base64').toString();
+                await ctx.until(async () => !!(await object()).icon, 'icon');
+                const { looks, proposals, icons } = await ctx.send('lookGet', {
+                    devices: [{ device: 'phone:tim' }, { device: 'watch:1', name: 'Uhr' }],
+                });
+                const [{ color }] = looks;
+                expect(looks).to.deep.equal([{ device: 'phone_tim', icon: 'phone', color }]);
+                expect(proposals[0]).to.deep.equal({ ...looks[0], asked: 'phone:tim', stored: true });
+                expect(proposals[1]).to.include({ device: 'watch_1', asked: 'watch:1', icon: 'watch', stored: false });
+                expect(icons).to.have.length(10);
+                expect((await object()).color).to.equal(color);
+                expect(await svg()).to.include(color);
+                expect((await ctx.send('lookSave', { color: '#e53935' })).error).to.equal('lookError_color');
+                const saved = await ctx.send('lookSave', { icon: 'dog', color: '#8e24aa' });
+                expect(saved).to.not.have.property('error');
+                expect(saved.looks).to.deep.equal([{ device: 'phone_tim', icon: 'dog', color: '#8e24aa' }]);
+                expect((await object()).color).to.equal('#8e24aa');
+                expect(await svg()).to.include('#8e24aa');
+                // still the object of the device
+                expect((await object()).name).to.include('Tim');
+                const { file } = await ctx.harness.objects.readFile(NS, 'learning/devices.json', null);
+                expect(JSON.parse(file.toString())).to.deep.equal(saved.looks);
             });
 
             it('the first walk switches max_distance off: weak readings belong to the recording', async function () {

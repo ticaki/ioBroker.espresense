@@ -606,6 +606,8 @@
     "learnError_tooFewReceivers": "At least three receivers have to be online to tell rooms apart by what was learned.",
     "learnError_testRunning": "A test is running. Wait for its end or stop it.",
     "learnError_notHeard": "The device was received too rarely during the test, so there is no result. Please repeat it.",
+    "lookError_icon": "This icon does not exist.",
+    "lookError_color": "This colour cannot be used: green, yellow and red show how well a room is recognised.",
     "statePositionLive": "Write position and accuracy continuously",
     "statePositionLiveHelp": "On (default): the position is written as soon as the device moved by a quarter of its accuracy, at least 0.1 m; the accuracy after a change of 0.3 m. A device lying still hardly writes, a carried one continuously. Off: only after 0.25 m, at most every 5 seconds.",
     "stateDetails": "Write the single values per receiver (signal level, distance, statistics)",
