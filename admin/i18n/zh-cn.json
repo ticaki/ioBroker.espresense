@@ -714,7 +714,7 @@
     "suTestStop": "取消测试",
     "suTestStopConfirm": "确定取消吗？",
     "suToResult": "查看结果",
-    "suRecalculating": "正在用新的记录重新计算测试 …",
+    "suRecalculating": "正在重新计算测试 …",
     "suVerdictRecord": "尚未走动记录",
     "suVerdictTest": "尚未测试",
     "suVerdictRetest": "请再简短测试一次",

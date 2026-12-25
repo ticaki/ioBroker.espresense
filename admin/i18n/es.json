@@ -714,7 +714,7 @@
     "suTestStop": "Cancelar la prueba",
     "suTestStopConfirm": "¿Cancelar de verdad?",
     "suToResult": "Ver el resultado",
-    "suRecalculating": "Las pruebas se recalculan con la nueva grabación …",
+    "suRecalculating": "Las pruebas se están recalculando …",
     "suVerdictRecord": "aún sin recorrido",
     "suVerdictTest": "aún sin probar",
     "suVerdictRetest": "hay que probar otra vez brevemente",

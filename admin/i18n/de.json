@@ -714,7 +714,7 @@
     "suTestStop": "Test abbrechen",
     "suTestStopConfirm": "Wirklich abbrechen?",
     "suToResult": "Zum Ergebnis",
-    "suRecalculating": "Die Tests werden mit der neuen Aufnahme nachgerechnet …",
+    "suRecalculating": "Die Tests werden gerade nachgerechnet …",
     "suVerdictRecord": "noch kein Rundgang",
     "suVerdictTest": "noch nicht getestet",
     "suVerdictRetest": "bitte noch einmal kurz testen",

@@ -714,7 +714,7 @@
     "suTestStop": "Прервать проверку",
     "suTestStopConfirm": "Точно прервать?",
     "suToResult": "К результату",
-    "suRecalculating": "Проверки пересчитываются с новой записью …",
+    "suRecalculating": "Проверки пересчитываются …",
     "suVerdictRecord": "обхода ещё не было",
     "suVerdictTest": "ещё не проверено",
     "suVerdictRetest": "нужна ещё одна короткая проверка",

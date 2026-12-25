@@ -714,7 +714,7 @@
     "suTestStop": "Cancel the test",
     "suTestStopConfirm": "Really cancel?",
     "suToResult": "To the result",
-    "suRecalculating": "The tests are being recalculated with the new recording …",
+    "suRecalculating": "The tests are being recalculated …",
     "suVerdictRecord": "no walk yet",
     "suVerdictTest": "not tested yet",
     "suVerdictRetest": "please test briefly once more",

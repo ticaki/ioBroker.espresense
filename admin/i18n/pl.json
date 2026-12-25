@@ -714,7 +714,7 @@
     "suTestStop": "Przerwij test",
     "suTestStopConfirm": "Na pewno przerwać?",
     "suToResult": "Do wyniku",
-    "suRecalculating": "Testy są przeliczane z nowym nagraniem …",
+    "suRecalculating": "Testy są przeliczane …",
     "suVerdictRecord": "jeszcze bez obchodu",
     "suVerdictTest": "jeszcze nie testowano",
     "suVerdictRetest": "przetestuj krótko jeszcze raz",
