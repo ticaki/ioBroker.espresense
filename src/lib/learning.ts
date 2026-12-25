@@ -1827,8 +1827,10 @@ export class Learning {
         const target = Number.isFinite(msg.target)
             ? Math.min(Math.max(Math.round(msg.target as number), 0), MAX_TARGET)
             : undefined;
-        const id = text(msg.id);
-        const known = this.data.rooms.find(r => r.id === id);
+        const planRoom = this.host.house()?.rooms.find(r => r.id === msg.planRoom);
+        // a new room called like a receiver is the room of this receiver
+        const id = text(msg.id) || this.receiverCalled(name, planRoom);
+        const known = msg.id ? this.data.rooms.find(r => r.id === id) : undefined;
         if (known) {
             const renamed = !!name && name !== known.name;
             Object.assign(known, {
@@ -1846,7 +1848,6 @@ export class Learning {
             return 'tooMany';
         }
         const room: LearnRoom = { id, name: name || id, receiver: true, size: size ?? 'medium', target: target ?? 3 };
-        const planRoom = this.host.house()?.rooms.find(r => r.id === msg.planRoom);
         // the same room under another name must not be learned a second time
         const enumId = text(msg.enumId) || (id && this.host.enumOf(id)) || planRoom?.enumId;
         if (enumId && this.data.rooms.some(r => this.host.enumOf(r.id) === enumId)) {
@@ -1883,6 +1884,23 @@ export class Learning {
             this.host.assign(room.id, text(msg.enumId));
         }
         return undefined;
+    }
+
+    /**
+     * Receiver a new room belongs to because both have the same name.
+     *
+     * @param name name of the room
+     * @param planRoom the room in the floor plan, if it was chosen there
+     * @returns id of the receiver, empty if there is none or its room is learned already
+     */
+    private receiverCalled(name: string, planRoom: HouseRoom | undefined): string {
+        const wanted = this.host.roomId(name).toLowerCase();
+        // the same name on another floor is another room
+        const receivers = this.host.receivers().filter(r => !planRoom || r.floor === planRoom.floor);
+        const found =
+            (wanted && receivers.find(r => r.id.toLowerCase() === wanted)) ||
+            (wanted && receivers.find(r => sameName(name, r.name) || sameName(name, r.id)));
+        return found && !this.data.rooms.some(r => r.id === found.id) ? found.id : '';
     }
 
     private deleteRoom(msg: Record<string, unknown>): LearnError | undefined {

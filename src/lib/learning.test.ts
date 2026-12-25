@@ -303,6 +303,31 @@ describe('learning', () => {
         expect(JSON.stringify(w.data.points)).to.equal(points);
     });
 
+    it('a new room called like a receiver is the room of this receiver', () => {
+        const w = new World();
+        // the receiver is called kueche
+        const { rooms } = w.send('learnRoomSave', { name: 'Küche' });
+        expect(rooms).to.have.length(1);
+        expect(rooms[0]).to.include({ id: 'kueche', name: 'Küche', receiver: true });
+        expect(w.written).to.deep.equal([]);
+        expect(w.send('learnRoomSave', { name: 'FLUR' }).rooms[1]).to.include({ id: 'flur', name: 'FLUR' });
+        // only once
+        expect(w.send('learnRoomSave', { name: 'Küche' }).error).to.equal('learnError_roomExists');
+        expect(w.send('learnRoomSave', { name: 'Diele' }).rooms[2]).to.include({ id: 'Diele', receiver: false });
+    });
+
+    it('a room of another floor is not the one of a receiver with the same name', () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        const [room] = w.house.rooms;
+        w.floors.flur = 'elsewhere';
+        const other = w.send('learnRoomSave', { name: 'Flur', planRoom: room.id });
+        expect(other.error).to.equal('learnError_roomExists');
+        delete w.floors.flur;
+        const { rooms } = w.send('learnRoomSave', { name: 'Flur', planRoom: room.id });
+        expect(rooms[0]).to.include({ id: 'flur', receiver: true, planRoom: room.id });
+    });
+
     it('a learned point is recorded again at the same or another place, or deleted', () => {
         const w = new World();
         w.learnAll();
