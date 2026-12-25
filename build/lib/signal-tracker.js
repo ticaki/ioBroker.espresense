@@ -63,17 +63,18 @@ class SignalTracker {
    *
    * @param receiver room id
    * @param online its status
+   * @param since when it changed, if that was not just now
    */
-  setOnline(receiver, online) {
+  setOnline(receiver, online, since) {
     const now = this.now();
     const entry = this.receivers.get(receiver);
     if (!entry) {
-      this.receivers.set(receiver, { online, since: now, last: now });
+      this.receivers.set(receiver, { online, since: since != null ? since : now, last: now });
       return;
     }
     if (entry.online !== online || now - entry.last > RECEIVER_TIMEOUT_MS) {
       entry.online = online;
-      entry.since = now;
+      entry.since = since != null ? since : now;
     }
     entry.last = now;
   }
@@ -102,6 +103,24 @@ class SignalTracker {
   isOnline(receiver) {
     const entry = this.receivers.get(receiver);
     return !!(entry == null ? void 0 : entry.online) && this.now() - entry.last <= RECEIVER_TIMEOUT_MS && this.works(receiver);
+  }
+  /**
+   * @param receiver room id
+   * @returns since when it works without interruption, undefined if it does not
+   */
+  onlineFrom(receiver) {
+    var _a;
+    return this.isOnline(receiver) ? (_a = this.receivers.get(receiver)) == null ? void 0 : _a.since : void 0;
+  }
+  /**
+   * An empty tracker that smooths like this one, to evaluate stored reports.
+   *
+   * @param now its clock
+   * @param limit see constructor
+   * @returns the tracker
+   */
+  fresh(now, limit) {
+    return new SignalTracker(this.staleMs, this.windowMs, () => true, now, limit);
   }
   /** All receivers seen since the start. */
   get receiverIds() {

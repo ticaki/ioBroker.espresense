@@ -48,8 +48,10 @@ var import_node_range = require("./lib/node-range.js");
 var import_receiver_remove = require("./lib/receiver-remove");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
+var import_walk_places = require("./lib/walk-places.js");
 var import_walks = require("./lib/walks.js");
 var import_signal_tracker = require("./lib/signal-tracker.js");
+var import_test_record = require("./lib/test-record.js");
 var import_tuning = require("./lib/tuning.js");
 var import_room_enums = require("./lib/room-enums.js");
 var import_json_file = require("./lib/json-file.js");
@@ -61,6 +63,7 @@ var import_house_source = require("./lib/house-source.js");
 const RESTART_BONUS_MS = 15e3;
 const LEARN_FILE = "learning/points";
 const WALK_DIR = "learning/walks";
+const TEST_DIR = "learning/tests";
 const LOOKS_FILE = "learning/devices";
 const WALK_SKIP_MS = 500;
 const HOUSE_FILE = "floorplan/house";
@@ -111,6 +114,8 @@ class Espresense extends utils.Adapter {
   effectiveAreas = /* @__PURE__ */ Object.create(null);
   learnFile;
   walkFiles;
+  /** raw values of the final tests, one file per device and room */
+  testFiles;
   looksFile;
   /** icon and colour per device */
   looks = new import_device_looks.DeviceLooks((looks) => this.looksFile.save(looks));
@@ -178,6 +183,7 @@ class Espresense extends utils.Adapter {
     this.roomEnums = this.createRoomEnums();
     this.learnFile = new import_json_file.JsonFile(this, LEARN_FILE);
     this.walkFiles = new import_json_file.WalkFiles(this, WALK_DIR);
+    this.testFiles = new import_json_file.WalkFiles(this, TEST_DIR);
     this.looksFile = new import_json_file.JsonFile(this, LOOKS_FILE);
     this.houseFile = new import_json_file.JsonFile(this, HOUSE_FILE);
     this.house = this.createHouse();
@@ -625,7 +631,10 @@ class Espresense extends utils.Adapter {
         },
         save: (data) => this.learnFile.save(data),
         saveWalk: (walk) => this.walkFiles.save(walk),
+        changeWalk: (id, change, done) => this.walkFiles.change(id, import_walks.parseWalk, change, done),
         deleteWalk: (id) => this.walkFiles.remove(id),
+        saveTest: (record) => this.testFiles.save(record),
+        deleteTest: (id) => this.testFiles.remove(id),
         boost: (on) => this.boostReceivers(on),
         house: () => this.house.house,
         houseOptions: () => this.house.options,
@@ -673,8 +682,12 @@ class Espresense extends utils.Adapter {
       this.log.error(`Loading the learned points failed, learning is not available: ${(e == null ? void 0 : e.message) || e}`);
       return;
     }
-    const walks = await this.walkFiles.load(import_walks.parseWalk);
+    const walks = await this.walkFiles.load((raw) => {
+      const walk = (0, import_walks.parseWalk)(raw);
+      return walk && (0, import_walk_places.walkHead)(walk);
+    });
     this.learning.loadWalks(walks);
+    this.learning.loadTests(await this.testFiles.load(import_test_record.parseTestRecord));
     this.learning.load(data);
     for (const room of this.learning.learnRooms) {
       if (!room.receiver) {
@@ -1517,7 +1530,7 @@ class Espresense extends utils.Adapter {
         }
         const temp2 = this.library.cloneGenericObject(import_definition.statesObjects[typ]._channel);
         temp2.common.name = this.namedDevices[`node:${subDevice}`] || subDevice;
-        message.friendlyRoomName = this.namedDevices[`node:${subDevice}`] || "Error: Report to developer";
+        message.friendlyRoomName = this.namedDevices[`node:${subDevice}`] || subDevice;
         const tempObj = this.library.readdb(`${typ}.${device}.${subDevice}.convertFactor`);
         const max_distance_ioBroker = this.library.readdb(
           `rooms.${subDevice}.max_distance_ioBroker`

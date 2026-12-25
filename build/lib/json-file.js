@@ -114,7 +114,6 @@ class WalkFiles extends import_library.BaseClass {
    * @returns the data of all usable files
    */
   async load(parse) {
-    var _a, _b;
     const { namespace } = this.adapter;
     let files = [];
     try {
@@ -127,8 +126,7 @@ class WalkFiles extends import_library.BaseClass {
     const result = [];
     for (const file of files) {
       try {
-        const content = await this.adapter.readFileAsync(namespace, `${this.path}/${file}`);
-        const data = parse(JSON.parse((_b = (_a = content == null ? void 0 : content.file) == null ? void 0 : _a.toString()) != null ? _b : ""));
+        const data = parse(await this.read(`${this.path}/${file}`));
         if (data && `${data.id}.json` === file) {
           result.push(data);
           continue;
@@ -149,6 +147,33 @@ class WalkFiles extends import_library.BaseClass {
     const file = `${this.path}/${data.id}.json`;
     const content = JSON.stringify(data);
     this.enqueue(`Storing ${file}`, () => this.adapter.writeFileAsync(this.adapter.namespace, file, content));
+  }
+  /**
+   * Change a stored entry that is not in memory.
+   *
+   * @param id its id
+   * @param parse see load()
+   * @param change the change
+   * @param done gets the entry as it is stored now, undefined if it could not be changed
+   */
+  change(id, parse, change, done) {
+    const file = `${this.path}/${id}.json`;
+    let stored;
+    this.enqueue(`Changing ${file}`, async () => {
+      const data = parse(await this.read(file));
+      if (!data) {
+        throw new Error("it cannot be used");
+      }
+      change(data);
+      await this.adapter.writeFileAsync(this.adapter.namespace, file, JSON.stringify(data));
+      stored = data;
+    });
+    this.enqueue(`After changing ${file}`, () => Promise.resolve(done(stored)));
+  }
+  async read(file) {
+    var _a, _b;
+    const content = await this.adapter.readFileAsync(this.adapter.namespace, file);
+    return JSON.parse((_b = (_a = content == null ? void 0 : content.file) == null ? void 0 : _a.toString()) != null ? _b : "");
   }
   /**
    * Delete an entry.

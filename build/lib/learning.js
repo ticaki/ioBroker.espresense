@@ -34,6 +34,7 @@ var import_room_assignment = require("./room-assignment");
 var import_rssi_filter = require("./rssi-filter");
 var import_walks = require("./walks");
 var import_room_test = require("./room-test");
+var import_test_record = require("./test-record");
 var import_same_mark = require("./same-mark");
 var import_walk_places = require("./walk-places");
 var import_room_quality = require("./room-quality");
@@ -268,7 +269,16 @@ class Learning {
   testing;
   /** why the last test has no result, for the admin */
   testFailed;
+  /** raw values of the stored tests by id */
+  records = /* @__PURE__ */ new Map();
+  /** evaluating the stored tests again, see calibration */
+  recalculation = "idle";
+  stopped = false;
   storedWalks = [];
+  /** walks whose windows are taken from their reports again */
+  rereading = 0;
+  /** see chooseWindows; that takes a moment with many walks, so it is only done again if one of them changed */
+  chosenWindows = /* @__PURE__ */ new Map();
   /** factor of the uncertainty, see calibrate() */
   uncertaintyScale = 1;
   /** how well the rooms are found again, see calibrate(); empty until that ran */
@@ -298,6 +308,7 @@ class Learning {
     if (!points.length && !this.storedWalks.length && !enabled && !useWalks) {
       (_b = (_a = this.data).auto) != null ? _b : _a.auto = true;
     }
+    this.pruneRecords();
     this.rebuild();
     this.ready = true;
     this.revision = Math.floor(this.host.now() / 1e3);
@@ -338,9 +349,20 @@ class Learning {
   get walks() {
     return this.storedWalks;
   }
+  /**
+   * Take over the raw values of the final tests, before load().
+   *
+   * @param records all readable ones
+   */
+  loadTests(records) {
+    for (const record of records) {
+      this.records.set(record.id, record);
+    }
+  }
   /** The adapter stops: a walk in progress is lost, the receivers go back to their rate. */
   shutdown() {
     this.stopWalking();
+    this.stopped = true;
   }
   /** Learned rooms are used for the devices without a decision of their own. */
   get active() {
@@ -446,18 +468,21 @@ class Learning {
    * @param smoothed the receiver smooths itself
    */
   add(device, receiver, report, smoothed) {
-    var _a;
+    var _a, _b;
     if (!this.wants(device)) {
       return;
     }
     this.tracker.add(device, receiver, report, smoothed);
+    if (((_a = this.testing) == null ? void 0 : _a.device) === device) {
+      (0, import_test_record.noteReport)(this.testing.record, receiver, { ...report, at: this.host.now() }, smoothed);
+    }
     const recording = this.recording;
     if ((recording == null ? void 0 : recording.device) === device && report.t >= recording.start && report.t <= recording.end && recording.samples.length < MAX_SAMPLES) {
       recording.samples.push({ ...report, receiver });
     }
     const walking = this.walking;
     if ((walking == null ? void 0 : walking.device) === device && report.t >= walking.start && report.t <= walking.end && walking.count < import_walks.WALK_MAX_SAMPLES) {
-      const list = (_a = walking.samples.get(receiver)) != null ? _a : [];
+      const list = (_b = walking.samples.get(receiver)) != null ? _b : [];
       list.push([Math.round(report.t - walking.start), round1(report.rssi), report.n]);
       walking.samples.set(receiver, list);
       walking.count++;
@@ -501,7 +526,7 @@ class Learning {
     if (this.outside === void 0) {
       const walks = this.storedWalks.filter((w) => w.room === import_room_assignment.NOT_HOME);
       const { enough: known, points } = walks.length ? this.all : { enough: false, points: [] };
-      const places = known ? (0, import_walk_places.thinOut)(walks.flatMap((w) => this.placesIn(w, import_room_assignment.NOT_HOME, void 0))) : [];
+      const places = known ? this.comparedPlaces(walks, () => ({ room: import_room_assignment.NOT_HOME })) : [];
       this.outside = places.length ? { points: [...points, ...places], models: /* @__PURE__ */ new Map() } : null;
     }
     return (_a = this.outside) != null ? _a : void 0;
@@ -595,11 +620,16 @@ class Learning {
    * @returns the room if it stays, its objects have to be created again
    */
   receiverRemoved(id) {
-    var _a, _b;
+    var _a, _b, _c, _d;
     if (!this.ready) {
       return void 0;
     }
     const { data } = this;
+    for (const test of (_a = data.tests) != null ? _a : []) {
+      if ((_b = this.recordOf(test)) == null ? void 0 : _b.receivers.includes(id)) {
+        test.stale = true;
+      }
+    }
     const room = data.rooms.find((r) => r.id === id && r.receiver);
     const used = !!room && [...data.points, ...this.storedWalks, data.pending, data.recording, this.recording, this.walking].some(
       (p) => (p == null ? void 0 : p.room) === id
@@ -609,21 +639,16 @@ class Learning {
       this.host.log.info(`The learned room ${id} has no receiver any more`);
     } else if (room) {
       data.rooms = data.rooms.filter((r) => r !== room);
-      if (((_a = data.session) == null ? void 0 : _a.room) === id) {
+      if (((_c = data.session) == null ? void 0 : _c.room) === id) {
         data.session.room = void 0;
       }
-      if (((_b = data.walking) == null ? void 0 : _b.room) === id) {
+      if (((_d = data.walking) == null ? void 0 : _d.room) === id) {
         data.walking = void 0;
       }
       this.pruneRoutes();
       this.dropTests(id);
     }
-    if (room) {
-      this.store();
-    } else {
-      this.revision++;
-      this.rebuild();
-    }
+    this.store();
     this.host.changed();
     return used ? room : void 0;
   }
@@ -638,6 +663,7 @@ class Learning {
     const { rooms, points, pending, recording, session } = this.data;
     this.tracker.removeReceiver(from);
     const walked = this.renameInWalks(from, to);
+    this.renameInTests(from, to);
     if (!rooms.some((r) => r.id === from) && !points.some((p) => p.signals[from]) && !((_a = this.data.tests) == null ? void 0 : _a.some((t) => t.confused === from))) {
       if (walked) {
         this.walksChanged();
@@ -679,9 +705,9 @@ class Learning {
    */
   renameInWalks(from, to) {
     var _a;
-    const changed = this.storedWalks.filter((w) => (0, import_walks.renameWalkReceiver)(w, from, to));
+    const changed = this.storedWalks.filter((w) => (0, import_walk_places.renameHead)(w, from, to));
     for (const walk of changed) {
-      this.host.saveWalk(walk);
+      this.changeWalk(walk, (w) => (0, import_walks.renameWalkReceiver)(w, from, to), true);
     }
     if (changed.length) {
       this.revision++;
@@ -711,15 +737,18 @@ class Learning {
    * @param to new id
    */
   moveWalks(from, to) {
-    var _a;
     for (const walk of this.storedWalks) {
-      const decided = (0, import_walks.renameDecisions)((_a = walk.decisions) != null ? _a : [], from, to);
-      if (walk.room === from) {
-        walk.room = to;
-      } else if (!decided) {
+      if (walk.room !== from && !walk.decided.includes(from)) {
         continue;
       }
-      this.host.saveWalk(walk);
+      const room = walk.room === from ? to : walk.room;
+      walk.room = room;
+      walk.decided = (0, import_walks.renameList)(walk.decided, from, to);
+      this.changeWalk(walk, (w) => {
+        var _a;
+        w.room = room;
+        (0, import_walks.renameDecisions)((_a = w.decisions) != null ? _a : [], from, to);
+      });
     }
     if (this.walking) {
       (0, import_walks.renameDecisions)(this.walking.decisions, from, to);
@@ -727,6 +756,27 @@ class Learning {
         this.walking.room = to;
       }
     }
+  }
+  /**
+   * Change the file of a walk like the walk in memory.
+   *
+   * @param walk the walk, changed already
+   * @param change the same change for its file
+   * @param windows its windows depend on it
+   */
+  changeWalk(walk, change, windows = false) {
+    this.rereading += windows ? 1 : 0;
+    this.host.changeWalk(walk.id, change, (changed) => {
+      if (!windows) {
+        return;
+      }
+      if (changed) {
+        walk.places = (0, import_walk_places.walkHead)(changed).places;
+      }
+      if (!--this.rereading && !this.stopped) {
+        this.walksChanged();
+      }
+    });
   }
   // ---------------------------------------------------------------- admin
   store(rebuild = true) {
@@ -901,11 +951,9 @@ class Learning {
   }
   placesOfWalks() {
     const points = this.groupedPoints;
-    const places = this.storedWalks.flatMap((walk) => {
+    const walks = this.storedWalks.filter((w) => this.data.rooms.some((r) => r.id === w.room));
+    return this.comparedPlaces(walks, (walk) => {
       var _a;
-      if (!this.data.rooms.some((r) => r.id === walk.room)) {
-        return [];
-      }
       const room = this.canonical(walk.room);
       const own = points.filter((p) => p.room === room);
       const mean = (value) => own.reduce((sum, p) => sum + value(p), 0) / own.length;
@@ -915,17 +963,36 @@ class Learning {
       if (at && outline) {
         at = (0, import_house_plan.clampIntoRoom)(at, outline);
       }
-      return this.placesIn(walk, room, at && { x: at[0], y: at[1] });
+      return { room, ...at ? { at: { x: at[0], y: at[1] } } : {} };
     });
-    return (0, import_walk_places.thinOut)(places);
   }
-  placesIn(walk, room, at) {
-    return (0, import_walk_places.walkPlaces)(walk, at).map((p) => ({
-      ...this.onFloor({ ...p, room }),
-      device: walk.device,
-      time: walk.start,
-      quality: "good"
-    }));
+  /**
+   * Places of walks to compare with.
+   *
+   * @param walks the walks
+   * @param inRoom room the places of a walk belong to, and a place inside it if one is known
+   * @returns the places
+   */
+  comparedPlaces(walks, inRoom) {
+    var _a;
+    const rooms = walks.map(inRoom);
+    const from = walks.flatMap((w, i) => [w.places, w.marks, w.anchor, w.device, rooms[i].room]);
+    const kind = ((_a = rooms[0]) == null ? void 0 : _a.room) === import_room_assignment.NOT_HOME ? import_room_assignment.NOT_HOME : "";
+    let chosen = this.chosenWindows.get(kind);
+    if ((chosen == null ? void 0 : chosen.from.length) !== from.length || !from.every((v, i) => v === chosen.from[i])) {
+      const groups = new Map(walks.map((w, i) => [w, `${rooms[i].room} ${w.device}`]));
+      chosen = { from, windows: (0, import_walk_places.chooseWindows)(walks, (w) => groups.get(w)) };
+      this.chosenWindows.set(kind, chosen);
+    }
+    const { windows } = chosen;
+    return walks.flatMap(
+      (walk, i) => (0, import_walk_places.placesOf)(walk, rooms[i].at, windows == null ? void 0 : windows[i]).map((p) => ({
+        ...this.onFloor({ ...p, room: rooms[i].room }),
+        device: walk.device,
+        time: walk.start,
+        quality: "good"
+      }))
+    );
   }
   /**
    * A walk was added, deleted or changed: that only matters if walks are used.
@@ -942,6 +1009,8 @@ class Learning {
     if (this.data.useWalks || ((_a = this.data.devices) == null ? void 0 : _a.some((d) => d.on))) {
       this.rebuild();
       this.host.changed();
+    } else {
+      this.recalculateLater();
     }
   }
   useWalks(on) {
@@ -953,15 +1022,14 @@ class Learning {
     }
   }
   rebuild() {
-    var _a;
     this.chosen = this.compareWith(this.data.useWalks ? this.placesOfWalks() : []);
     this.everything = void 0;
     this.outside = void 0;
     this.pointsEnough = enough(this.groupedPoints);
     this.rooms.clear();
-    (_a = this.testing) == null ? void 0 : _a.learned.reset();
     if (this.ready) {
       this.calibrateLater();
+      this.recalculateLater();
     }
   }
   /** the points changed while calibrating */
@@ -1216,6 +1284,7 @@ class Learning {
       this.recording = follow(this.recording);
     }
     this.followWalks(plan);
+    this.followTests(plan);
     this.store(false);
   }
   /**
@@ -1250,7 +1319,9 @@ class Learning {
     for (const walk of this.storedWalks) {
       if (walk.marks || walk.anchor) {
         follow(walk);
-        this.host.saveWalk(walk);
+        const { marks, anchor } = walk;
+        const moved = { ...marks ? { marks } : {}, ...anchor ? { anchor } : {} };
+        this.changeWalk(walk, (w) => Object.assign(w, moved), true);
       }
     }
     if (this.walking) {
@@ -1501,7 +1572,8 @@ class Learning {
       },
       testing: this.testing && this.testStatus(this.testing, now),
       testFailed: this.testFailed,
-      tests: ((_d = data.tests) != null ? _d : []).map((t) => ({ ...t, outdated: this.isOutdated(t) })),
+      tests: ((_d = data.tests) != null ? _d : []).map((t) => ({ ...(0, import_room_test.withoutRecord)(t), outdated: this.isOutdated(t) })),
+      recalculating: this.recalculation !== "idle",
       session: data.session,
       pending: data.pending && this.onFloor(data.pending),
       last: this.last && data.points.some((p) => {
@@ -2336,7 +2408,7 @@ class Learning {
       ...anchor ? { anchor } : {},
       ...steps.length ? { steps } : {}
     };
-    this.storedWalks.push(walk);
+    this.storedWalks.push((0, import_walk_places.walkHead)(walk));
     this.host.saveWalk(walk);
     this.walksChanged(room);
     this.host.log.debug(
@@ -2419,15 +2491,28 @@ class Learning {
     if (!this.all.enough) {
       return "notLearned";
     }
-    const from = this.host.now() + import_room_test.TEST_LEAD_MS;
-    const testing = {
+    const start = this.host.now();
+    const from = start + import_room_test.TEST_LEAD_MS;
+    const floors = this.tracker.receiverIds.flatMap((r) => {
+      const floor = this.tracker.floor(device, r);
+      return floor === void 0 ? [] : [[r, floor]];
+    });
+    const record = {
+      version: 1,
+      id: `t${start.toString(36)}`,
       room,
       device,
-      from,
-      until: from + import_room_test.TEST_COUNT_MS,
-      learned: new import_learned_room.LearnedRoom(this.options),
-      tally: new import_room_test.TestTally()
+      start,
+      receivers: [...this.tracker.receiverIds],
+      places: {},
+      smoothed: [],
+      ...floors.length ? { floors: Object.fromEntries(floors) } : {},
+      reports: [],
+      online: [],
+      ticks: []
     };
+    const until = from + import_room_test.TEST_COUNT_MS;
+    const testing = { room, device, from, until, record, run: this.runOf(record) };
     this.testing = testing;
     this.testFailed = void 0;
     this.host.log.debug(`Test of ${room} with ${device}: started`);
@@ -2443,22 +2528,31 @@ class Learning {
     if (this.testing !== testing) {
       return;
     }
-    const { room, device, from, until, learned, tally } = testing;
     const now = this.host.now();
-    const nearest = this.host.roomByDistance(device);
-    const found = learned.update(nearest, this.modelFor(device, this.all).match(this.tracker.signals(device)), now);
-    if (now > from) {
-      tally.add(this.belongsTo(found.room), this.belongsTo(nearest), this.belongsTo(room));
-    }
-    if (now >= until) {
+    (0, import_test_record.noteTick)(testing.record, now, this.host.roomByDistance(testing.device), this.tracker);
+    testing.run.step();
+    if (now >= testing.until) {
       this.finishTest(testing);
     } else {
       this.host.later(() => this.testTick(testing), import_room_test.TEST_TICK_MS);
     }
   }
-  finishTest({ room: tested, device, tally }) {
+  /**
+   * Evaluation of a test, while it runs or later: the same reports and the same learned rooms give the same result.
+   *
+   * @param record its raw values
+   * @returns the evaluation, nothing of it is done yet
+   */
+  runOf(record) {
+    return new import_test_record.TestRun(record, this.tracker, this.options, {
+      match: (signals) => this.modelFor(record.device, this.all).match(signals),
+      roomOf: (id) => this.belongsTo(id)
+    });
+  }
+  finishTest({ room: tested, device, record, run, mixed }) {
     var _a, _b;
     this.testing = void 0;
+    const { tally } = run;
     const { result } = tally;
     if (!result) {
       this.testFailed = { device, room: tested, error: "learnError_notHeard" };
@@ -2469,17 +2563,123 @@ class Learning {
     }
     const room = this.canonical(tested);
     const same = (t) => t.device === device && this.canonical(t.room) === room;
-    const verdict = (0, import_room_test.verdictOf)(result, this.storedWalks.filter(same).length, (_a = this.data.tests) == null ? void 0 : _a.find(same));
+    const verdict = (0, import_room_test.verdictOf)(result, this.walksOf({ room, device }), (_a = this.data.tests) == null ? void 0 : _a.find(same));
     this.data.tests = [
       ...((_b = this.data.tests) != null ? _b : []).filter((t) => !same(t)),
-      { device, room, time: this.host.now(), ...result, verdict }
+      { device, room, time: this.host.now(), ...result, verdict, record: record.id }
     ];
+    record.places = this.receiverPlaces();
+    this.records.set(record.id, record);
+    this.host.saveTest(record);
+    this.pruneRecords();
     const percent = (v) => `${Math.round(v * 100)} %`;
     this.host.log.info(
       `Test of ${room} with ${device}: recognised ${percent(result.learned)} of the time, by the nearest receiver ${percent(result.nearest)}${result.confused ? `, taken for ${result.confused} most often` : ""}`
     );
     this.store(false);
-    this.enableTested(device);
+    if (mixed) {
+      this.recalculateLater();
+    }
+    if (this.recalculation === "idle") {
+      this.enableTested(device);
+    }
+  }
+  recordOf(test) {
+    return test.record === void 0 ? void 0 : this.records.get(test.record);
+  }
+  /** Only the raw values of the last test per device and room are kept. */
+  pruneRecords() {
+    var _a;
+    for (const id of [...this.records.keys()]) {
+      if (!((_a = this.data.tests) == null ? void 0 : _a.some((t) => t.record === id))) {
+        this.records.delete(id);
+        this.host.deleteTest(id);
+      }
+    }
+  }
+  receiverPlaces() {
+    return Object.fromEntries(
+      this.host.receivers().flatMap(
+        ({ id, position, floor }) => position ? [[id, { x: position[0], y: position[1], ...floor ? { floor } : {} }]] : []
+      )
+    );
+  }
+  /** What the tests are compared with was changed: evaluate them again, once for a series of changes. */
+  recalculateLater() {
+    var _a;
+    if (this.testing) {
+      this.testing.mixed = true;
+    }
+    if (this.recalculation === "running") {
+      this.recalculation = "again";
+    } else if (this.recalculation === "idle" && ((_a = this.data.tests) == null ? void 0 : _a.some((t) => this.recordOf(t)))) {
+      this.recalculation = "due";
+      this.host.later(() => {
+        this.recalculate().catch((e) => {
+          this.recalculation = "idle";
+          this.host.log.warn(`Evaluating the tests again failed: ${e}`);
+        });
+      }, CALIBRATE_DELAY_MS);
+    }
+  }
+  /**
+   * Evaluate the stored tests with what is learned now, in small steps: the adapter goes on working in between. The
+   * share of the nearest receiver stays, it does not depend on what was learned.
+   */
+  async recalculate() {
+    var _a, _b, _c;
+    this.recalculation = "running";
+    const again = () => this.recalculation === "again";
+    const results = [];
+    for (const test of (_a = this.data.tests) != null ? _a : []) {
+      const record = this.recordOf(test);
+      if (!record || this.isOutdated(test)) {
+        continue;
+      }
+      const run = this.runOf(record);
+      do {
+        await new Promise((resolve) => setImmediate(resolve));
+        if (this.stopped) {
+          return;
+        }
+      } while (!again() && run.step());
+      const { result } = run.tally;
+      if (result) {
+        results.push([test, result]);
+      }
+    }
+    const repeat = again();
+    this.recalculation = "idle";
+    if (repeat) {
+      this.recalculateLater();
+      return;
+    }
+    let changed = false;
+    for (const [test, { learned, confused }] of results) {
+      if (!((_b = this.data.tests) == null ? void 0 : _b.includes(test))) {
+        continue;
+      }
+      const verdict = (0, import_room_test.verdictAgain)({ learned, nearest: test.nearest, confused }, this.walksOf(test), test);
+      if (learned !== test.learned || confused !== test.confused || verdict !== test.verdict) {
+        this.host.log.debug(
+          `Test of ${test.room} with ${test.device} evaluated again: recognised ${Math.round(learned * 100)} % of the time, was ${Math.round(test.learned * 100)} %`
+        );
+        Object.assign(test, { learned, confused, verdict });
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.store(false);
+    }
+    if (this.setup.online >= import_fingerprint.MIN_RECEIVERS) {
+      for (const device of new Set((_c = this.data.tests) == null ? void 0 : _c.map((t) => t.device))) {
+        this.enableTested(device);
+      }
+    }
+  }
+  walksOf(test) {
+    const room = this.canonical(test.room);
+    return this.storedWalks.filter((w) => w.device === test.device && this.canonical(w.room) === room).length;
   }
   /**
    * After the final test the learned rooms are switched on for the device, if they are better for it than the nearest
@@ -2502,13 +2702,19 @@ class Learning {
    * @returns every learned room and every receiver without one; rooms that are the same count once
    */
   roomStates(device, recorded = this.recordedRooms()) {
+    var _a;
+    const tested = ((_a = this.data.tests) != null ? _a : []).filter((t) => t.device === device);
+    const receivers = [...this.tracker.receiverIds, ...tested.flatMap((t) => {
+      var _a2, _b;
+      return (_b = (_a2 = this.usableRecord(t)) == null ? void 0 : _a2.receivers) != null ? _b : [];
+    })];
     const rooms = /* @__PURE__ */ new Set([
       ...this.data.rooms.map((r) => this.canonical(r.id)),
-      ...this.tracker.receiverIds.map((r) => this.belongsTo(r))
+      ...receivers.map((r) => this.belongsTo(r))
     ]);
     return [...rooms].map((room) => {
-      var _a;
-      const test = (_a = this.data.tests) == null ? void 0 : _a.find((t) => t.device === device && this.canonical(t.room) === room);
+      var _a2;
+      const test = (_a2 = this.data.tests) == null ? void 0 : _a2.find((t) => t.device === device && this.canonical(t.room) === room);
       return { room, state: (0, import_room_test.roomState)(recorded.has(room), test, !!test && this.isOutdated(test)) };
     });
   }
@@ -2543,7 +2749,7 @@ class Learning {
       };
     });
   }
-  testStatus({ room, device, from, until, tally }, now) {
+  testStatus({ room, device, from, until, run: { tally } }, now) {
     const count = now >= from;
     return {
       room,
@@ -2557,18 +2763,30 @@ class Learning {
     };
   }
   /**
-   * Something was recorded since the test: every room competes with every other one. Without that recording the result
-   * is valid again.
+   * @param test a stored result
+   * @returns its raw values, undefined as well if they cannot stand for it any more
+   */
+  usableRecord(test) {
+    return test.stale ? void 0 : this.recordOf(test);
+  }
+  /**
+   * The result is not true any more and cannot be calculated again: the receivers are not the same as in the test, or
+   * its raw values are missing and something was recorded since. Every room competes with every other one.
    *
    * @param test the result
    * @returns true if the room should be tested again
    */
   isOutdated(test) {
+    const record = this.usableRecord(test);
+    if (record) {
+      return !this.all.enough || (0, import_test_record.receiversChanged)(record, this.tracker.receiverIds, this.receiverPlaces());
+    }
     const known = new Set(this.data.rooms.map((r) => r.id));
     return test.stale === true || this.data.points.some((p) => p.time > test.time) || this.storedWalks.some((w) => w.end > test.time && known.has(w.room));
   }
   /**
-   * A recording is deleted: tests of its room that were made with it say nothing any more.
+   * A recording is deleted: tests of its room that were made with it say nothing any more, unless they can be evaluated
+   * again.
    *
    * @param room room of the recording
    * @param recorded time of the recording
@@ -2576,7 +2794,8 @@ class Learning {
   outdateTests(room, recorded) {
     var _a;
     for (const test of (_a = this.data.tests) != null ? _a : []) {
-      if (test.time >= recorded && this.canonical(test.room) === this.canonical(room)) {
+      const made = test.time >= recorded && this.canonical(test.room) === this.canonical(room);
+      if (made && !this.recordOf(test)) {
         test.stale = true;
       }
     }
@@ -2584,12 +2803,53 @@ class Learning {
   dropTests(room) {
     var _a;
     this.data.tests = (_a = this.data.tests) == null ? void 0 : _a.filter((t) => t.room !== room);
+    this.pruneRecords();
   }
   moveTests(from, to) {
-    var _a;
+    var _a, _b;
     for (const test of (_a = this.data.tests) != null ? _a : []) {
       test.room = test.room === from ? to : test.room;
       test.confused = test.confused === from ? to : test.confused;
+      const record = this.recordOf(test);
+      if (record && record.room !== test.room) {
+        record.room = test.room;
+        this.host.saveTest(record);
+      }
+    }
+    if (((_b = this.testing) == null ? void 0 : _b.record.room) === from) {
+      this.testing.record.room = to;
+    }
+  }
+  renameInTests(from, to) {
+    var _a;
+    for (const test of (_a = this.data.tests) != null ? _a : []) {
+      const record = this.recordOf(test);
+      const renamed = record && (0, import_test_record.renameInRecord)(record, from, to);
+      if (renamed) {
+        this.host.saveTest(record);
+      }
+      if (renamed === "both") {
+        test.stale = true;
+        this.store(false);
+      }
+    }
+    if (this.testing) {
+      (0, import_test_record.renameInRecord)(this.testing.record, from, to);
+    }
+  }
+  /**
+   * The receivers follow the walls of a corrected plan, that does not mean that they were moved.
+   *
+   * @param plan comparison of the plan before and after
+   */
+  followTests(plan) {
+    for (const record of this.records.values()) {
+      for (const [receiver, { x, y, floor }] of Object.entries(record.places)) {
+        const moved = plan.follow([x, y], floor);
+        const place = { x: moved.point[0], y: moved.point[1] };
+        record.places[receiver] = { ...place, ...moved.floor === void 0 ? {} : { floor: moved.floor } };
+      }
+      this.host.saveTest(record);
     }
   }
   // ---------------------------------------------------------------- check

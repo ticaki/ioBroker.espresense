@@ -21,13 +21,23 @@ __export(walk_places_exports, {
   MAX_COMPARED_PLACES: () => MAX_COMPARED_PLACES,
   WALK_MAX_PLACES: () => WALK_MAX_PLACES,
   WALK_PLACE_MS: () => WALK_PLACE_MS,
+  chooseWindows: () => chooseWindows,
+  placesOf: () => placesOf,
+  renameHead: () => renameHead,
   thinOut: () => thinOut,
-  walkPlaces: () => walkPlaces
+  walkHead: () => walkHead,
+  walkPlaces: () => walkPlaces,
+  windowsOf: () => windowsOf
 });
 module.exports = __toCommonJS(walk_places_exports);
+var import_walks = require("./walks");
 const WALK_PLACE_MS = 5e3;
 const WALK_MAX_PLACES = 360;
-const MAX_COMPARED_PLACES = 1e4;
+const MAX_COMPARED_PLACES = 5e3;
+const SIMILAR_DB = 3;
+const NOT_HEARD_DB = -98;
+const SIMILAR_M = 0.5;
+const SIMILAR_TO = 500;
 const AROUND_MS = 1e4;
 const MIN_SD = 2;
 const MIN_SD_AROUND = 4;
@@ -39,6 +49,7 @@ const LYING_DB = 3;
 const LYING_CLEAR_DB = 4.5;
 const LYING_WINDOW_MS = 5e3;
 const LYING_RECEIVERS = 3;
+const CELL = 3;
 function between(list, from, to) {
   const first = (ms) => {
     let [low, high] = [0, list.length];
@@ -101,8 +112,6 @@ function roundsOf(walk) {
     ...steps.filter(([, kind]) => kind === "lying").map(([ms]) => ms),
     ...marks.filter(([, x, y]) => Math.hypot(x - anchor.x, y - anchor.y) <= AT_ANCHOR).map(([ms]) => ms)
   ].filter((ms) => ms < free).sort((a, b) => a - b);
-  const path = [[anchor.x, anchor.y], ...anchor.route, [anchor.x, anchor.y]];
-  const back = [...path].reverse();
   const rounds = [];
   const lying = atAnchor.length ? [lyingAround(walk, 0)] : [];
   for (const at of atAnchor) {
@@ -115,7 +124,7 @@ function roundsOf(walk) {
     const begun = steps.filter(([ms, kind]) => kind === "round" && ms >= previous.to && ms < now.from);
     const from = begun.length ? begun[begun.length - 1][0] : previous.to;
     if (now.from - from >= MIN_ROUND_MS) {
-      rounds.push({ from, to: now.from, path: rounds.length % 2 ? back : path });
+      rounds.push({ from, to: now.from, back: rounds.length % 2 === 1 });
     }
     lying.push(now);
   }
@@ -143,31 +152,19 @@ function heard(reports, minSd) {
     n: reports.length
   };
 }
-function signalsOf(walk, from, to) {
-  var _a, _b;
-  const signals = {};
-  for (const receiver of /* @__PURE__ */ new Set([...Object.keys(walk.samples), ...walk.working])) {
+function signalsOf(walk, receivers, from, to) {
+  return receivers.map((receiver) => {
+    var _a;
     const list = (_a = walk.samples[receiver]) != null ? _a : [];
     const within = (margin) => between(list, from - margin, to + margin);
     const own = within(0);
     const around = own.length ? [] : within(AROUND_MS);
-    if (own.length) {
-      signals[receiver] = heard(own, MIN_SD);
-    } else if (around.length) {
-      signals[receiver] = heard(around, MIN_SD_AROUND);
-    } else if (walk.working.includes(receiver)) {
-      signals[receiver] = { heard: false };
-    } else {
-      continue;
-    }
-    const floor = (_b = walk.floors) == null ? void 0 : _b[receiver];
-    if (floor !== void 0) {
-      signals[receiver].floor = floor;
-    }
-  }
-  return signals;
+    return own.length ? heard(own, MIN_SD) : around.length ? heard(around, MIN_SD_AROUND) : walk.working.includes(receiver) ? { heard: false } : void 0;
+  });
 }
-function walkPlaces(walk, fallback) {
+const LARGEST = 32767;
+const small = (v) => Math.min(Math.max(Math.round(v), -LARGEST), LARGEST);
+function windowsOf(walk) {
   const duration = walk.end - walk.start;
   let width = WALK_PLACE_MS;
   let count = Math.floor(duration / width + 0.5);
@@ -175,46 +172,197 @@ function walkPlaces(walk, fallback) {
     count = WALK_MAX_PLACES;
     width = duration / count;
   }
-  const { rounds, lying } = roundsOf(walk);
-  const { anchor, marks = [] } = walk;
-  return Array.from({ length: count }, (_, index) => {
+  const receivers = [.../* @__PURE__ */ new Set([...Object.keys(walk.samples), ...walk.working])];
+  const windows = [];
+  const levels = [];
+  for (let index = 0; index < count; index++) {
     const from = index * width;
-    const signals = signalsOf(walk, from, from + width);
-    if (Object.values(signals).filter((s) => s.heard).length < MIN_HEARD) {
-      return void 0;
+    const signals = signalsOf(walk, receivers, from, from + width);
+    if (signals.filter((s) => s == null ? void 0 : s.heard).length < MIN_HEARD) {
+      continue;
     }
-    const middle = (from + Math.min(from + width, duration)) / 2;
-    const place = { id: `${walk.id}:${index}`, room: walk.room, walk: walk.id, at: middle, signals };
-    const round = rounds.find((r) => middle >= r.from && middle <= r.to);
-    if (round && anchor) {
-      const [x, y] = along(round.path, (middle - round.from) / (round.to - round.from));
-      return {
-        ...place,
-        x,
-        y,
-        ...anchor.floor ? { floor: anchor.floor } : {},
-        ...anchor.height === void 0 ? {} : { z: anchor.height }
+    windows.push([index, (from + Math.min(from + width, duration)) / 2]);
+    for (const s of signals) {
+      levels.push(...(s == null ? void 0 : s.heard) ? [small(s.n), small(s.rssi * 10), small(s.sd * 10)] : [s ? 0 : -1, 0, 0]);
+    }
+  }
+  return { windows, receivers, levels: Int16Array.from(levels), ...roundsOf(walk) };
+}
+function walkHead(walk) {
+  const { samples, decisions = [], ...head } = walk;
+  return {
+    ...head,
+    reports: (0, import_walks.countReports)(Object.entries(samples)),
+    decided: [...new Set(decisions.map(([, room]) => room))],
+    places: windowsOf(walk)
+  };
+}
+function renameHead(head, from, to) {
+  var _a, _b, _c;
+  if (from === to) {
+    return false;
+  }
+  const decided = head.decided.includes(from);
+  head.decided = (0, import_walks.renameList)(head.decided, from, to);
+  const { receivers, levels, windows } = head.places;
+  if (!receivers.includes(from) && !head.smoothed.includes(from)) {
+    return decided;
+  }
+  head.working = (0, import_walks.renameList)(head.working, from, to);
+  head.smoothed = (0, import_walks.renameList)(head.smoothed, from, to);
+  if (head.reports[from]) {
+    head.reports[to] = ((_a = head.reports[to]) != null ? _a : 0) + head.reports[from];
+    delete head.reports[from];
+  }
+  if (((_b = head.floors) == null ? void 0 : _b[from]) !== void 0) {
+    head.floors[to] = Math.max((_c = head.floors[to]) != null ? _c : -Infinity, head.floors[from]);
+    delete head.floors[from];
+  }
+  const merged = (0, import_walks.renameList)(receivers, from, to);
+  const columns = merged.map((r) => receivers.flatMap((o, i) => (o === from ? to : o) === r ? [i] : []));
+  const cell = (window, column) => {
+    const start = (window * receivers.length + column) * CELL;
+    return [...levels.subarray(start, start + CELL)];
+  };
+  const louder = (a, b) => a[0] < 0 || b[0] > 0 && !(a[0] > 0 && a[1] >= b[1]) ? b : a;
+  head.places = {
+    ...head.places,
+    receivers: merged,
+    levels: merged.length === receivers.length ? levels : Int16Array.from(
+      windows.flatMap((_, w) => columns.flatMap((own) => own.map((c) => cell(w, c)).reduce(louder)))
+    )
+  };
+  return true;
+}
+function spotOf(walk, middle) {
+  var _a;
+  const { anchor, marks = [] } = walk;
+  const { rounds, lying } = walk.places;
+  const floor = (anchor == null ? void 0 : anchor.floor) ? { floor: anchor.floor } : {};
+  const round = rounds.find((r) => middle >= r.from && middle <= r.to);
+  if (round && anchor) {
+    const path = [[anchor.x, anchor.y], ...(_a = anchor.route) != null ? _a : [], [anchor.x, anchor.y]];
+    const [x, y] = along(round.back ? path.reverse() : path, (middle - round.from) / (round.to - round.from));
+    return { x, y, ...floor, ...anchor.height === void 0 ? {} : { z: anchor.height } };
+  }
+  if (anchor && lying.some((l) => middle >= l.from && middle <= l.to)) {
+    return { x: anchor.x, y: anchor.y, ...floor };
+  }
+  const [mark] = marks.filter(([ms]) => Math.abs(ms - middle) <= MARK_MS).sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle));
+  return mark && { x: mark[1], y: mark[2] };
+}
+function signalsAt({ places, floors }, window) {
+  const { receivers, levels } = places;
+  const signals = {};
+  receivers.forEach((receiver, i) => {
+    const [n, rssi, sd] = levels.subarray((window * receivers.length + i) * CELL);
+    if (n >= 0) {
+      const floor = floors == null ? void 0 : floors[receiver];
+      signals[receiver] = {
+        ...n ? { heard: true, rssi: rssi / 10, sd: sd / 10, n } : { heard: false },
+        ...floor === void 0 ? {} : { floor }
       };
     }
-    if (anchor && lying.some((l) => middle >= l.from && middle <= l.to)) {
-      return { ...place, x: anchor.x, y: anchor.y, ...anchor.floor ? { floor: anchor.floor } : {} };
-    }
-    const [mark] = marks.filter(([ms]) => Math.abs(ms - middle) <= MARK_MS).sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle));
-    if (mark) {
-      return { ...place, x: mark[1], y: mark[2] };
-    }
-    return fallback ? { ...place, x: fallback.x, y: fallback.y, vague: true } : { ...place, x: 0, y: 0, vague: true, placeless: true };
-  }).filter((p) => p !== void 0);
+  });
+  return signals;
 }
+function placesOf(walk, fallback, chosen) {
+  const { windows } = walk.places;
+  return (chosen != null ? chosen : [...windows.keys()]).map((w) => {
+    const [index, middle] = windows[w];
+    const signals = signalsAt(walk, w);
+    const place = { id: `${walk.id}:${index}`, room: walk.room, walk: walk.id, at: middle, signals };
+    const spot = spotOf(walk, middle);
+    return spot ? { ...place, ...spot } : fallback ? { ...place, x: fallback.x, y: fallback.y, vague: true } : { ...place, x: 0, y: 0, vague: true, placeless: true };
+  });
+}
+const walkPlaces = (walk, fallback) => placesOf(walkHead(walk), fallback);
 function thinOut(places, max = MAX_COMPARED_PLACES) {
   return places.length <= max ? places : Array.from({ length: max }, (_, i) => places[Math.floor(i * places.length / max)]);
+}
+const UNKNOWN = LARGEST;
+function differentWindows(walks) {
+  const receivers = [...new Set(walks.flatMap((w) => w.places.receivers))];
+  const size = receivers.length;
+  const total = walks.reduce((sum, w) => sum + w.places.windows.length, 0);
+  const kept = new Int16Array(total * size);
+  const xs = new Float32Array(total);
+  const ys = new Float32Array(total);
+  let count = 0;
+  return walks.map((walk) => {
+    const { places } = walk;
+    const columns = places.receivers.map((r) => receivers.indexOf(r));
+    return [...places.windows.keys()].filter((w) => {
+      var _a, _b;
+      const own = count * size;
+      kept.fill(UNKNOWN, own, own + size);
+      let known = 0;
+      columns.forEach((column, i) => {
+        const [n, rssi] = places.levels.subarray((w * columns.length + i) * CELL);
+        if (n >= 0) {
+          kept[own + column] = n ? rssi : NOT_HEARD_DB * 10;
+          known++;
+        }
+      });
+      const spot = spotOf(walk, places.windows[w][1]);
+      xs[count] = (_a = spot == null ? void 0 : spot.x) != null ? _a : NaN;
+      ys[count] = (_b = spot == null ? void 0 : spot.y) != null ? _b : NaN;
+      const limit = (SIMILAR_DB * 10) ** 2 * known;
+      for (let k = count - 1; k >= Math.max(count - SIMILAR_TO, 0); k--) {
+        if (spot && !(Math.hypot(xs[k] - xs[count], ys[k] - ys[count]) <= SIMILAR_M)) {
+          continue;
+        }
+        let sum = 0;
+        for (let c = 0; c < size && sum <= limit; c++) {
+          const level = kept[own + c];
+          if (level !== UNKNOWN) {
+            const other = kept[k * size + c];
+            sum += other === UNKNOWN ? Infinity : (level - other) ** 2;
+          }
+        }
+        if (sum <= limit) {
+          return false;
+        }
+      }
+      count++;
+      return true;
+    });
+  });
+}
+function chooseWindows(walks, groupOf, max = MAX_COMPARED_PLACES) {
+  if (walks.reduce((sum, w) => sum + w.places.windows.length, 0) <= max) {
+    return void 0;
+  }
+  const groups = /* @__PURE__ */ new Map();
+  walks.forEach((walk, i) => {
+    var _a;
+    const group = groupOf(walk);
+    groups.set(group, [...(_a = groups.get(group)) != null ? _a : [], i]);
+  });
+  const different = [];
+  for (const group of groups.values()) {
+    differentWindows(group.map((i) => walks[i])).forEach((windows, i) => different[group[i]] = windows);
+  }
+  const result = walks.map(() => []);
+  for (const [i, window] of thinOut(
+    different.flatMap((windows, i2) => windows.map((w) => [i2, w])),
+    max
+  )) {
+    result[i].push(window);
+  }
+  return result;
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   MAX_COMPARED_PLACES,
   WALK_MAX_PLACES,
   WALK_PLACE_MS,
+  chooseWindows,
+  placesOf,
+  renameHead,
   thinOut,
-  walkPlaces
+  walkHead,
+  walkPlaces,
+  windowsOf
 });
 //# sourceMappingURL=walk-places.js.map

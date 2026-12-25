@@ -32,6 +32,7 @@ __export(walks_exports, {
   countReports: () => countReports,
   parseWalk: () => parseWalk,
   renameDecisions: () => renameDecisions,
+  renameList: () => renameList,
   renameWalkReceiver: () => renameWalkReceiver,
   routePoints: () => routePoints,
   walkInfo: () => walkInfo,
@@ -146,7 +147,7 @@ function countReports(samples) {
 }
 function walkInfo(walk) {
   var _a;
-  const { id, room, device, start, end, note, samples, marks, anchor } = walk;
+  const { id, room, device, start, end, note, reports, marks, anchor } = walk;
   return {
     id,
     room,
@@ -154,12 +155,15 @@ function walkInfo(walk) {
     start,
     seconds: Math.round((end - start) / 1e3),
     ...note ? { note } : {},
-    reports: countReports(Object.entries(samples)),
+    reports,
     marks: (_a = marks == null ? void 0 : marks.length) != null ? _a : 0,
     anchored: !!anchor,
     ...(anchor == null ? void 0 : anchor.height) === void 0 ? {} : { height: anchor.height }
   };
 }
+const renameList = (list, from, to) => [
+  ...new Set(list.map((id) => id === from ? to : id))
+];
 function renameDecisions(decisions, from, to) {
   let changed = false;
   for (const decision of decisions) {
@@ -179,9 +183,8 @@ function renameWalkReceiver(walk, from, to) {
   if (!walk.samples[from] && !walk.working.includes(from) && !walk.smoothed.includes(from)) {
     return decided;
   }
-  const rename = (list) => [...new Set(list.map((r) => r === from ? to : r))];
-  walk.working = rename(walk.working);
-  walk.smoothed = rename(walk.smoothed);
+  walk.working = renameList(walk.working, from, to);
+  walk.smoothed = renameList(walk.smoothed, from, to);
   if (walk.samples[from]) {
     walk.samples[to] = [...(_b = walk.samples[to]) != null ? _b : [], ...walk.samples[from]].sort((a, b) => a[0] - b[0]);
     delete walk.samples[from];
@@ -208,6 +211,7 @@ function renameWalkReceiver(walk, from, to) {
   countReports,
   parseWalk,
   renameDecisions,
+  renameList,
   renameWalkReceiver,
   routePoints,
   walkInfo,

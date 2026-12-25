@@ -28,7 +28,9 @@ __export(room_test_exports, {
   isReady: () => isReady,
   parseRoomTest: () => parseRoomTest,
   roomState: () => roomState,
-  verdictOf: () => verdictOf
+  verdictAgain: () => verdictAgain,
+  verdictOf: () => verdictOf,
+  withoutRecord: () => withoutRecord
 });
 module.exports = __toCommonJS(room_test_exports);
 var import_room_assignment = require("./room-assignment");
@@ -43,7 +45,7 @@ function parseRoomTest(raw) {
   const t = typeof raw === "object" && raw ? raw : {};
   const isText = (v) => typeof v === "string" && !!v;
   const isShare = (v) => typeof v === "number" && v >= 0 && v <= 1;
-  const { device, room, time, learned, nearest, confused, verdict, stale } = t;
+  const { device, room, time, learned, nearest, confused, verdict, record, stale } = t;
   return isText(device) && isText(room) && typeof time === "number" && isShare(learned) && isShare(nearest) ? {
     device,
     room,
@@ -52,8 +54,13 @@ function parseRoomTest(raw) {
     nearest,
     ...isText(confused) ? { confused } : {},
     verdict: verdict === "pass" || verdict === "inseparable" ? verdict : "again",
+    ...isText(record) ? { record } : {},
     ...stale === true ? { stale } : {}
   } : void 0;
+}
+function withoutRecord(test) {
+  const { device, room, time, learned, nearest, confused, verdict } = test;
+  return { device, room, time, learned, nearest, ...confused ? { confused } : {}, verdict };
 }
 const share = (part, all) => Math.round(part / all * 100) / 100;
 class TestTally {
@@ -105,6 +112,9 @@ function verdictOf(result, walks, before) {
   const again = !!before && before.verdict !== "pass" && before.confused === result.confused;
   return again && walks >= WALKS_ENOUGH ? "inseparable" : "again";
 }
+function verdictAgain(result, walks, test) {
+  return test.verdict === "inseparable" ? verdictOf(result, walks, test) : verdictOf(result, 0, void 0);
+}
 function roomState(recorded, test, outdated) {
   if (!recorded) {
     return "record";
@@ -131,6 +141,8 @@ const isReady = (states) => states.every((s) => s === "same" || s === "better") 
   isReady,
   parseRoomTest,
   roomState,
-  verdictOf
+  verdictAgain,
+  verdictOf,
+  withoutRecord
 });
 //# sourceMappingURL=room-test.js.map
