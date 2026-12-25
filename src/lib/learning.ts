@@ -66,11 +66,22 @@ import {
     TEST_COUNT_MS,
     TEST_LEAD_MS,
     TEST_TICK_MS,
-    TestTally,
+    verdictAgain,
     verdictOf,
+    withoutRecord,
     type RoomState,
     type RoomTest,
+    type TestShares,
 } from './room-test';
+import {
+    noteReport,
+    noteTick,
+    receiversChanged,
+    renameInRecord,
+    TestRun,
+    type ReceiverSpot,
+    type TestRecord,
+} from './test-record';
 import { groupMarks, sameMark } from './same-mark';
 import { thinOut, walkPlaces } from './walk-places';
 import {
@@ -217,9 +228,12 @@ type Testing = {
     /** the user goes into the room until then */
     from: number;
     until: number;
-    /** inertia of its own: the device may not use the learned rooms yet */
-    learned: LearnedRoom;
-    tally: TestTally;
+    /** raw values so far */
+    record: TestRecord;
+    /** evaluates them: the device may not use the learned rooms yet */
+    run: TestRun;
+    /** something was changed meanwhile: the first part was compared with something else */
+    mixed?: boolean;
 };
 
 /** A single measurement: reports of the receivers not older than this. At rest nodes report only every few seconds. */
@@ -256,6 +270,9 @@ export type LearningHost = {
     /** every walk has its own file */
     saveWalk(walk: Walk): void;
     deleteWalk(id: string): void;
+    /** every final test has its own file too */
+    saveTest(record: TestRecord): void;
+    deleteTest(id: string): void;
     /** on: all receivers report as fast as they can, off: as configured */
     boost(on: boolean): void;
     /** id for the name of a room; empty if there is none */
@@ -623,6 +640,11 @@ export class Learning {
     private testing: Testing | undefined;
     /** why the last test has no result, for the admin */
     private testFailed: { device: string; room: string; error: string } | undefined;
+    /** raw values of the stored tests by id */
+    private readonly records = new Map<string, TestRecord>();
+    /** evaluating the stored tests again, see calibration */
+    private recalculation: 'idle' | 'due' | 'running' | 'again' = 'idle';
+    private stopped = false;
     private storedWalks: Walk[] = [];
     /** factor of the uncertainty, see calibrate() */
     private uncertaintyScale = 1;
@@ -660,6 +682,8 @@ export class Learning {
             // nothing learned yet, so nobody switched it off either
             this.data.auto ??= true;
         }
+        // left behind if the adapter was stopped at the wrong moment
+        this.pruneRecords();
         this.rebuild();
         this.ready = true;
         // random start, so that an open admin page notices a restart
@@ -705,10 +729,22 @@ export class Learning {
         return this.storedWalks;
     }
 
+    /**
+     * Take over the raw values of the final tests, before load().
+     *
+     * @param records all readable ones
+     */
+    loadTests(records: TestRecord[]): void {
+        for (const record of records) {
+            this.records.set(record.id, record);
+        }
+    }
+
     /** The adapter stops: a walk in progress is lost, the receivers go back to their rate. */
     shutdown(): void {
         // the note of the walk stays: the next start reports it
         this.stopWalking();
+        this.stopped = true;
     }
 
     /** Learned rooms are used for the devices without a decision of their own. */
@@ -834,6 +870,9 @@ export class Learning {
             return;
         }
         this.tracker.add(device, receiver, report, smoothed);
+        if (this.testing?.device === device) {
+            noteReport(this.testing.record, receiver, { ...report, at: this.host.now() }, smoothed);
+        }
         const recording = this.recording;
         if (
             recording?.device === device &&
@@ -1006,6 +1045,12 @@ export class Learning {
             return undefined;
         }
         const { data } = this;
+        for (const test of data.tests ?? []) {
+            // what it said is missing from now on
+            if (this.recordOf(test)?.receivers.includes(id)) {
+                test.stale = true;
+            }
+        }
         const room = data.rooms.find(r => r.id === id && r.receiver);
         const used =
             !!room &&
@@ -1026,12 +1071,7 @@ export class Learning {
             this.pruneRoutes();
             this.dropTests(id);
         }
-        if (room) {
-            this.store();
-        } else {
-            this.revision++;
-            this.rebuild();
-        }
+        this.store();
         this.host.changed();
         return used ? room : undefined;
     }
@@ -1046,6 +1086,7 @@ export class Learning {
         const { rooms, points, pending, recording, session } = this.data;
         this.tracker.removeReceiver(from);
         const walked = this.renameInWalks(from, to);
+        this.renameInTests(from, to);
         if (
             !rooms.some(r => r.id === from) &&
             !points.some(p => p.signals[from]) &&
@@ -1368,6 +1409,8 @@ export class Learning {
         if (this.data.useWalks || this.data.devices?.some(d => d.on)) {
             this.rebuild();
             this.host.changed();
+        } else {
+            this.recalculateLater();
         }
     }
 
@@ -1386,12 +1429,11 @@ export class Learning {
         this.outside = undefined;
         this.pointsEnough = enough(this.groupedPoints);
         this.rooms.clear();
-        // its room may have another id now
-        this.testing?.learned.reset();
         // quality and conflicts stay as they are until they are checked again: else the colours of the rooms would
         // vanish for a while with every change, even one that does not touch the comparison
         if (this.ready) {
             this.calibrateLater();
+            this.recalculateLater();
         }
     }
 
@@ -1680,6 +1722,7 @@ export class Learning {
             this.recording = follow(this.recording);
         }
         this.followWalks(plan);
+        this.followTests(plan);
         this.store(false);
     }
 
@@ -1992,7 +2035,8 @@ export class Learning {
             },
             testing: this.testing && this.testStatus(this.testing, now),
             testFailed: this.testFailed,
-            tests: (data.tests ?? []).map(t => ({ ...t, outdated: this.isOutdated(t) })),
+            tests: (data.tests ?? []).map(t => ({ ...withoutRecord(t), outdated: this.isOutdated(t) })),
+            recalculating: this.recalculation !== 'idle',
             session: data.session,
             pending: data.pending && this.onFloor(data.pending),
             last: this.last && data.points.some(p => p.id === this.last?.id) ? this.last : undefined,
@@ -2983,15 +3027,28 @@ export class Learning {
         if (!this.all.enough) {
             return 'notLearned';
         }
-        const from = this.host.now() + TEST_LEAD_MS;
-        const testing: Testing = {
+        const start = this.host.now();
+        const from = start + TEST_LEAD_MS;
+        const floors = this.tracker.receiverIds.flatMap((r): [string, number][] => {
+            const floor = this.tracker.floor(device, r);
+            return floor === undefined ? [] : [[r, floor]];
+        });
+        const record: TestRecord = {
+            version: 1,
+            id: `t${start.toString(36)}`,
             room,
             device,
-            from,
-            until: from + TEST_COUNT_MS,
-            learned: new LearnedRoom(this.options),
-            tally: new TestTally(),
+            start,
+            receivers: [...this.tracker.receiverIds],
+            places: {},
+            smoothed: [],
+            ...(floors.length ? { floors: Object.fromEntries(floors) } : {}),
+            reports: [],
+            online: [],
+            ticks: [],
         };
+        const until = from + TEST_COUNT_MS;
+        const testing: Testing = { room, device, from, until, record, run: this.runOf(record) };
         this.testing = testing;
         this.testFailed = undefined;
         this.host.log.debug(`Test of ${room} with ${device}: started`);
@@ -3008,22 +3065,32 @@ export class Learning {
         if (this.testing !== testing) {
             return; // stopped
         }
-        const { room, device, from, until, learned, tally } = testing;
         const now = this.host.now();
-        const nearest = this.host.roomByDistance(device);
-        const found = learned.update(nearest, this.modelFor(device, this.all).match(this.tracker.signals(device)), now);
-        if (now > from) {
-            tally.add(this.belongsTo(found.room), this.belongsTo(nearest), this.belongsTo(room));
-        }
-        if (now >= until) {
+        noteTick(testing.record, now, this.host.roomByDistance(testing.device), this.tracker);
+        testing.run.step();
+        if (now >= testing.until) {
             this.finishTest(testing);
         } else {
             this.host.later(() => this.testTick(testing), TEST_TICK_MS);
         }
     }
 
-    private finishTest({ room: tested, device, tally }: Testing): void {
+    /**
+     * Evaluation of a test, while it runs or later: the same reports and the same learned rooms give the same result.
+     *
+     * @param record its raw values
+     * @returns the evaluation, nothing of it is done yet
+     */
+    private runOf(record: TestRecord): TestRun {
+        return new TestRun(record, this.tracker, this.options, {
+            match: signals => this.modelFor(record.device, this.all).match(signals),
+            roomOf: id => this.belongsTo(id),
+        });
+    }
+
+    private finishTest({ room: tested, device, record, run, mixed }: Testing): void {
         this.testing = undefined;
+        const { tally } = run;
         const { result } = tally;
         if (!result) {
             this.testFailed = { device, room: tested, error: 'learnError_notHeard' };
@@ -3035,17 +3102,131 @@ export class Learning {
         const room = this.canonical(tested);
         const same = (t: { room: string; device: string }): boolean =>
             t.device === device && this.canonical(t.room) === room;
-        const verdict = verdictOf(result, this.storedWalks.filter(same).length, this.data.tests?.find(same));
+        const verdict = verdictOf(result, this.walksOf({ room, device }), this.data.tests?.find(same));
         this.data.tests = [
             ...(this.data.tests ?? []).filter(t => !same(t)),
-            { device, room, time: this.host.now(), ...result, verdict },
+            { device, room, time: this.host.now(), ...result, verdict, record: record.id },
         ];
+        record.places = this.receiverPlaces();
+        this.records.set(record.id, record);
+        this.host.saveTest(record);
+        this.pruneRecords();
         const percent = (v: number): string => `${Math.round(v * 100)} %`;
         this.host.log.info(
             `Test of ${room} with ${device}: recognised ${percent(result.learned)} of the time, by the nearest receiver ${percent(result.nearest)}${result.confused ? `, taken for ${result.confused} most often` : ''}`,
         );
         this.store(false);
-        this.enableTested(device);
+        if (mixed) {
+            this.recalculateLater();
+        }
+        if (this.recalculation === 'idle') {
+            this.enableTested(device);
+        }
+    }
+
+    private recordOf(test: RoomTest): TestRecord | undefined {
+        return test.record === undefined ? undefined : this.records.get(test.record);
+    }
+
+    /** Only the raw values of the last test per device and room are kept. */
+    private pruneRecords(): void {
+        for (const id of [...this.records.keys()]) {
+            if (!this.data.tests?.some(t => t.record === id)) {
+                this.records.delete(id);
+                this.host.deleteTest(id);
+            }
+        }
+    }
+
+    private receiverPlaces(): { [receiver: string]: ReceiverSpot } {
+        return Object.fromEntries(
+            this.host
+                .receivers()
+                .flatMap(({ id, position, floor }): [string, ReceiverSpot][] =>
+                    position ? [[id, { x: position[0], y: position[1], ...(floor ? { floor } : {}) }]] : [],
+                ),
+        );
+    }
+
+    /** What the tests are compared with was changed: evaluate them again, once for a series of changes. */
+    private recalculateLater(): void {
+        if (this.testing) {
+            this.testing.mixed = true;
+        }
+        if (this.recalculation === 'running') {
+            this.recalculation = 'again';
+        } else if (this.recalculation === 'idle' && this.data.tests?.some(t => this.recordOf(t))) {
+            this.recalculation = 'due';
+            this.host.later(() => {
+                this.recalculate().catch(e => {
+                    this.recalculation = 'idle';
+                    this.host.log.warn(`Evaluating the tests again failed: ${e}`);
+                });
+            }, CALIBRATE_DELAY_MS);
+        }
+    }
+
+    /**
+     * Evaluate the stored tests with what is learned now, in small steps: the adapter goes on working in between. The
+     * share of the nearest receiver stays, it does not depend on what was learned.
+     */
+    private async recalculate(): Promise<void> {
+        this.recalculation = 'running';
+        // changed by rebuild() while this waits
+        const again = (): boolean => (this.recalculation as string) === 'again';
+        const results: [RoomTest, TestShares][] = [];
+        for (const test of this.data.tests ?? []) {
+            const record = this.recordOf(test);
+            if (!record || this.isOutdated(test)) {
+                continue;
+            }
+            const run = this.runOf(record);
+            do {
+                await new Promise(resolve => setImmediate(resolve));
+                if (this.stopped) {
+                    return;
+                }
+            } while (!again() && run.step());
+            const { result } = run.tally;
+            if (result) {
+                results.push([test, result]);
+            }
+        }
+        const repeat = again();
+        this.recalculation = 'idle';
+        if (repeat) {
+            this.recalculateLater();
+            return;
+        }
+        let changed = false;
+        for (const [test, { learned, confused }] of results) {
+            // tested again meanwhile
+            if (!this.data.tests?.includes(test)) {
+                continue;
+            }
+            const verdict = verdictAgain({ learned, nearest: test.nearest, confused }, this.walksOf(test), test);
+            if (learned !== test.learned || confused !== test.confused || verdict !== test.verdict) {
+                this.host.log.debug(
+                    `Test of ${test.room} with ${test.device} evaluated again: recognised ${Math.round(learned * 100)} % of the time, was ${Math.round(test.learned * 100)} %`,
+                );
+                Object.assign(test, { learned, confused, verdict });
+                changed = true;
+            }
+        }
+        if (changed) {
+            this.store(false);
+        }
+        // right after a start the receivers are not known yet
+        if (this.setup.online >= MIN_RECEIVERS) {
+            for (const device of new Set(this.data.tests?.map(t => t.device))) {
+                this.enableTested(device);
+            }
+        }
+    }
+
+    private walksOf(test: { room: string; device: string }): number {
+        const room = this.canonical(test.room);
+        return this.storedWalks.filter(w => w.device === test.device && this.canonical(w.room) === room).length;
     }
 
     /**
@@ -3071,9 +3252,12 @@ export class Learning {
      * @returns every learned room and every receiver without one; rooms that are the same count once
      */
     private roomStates(device: string, recorded = this.recordedRooms()): { room: string; state: RoomState }[] {
+        const tested = (this.data.tests ?? []).filter(t => t.device === device);
+        // right after a start only the tests know all receivers
+        const receivers = [...this.tracker.receiverIds, ...tested.flatMap(t => this.usableRecord(t)?.receivers ?? [])];
         const rooms = new Set([
             ...this.data.rooms.map(r => this.canonical(r.id)),
-            ...this.tracker.receiverIds.map(r => this.belongsTo(r)),
+            ...receivers.map(r => this.belongsTo(r)),
         ]);
         return [...rooms].map(room => {
             const test = this.data.tests?.find(t => t.device === device && this.canonical(t.room) === room);
@@ -3112,7 +3296,7 @@ export class Learning {
         });
     }
 
-    private testStatus({ room, device, from, until, tally }: Testing, now: number): object {
+    private testStatus({ room, device, from, until, run: { tally } }: Testing, now: number): object {
         const count = now >= from;
         return {
             room,
@@ -3127,13 +3311,25 @@ export class Learning {
     }
 
     /**
-     * Something was recorded since the test: every room competes with every other one. Without that recording the result
-     * is valid again.
+     * @param test a stored result
+     * @returns its raw values, undefined as well if they cannot stand for it any more
+     */
+    private usableRecord(test: RoomTest): TestRecord | undefined {
+        return test.stale ? undefined : this.recordOf(test);
+    }
+
+    /**
+     * The result is not true any more and cannot be calculated again: the receivers are not the same as in the test, or
+     * its raw values are missing and something was recorded since. Every room competes with every other one.
      *
      * @param test the result
      * @returns true if the room should be tested again
      */
     private isOutdated(test: RoomTest): boolean {
+        const record = this.usableRecord(test);
+        if (record) {
+            return !this.all.enough || receiversChanged(record, this.tracker.receiverIds, this.receiverPlaces());
+        }
         const known = new Set(this.data.rooms.map(r => r.id));
         return (
             test.stale === true ||
@@ -3143,14 +3339,16 @@ export class Learning {
     }
 
     /**
-     * A recording is deleted: tests of its room that were made with it say nothing any more.
+     * A recording is deleted: tests of its room that were made with it say nothing any more, unless they can be evaluated
+     * again.
      *
      * @param room room of the recording
      * @param recorded time of the recording
      */
     private outdateTests(room: string, recorded: number): void {
         for (const test of this.data.tests ?? []) {
-            if (test.time >= recorded && this.canonical(test.room) === this.canonical(room)) {
+            const made = test.time >= recorded && this.canonical(test.room) === this.canonical(room);
+            if (made && !this.recordOf(test)) {
                 test.stale = true;
             }
         }
@@ -3158,12 +3356,54 @@ export class Learning {
 
     private dropTests(room: string): void {
         this.data.tests = this.data.tests?.filter(t => t.room !== room);
+        this.pruneRecords();
     }
 
     private moveTests(from: string, to: string): void {
         for (const test of this.data.tests ?? []) {
             test.room = test.room === from ? to : test.room;
             test.confused = test.confused === from ? to : test.confused;
+            const record = this.recordOf(test);
+            if (record && record.room !== test.room) {
+                record.room = test.room;
+                this.host.saveTest(record);
+            }
+        }
+        if (this.testing?.record.room === from) {
+            this.testing.record.room = to;
+        }
+    }
+
+    private renameInTests(from: string, to: string): void {
+        for (const test of this.data.tests ?? []) {
+            const record = this.recordOf(test);
+            const renamed = record && renameInRecord(record, from, to);
+            if (renamed) {
+                this.host.saveTest(record);
+            }
+            if (renamed === 'both') {
+                test.stale = true;
+                this.store(false);
+            }
+        }
+        if (this.testing) {
+            renameInRecord(this.testing.record, from, to);
+        }
+    }
+
+    /**
+     * The receivers follow the walls of a corrected plan, that does not mean that they were moved.
+     *
+     * @param plan comparison of the plan before and after
+     */
+    private followTests(plan: PlanFollow): void {
+        for (const record of this.records.values()) {
+            for (const [receiver, { x, y, floor }] of Object.entries(record.places)) {
+                const moved = plan.follow([x, y], floor);
+                const place = { x: moved.point[0], y: moved.point[1] };
+                record.places[receiver] = { ...place, ...(moved.floor === undefined ? {} : { floor: moved.floor }) };
+            }
+            this.host.saveTest(record);
         }
     }
 

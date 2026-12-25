@@ -123,6 +123,8 @@ export function learningOf(
             save: () => {},
             saveWalk: () => {},
             deleteWalk: () => {},
+            saveTest: () => {},
+            deleteTest: () => {},
             boost: () => {},
             roomId: name => name,
             roomIds: () => Object.keys(receivers),

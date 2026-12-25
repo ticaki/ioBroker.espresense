@@ -45,7 +45,9 @@ export type RoomTest = TestShares & {
     /** end of the test in ms */
     time: number;
     verdict: Verdict;
-    /** a recording the test was made with is gone */
+    /** its raw values, see test-record.ts; missing: it cannot be evaluated again */
+    record?: string;
+    /** cannot be evaluated again although something changed that matters, e.g. a receiver is gone */
     stale?: boolean;
 };
 
@@ -59,7 +61,7 @@ export function parseRoomTest(raw: unknown): RoomTest | undefined {
     const t = (typeof raw === 'object' && raw ? raw : {}) as { [key in keyof RoomTest]?: unknown };
     const isText = (v: unknown): v is string => typeof v === 'string' && !!v;
     const isShare = (v: unknown): v is number => typeof v === 'number' && v >= 0 && v <= 1;
-    const { device, room, time, learned, nearest, confused, verdict, stale } = t;
+    const { device, room, time, learned, nearest, confused, verdict, record, stale } = t;
     return isText(device) && isText(room) && typeof time === 'number' && isShare(learned) && isShare(nearest)
         ? {
               device,
@@ -69,9 +71,19 @@ export function parseRoomTest(raw: unknown): RoomTest | undefined {
               nearest,
               ...(isText(confused) ? { confused } : {}),
               verdict: verdict === 'pass' || verdict === 'inseparable' ? verdict : 'again',
+              ...(isText(record) ? { record } : {}),
               ...(stale === true ? { stale } : {}),
           }
         : undefined;
+}
+
+/**
+ * @param test a stored result
+ * @returns the result as the admin gets it
+ */
+export function withoutRecord(test: RoomTest): Omit<RoomTest, 'record' | 'stale'> {
+    const { device, room, time, learned, nearest, confused, verdict } = test;
+    return { device, room, time, learned, nearest, ...(confused ? { confused } : {}), verdict };
 }
 
 const share = (part: number, all: number): number => Math.round((part / all) * 100) / 100;
@@ -136,8 +148,22 @@ export function verdictOf(result: TestShares, walks: number, before: RoomTest | 
 }
 
 /**
+ * The same after something was recorded or deleted and the test was evaluated again. That says nothing new about the
+ * room, the user was there only once: `inseparable` comes from real tests only. It goes as soon as it is not true any
+ * more, and only another real test brings it back.
+ *
+ * @param result new shares
+ * @param walks walks in this room with this device
+ * @param test the test until now
+ * @returns what it means for the room
+ */
+export function verdictAgain(result: TestShares, walks: number, test: RoomTest): Verdict {
+    return test.verdict === 'inseparable' ? verdictOf(result, walks, test) : verdictOf(result, 0, undefined);
+}
+
+/**
  * What a room needs before its device may use the learned rooms: record = nothing recorded in it, test = not tested,
- * retest = something was recorded or deleted since; otherwise compared with the nearest receiver.
+ * retest = the result is outdated and cannot be calculated again; otherwise compared with the nearest receiver.
  */
 export type RoomState = 'record' | 'test' | 'retest' | 'worse' | 'same' | 'better';
 

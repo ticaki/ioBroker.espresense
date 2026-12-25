@@ -31,6 +31,7 @@ import { Learning, parseLearnData, type LearnData, type LearnRoom, type Receiver
 import type { LearnedRoomState } from './lib/learned-room.js';
 import { parseWalk } from './lib/walks.js';
 import { nodeFloor, SignalTracker } from './lib/signal-tracker.js';
+import { parseTestRecord } from './lib/test-record.js';
 import { nodeSettings, tuningOf } from './lib/tuning.js';
 import { ENUM_ROOMS, RoomEnums, type Assignment } from './lib/room-enums.js';
 import { JsonFile, WalkFiles } from './lib/json-file.js';
@@ -47,6 +48,8 @@ const RESTART_BONUS_MS = 15_000;
 const LEARN_FILE = 'learning/points';
 /** One file per recorded walk */
 const WALK_DIR = 'learning/walks';
+/** One file per final test, the last one per device and room */
+const TEST_DIR = 'learning/tests';
 /** Icon and colour per device */
 const LOOKS_FILE = 'learning/devices';
 /** Report interval of the nodes during a walk */
@@ -107,6 +110,8 @@ export class Espresense extends utils.Adapter {
     private effectiveAreas: { [device: string]: string } = Object.create(null);
     private learnFile: JsonFile;
     private walkFiles: WalkFiles;
+    /** raw values of the final tests, one file per device and room */
+    private testFiles: WalkFiles;
     private looksFile: JsonFile;
     /** icon and colour per device */
     private looks = new DeviceLooks(looks => this.looksFile.save(looks));
@@ -175,6 +180,7 @@ export class Espresense extends utils.Adapter {
         this.roomEnums = this.createRoomEnums();
         this.learnFile = new JsonFile(this, LEARN_FILE);
         this.walkFiles = new WalkFiles(this, WALK_DIR);
+        this.testFiles = new WalkFiles(this, TEST_DIR);
         this.looksFile = new JsonFile(this, LOOKS_FILE);
         this.houseFile = new JsonFile(this, HOUSE_FILE);
         this.house = this.createHouse();
@@ -671,6 +677,8 @@ export class Espresense extends utils.Adapter {
                 save: data => this.learnFile.save(data),
                 saveWalk: walk => this.walkFiles.save(walk),
                 deleteWalk: id => this.walkFiles.remove(id),
+                saveTest: record => this.testFiles.save(record),
+                deleteTest: id => this.testFiles.remove(id),
                 boost: on => this.boostReceivers(on),
                 house: () => this.house.house,
                 houseOptions: () => this.house.options,
@@ -721,6 +729,7 @@ export class Espresense extends utils.Adapter {
         }
         const walks = await this.walkFiles.load(parseWalk);
         this.learning.loadWalks(walks);
+        this.learning.loadTests(await this.testFiles.load(parseTestRecord));
         this.learning.load(data);
         for (const room of this.learning.learnRooms) {
             if (!room.receiver) {

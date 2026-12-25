@@ -433,8 +433,16 @@ tests.integration(path.join(__dirname, '..'), {
                     // one tested room changes nothing for an existing installation
                     expect(enabled).to.equal(true);
                     expect(devices.find(d => d.device === 'phone_tim')).to.include({ on: true, by: 'all', ready: false });
-                    expect((await ctx.file()).tests).to.have.length(1);
-                    expect((await ctx.file()).devices).to.equal(undefined);
+                    const { tests: stored, devices: switched } = await ctx.file();
+                    expect(stored).to.have.length(1);
+                    expect(switched).to.equal(undefined);
+                    // its raw values, to evaluate it again
+                    expect(results[0].outdated).to.equal(false);
+                    const { file } = await ctx.harness.objects.readFile(NS, `learning/tests/${stored[0].record}.json`, null);
+                    const { ticks, reports, receivers } = JSON.parse(file.toString());
+                    expect(receivers).to.have.members(NODES);
+                    expect(ticks.length).to.be.within(59, 61);
+                    expect(reports.length / 5).to.be.within(300, 500);
                     expect(await ctx.ids('')).to.deep.equal(before);
                 });
 

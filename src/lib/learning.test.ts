@@ -5,6 +5,7 @@ import { testPlan } from './house-plan.test';
 import type { HouseOptions } from './house-source';
 import { roomId } from './panel-bridge';
 import { SignalTracker } from './signal-tracker';
+import { parseTestRecord } from './test-record';
 import { parseWalk, WALK_MAX_MS, type Walk } from './walks';
 
 /** Reception per place: receivers in kueche, flur, schlafen, wohnen; null = not heard */
@@ -30,6 +31,8 @@ class World {
     removed: string[] = [];
     /** files of the walks */
     files: Record<string, string> = {};
+    /** files of the final tests */
+    tests: Record<string, string> = {};
     boosts: boolean[] = [];
     written: string[] = [];
     byDistance = 'schlafen';
@@ -75,6 +78,8 @@ class World {
                 save: data => (this.saved = JSON.stringify(data)),
                 saveWalk: walk => (this.files[walk.id] = JSON.stringify(walk)),
                 deleteWalk: id => delete this.files[id],
+                saveTest: record => (this.tests[record.id] = JSON.stringify(record)),
+                deleteTest: id => delete this.tests[id],
                 boost: on => this.boosts.push(on),
                 roomId,
                 roomIds: () => RECEIVERS,
@@ -105,6 +110,7 @@ class World {
         );
         if (load) {
             this.learning.loadWalks(Object.values(this.files).map(f => parseWalk(JSON.parse(f))!));
+            this.learning.loadTests(Object.values(this.tests).map(f => parseTestRecord(JSON.parse(f))!));
             this.learning.load(this.saved ? parseLearnData(JSON.parse(this.saved)) : undefined);
         }
         RECEIVERS.filter(r => !this.offline.has(r)).forEach(r => this.tracker.setOnline(r, true));
@@ -112,6 +118,17 @@ class World {
 
     get data(): LearnData {
         return JSON.parse(this.saved ?? '{}');
+    }
+
+    /**
+     * let the time pass without any message
+     *
+     * @param seconds how long
+     */
+    advance(seconds: number): void {
+        this.time += seconds * 1000;
+        RECEIVERS.filter(r => !this.offline.has(r)).forEach(r => this.tracker.seen(r));
+        this.runTimers();
     }
 
     /**
@@ -136,12 +153,16 @@ class World {
                 }
             });
             this.room(device); // evaluated all the time, like in the adapter
-            for (const timer of this.timers.splice(0)) {
-                if (timer.at <= this.time) {
-                    timer.run();
-                } else {
-                    this.timers.push(timer);
-                }
+            this.runTimers();
+        }
+    }
+
+    private runTimers(): void {
+        for (const timer of this.timers.splice(0)) {
+            if (timer.at <= this.time) {
+                timer.run();
+            } else {
+                this.timers.push(timer);
             }
         }
     }
@@ -1611,11 +1632,12 @@ describe('walks: learning without a floor plan', () => {
 });
 
 describe('final test', () => {
-    const walk = (w: World, room: string, device = 'phone'): void => {
+    const walkIn = (w: World, room: string, place: string, device = 'phone'): void => {
         expect(w.send('walkStart', { room, device })).to.not.have.property('error');
-        w.stay(room, 40, 0, device);
+        w.stay(place, 40, 0, device);
         expect(w.send('walkStop')).to.not.have.property('error');
     };
+    const walk = (w: World, room: string, device = 'phone'): void => walkIn(w, room, room, device);
     /** walks in three rooms, nothing is switched on */
     const world = (): World => {
         const w = new World();
@@ -1704,10 +1726,15 @@ describe('final test', () => {
         expect(test(w, 'kueche').tests[0].verdict).to.equal('pass');
     });
 
-    it('new recordings make the results outdated, without them they are valid again', () => {
+    it('results without raw values: outdated by new recordings, without them valid again', () => {
         const w = world();
         test(w, 'kueche');
-        const outdated = (): boolean[] => w.send('learnGet').tests.map((t: any) => t.outdated);
+        const outdated = (): boolean[] => {
+            // as if the files were lost
+            w.tests = {};
+            w.restart();
+            return w.send('learnGet').tests.map((t: any) => t.outdated);
+        };
         expect(test(w, 'flur').tests.map((t: any) => t.room)).to.deep.equal(['kueche', 'flur']);
         expect(outdated()).to.deep.equal([false, false]);
         walk(w, 'schlafen');
@@ -1721,7 +1748,6 @@ describe('final test', () => {
         // the test was made with this one
         w.send('walkDelete', { id: w.learning.walks.find(x => x.room === 'flur')!.id });
         expect(outdated()).to.deep.equal([false, true]);
-        w.restart();
         expect(outdated()).to.deep.equal([false, true]);
     });
 
@@ -1784,6 +1810,17 @@ describe('final test', () => {
         expect(w.data.tests).to.deep.equal([]);
     });
 
+    // the pause before the later evaluation, then everything that is due
+    const settle = async (w: World): Promise<void> => {
+        const learning = w.learning as any;
+        w.advance(11);
+        while (learning.recalculation === 'running' || learning.recalculation === 'again') {
+            await new Promise(resolve => setImmediate(resolve));
+            w.advance(11);
+        }
+    };
+    const result = (w: World, room: string): any =>
+        w.send('learnGet').tests.find((t: any) => t.room === room && t.device === 'phone');
     // state of the device as the admin gets it
     const use = (w: World, device = 'phone'): any =>
         w.send('learnGet', { device }).devices.find((d: any) => d.device === device);
@@ -1807,7 +1844,7 @@ describe('final test', () => {
         return w;
     };
 
-    it('switched on by itself for the tested device, once every room with a receiver was tested', () => {
+    it('switched on by itself for the tested device, once every room with a receiver was tested', async () => {
         const w = world();
         w.byDistance = 'flur';
         test(w, 'kueche');
@@ -1819,8 +1856,10 @@ describe('final test', () => {
         expect(states(use(w))).to.deep.equal(['kueche better', 'flur same', 'schlafen better', 'wohnen record']);
         w.send('learnRoomSave', { id: 'wohnen', name: 'wohnen' });
         walk(w, 'wohnen');
-        expect(states(use(w))).to.deep.equal(['kueche retest', 'flur retest', 'schlafen retest', 'wohnen test']);
+        // evaluated again by itself, only the new room has to be tested
+        expect(states(use(w))).to.deep.equal(['kueche better', 'flur same', 'schlafen better', 'wohnen test']);
         testAll(w);
+        await settle(w);
         expect(use(w)).to.include({ on: true, ready: true, offer: false, by: 'test' });
         // points and walks together, although the switches for all devices are off
         expect(w.send('learnGet')).to.include({ enabled: false, useWalks: false });
@@ -1925,6 +1964,267 @@ describe('final test', () => {
                 );
             }
         }
+    });
+
+    describe('evaluated again with what was learned later', () => {
+        // a test with many changes, so that the result is neither 0 nor 1
+        const mixedTest = (w: World, room: string, seed: number): void => {
+            expect(w.send('testStart', { room })).to.not.have.property('error');
+            const places = ['kueche', 'flur', 'bad', 'schlafen', 'kueche2', 'flur2'];
+            for (let t = 0, i = seed; t < 122; i = (i * 7 + 3) % 101) {
+                const seconds = Math.min(3 + (i % 17), 122 - t);
+                w.byDistance = RECEIVERS[i % 4];
+                w.stay(places[i % places.length], seconds, (i % 5) - 2);
+                t += seconds;
+            }
+        };
+
+        it('with the same learned rooms exactly the result of the test itself', async () => {
+            const shares = new Set<number>();
+            for (let seed = 1; seed <= 12; seed++) {
+                const w = world();
+                // the adapter knows the device already, or it does not
+                if (seed % 2) {
+                    w.send('learnGet', { device: 'phone' });
+                    w.stay('flur', 50);
+                }
+                if (seed % 3 === 0) {
+                    w.limits.wohnen = -84;
+                }
+                mixedTest(w, 'kueche', seed);
+                const { recalculating, tests } = w.send('learnGet');
+                expect(recalculating).to.equal(false);
+                shares.add(tests[0].learned);
+                const [stored] = w.data.tests!;
+                // something else is there now, to see that it was calculated
+                w.saved = JSON.stringify({ ...w.data, tests: [{ ...stored, learned: 0.01, confused: 'x' }] });
+                w.restart();
+                expect(result(w, 'kueche').learned).to.equal(0.01);
+                await settle(w);
+                expect(w.send('learnGet').tests, `seed ${seed}`).to.deep.equal(tests);
+                expect(w.data.tests![0]).to.deep.equal(stored);
+            }
+            expect([...shares].filter(s => s > 0 && s < 1).length).to.be.greaterThan(5);
+        });
+
+        it('the same smoothing and inertia as in operation', () => {
+            for (let seed = 1; seed <= 6; seed++) {
+                const w = world();
+                w.send('learnDeviceEnable', { device: 'phone', enabled: true });
+                w.stay('flur', 40);
+                const start = w.time;
+                const inOperation: string[] = [];
+                const { stay } = w;
+                // looked at as often as in the test
+                w.room = (): undefined => undefined;
+                w.stay = (place, seconds, shift, device): void => {
+                    for (let i = 0; i < seconds; i++) {
+                        stay.call(w, place, 1, shift, device);
+                        const ms = w.time - start;
+                        if (ms % 2000 === 0) {
+                            const { room } = w.learning.decide('phone', w.byDistance)!;
+                            if (ms > 60_000 && ms <= 120_000) {
+                                inOperation.push(room);
+                            }
+                        }
+                    }
+                };
+                mixedTest(w, 'kueche', seed);
+                expect(inOperation).to.have.length(30);
+                const share = inOperation.filter(r => r === 'kueche').length / 30;
+                expect(result(w, 'kueche').learned, `seed ${seed}`).to.be.closeTo(share, 0.006);
+            }
+        });
+
+        it('a new walk changes all results without another test, the nearest receiver stays', async () => {
+            const w = new World();
+            for (const room of ['kueche', 'flur', 'bad']) {
+                w.send('learnRoomSave', { name: room, id: RECEIVERS.includes(room) ? room : undefined });
+            }
+            walk(w, 'kueche');
+            walk(w, 'flur');
+            // the user was somewhere else
+            walkIn(w, 'bad', 'schlafen');
+            w.byDistance = 'flur';
+            test(w, 'bad');
+            test(w, 'kueche');
+            expect(result(w, 'bad')).to.include({ learned: 0, nearest: 0, verdict: 'again', outdated: false });
+            const { time } = result(w, 'bad');
+            walk(w, 'bad');
+            expect(w.send('learnGet').recalculating).to.equal(true);
+            expect(result(w, 'bad').outdated).to.equal(false);
+            await settle(w);
+            expect(w.send('learnGet').recalculating).to.equal(false);
+            expect(result(w, 'bad')).to.deep.equal({
+                device: 'phone',
+                room: 'bad',
+                time,
+                learned: 1,
+                nearest: 0,
+                verdict: 'pass',
+                outdated: false,
+            });
+            // and back
+            w.send('walkDelete', { id: w.learning.walks.at(-1)!.id });
+            await settle(w);
+            expect(result(w, 'bad')).to.include({ learned: 0, verdict: 'again', outdated: false });
+            // the room in which the device is now does not matter
+            expect(result(w, 'kueche')).to.include({ learned: 1, outdated: false });
+        });
+
+        it('switched on by itself when the last room gets good enough, never off', async () => {
+            const w = complete();
+            w.byDistance = 'flur';
+            test(w, 'kueche');
+            test(w, 'flur');
+            test(w, 'schlafen');
+            // as if the living room was recorded at the wrong place
+            const wrong = w.learning.walks.find(x => x.room === 'wohnen')!.id;
+            w.send('walkDelete', { id: wrong });
+            walkIn(w, 'wohnen', 'bad');
+            await settle(w);
+            w.byDistance = 'wohnen';
+            // the sofa sounds a little like the kitchen
+            test(w, 'wohnen', 'kueche2');
+            expect(use(w)).to.include({ on: false, ready: false });
+            expect(use(w).rooms.find((r: any) => r.room === 'wohnen').state).to.equal('worse');
+            walkIn(w, 'wohnen', 'kueche2');
+            await settle(w);
+            expect(use(w).rooms.find((r: any) => r.room === 'wohnen').state).to.equal('same');
+            expect(use(w)).to.include({ on: true, by: 'test' });
+            // worse again: stays on
+            const walks = w.learning.walks.filter(x => x.room === 'wohnen');
+            w.send('walkDelete', { id: walks[walks.length - 1].id });
+            await settle(w);
+            expect(use(w)).to.include({ on: true, by: 'test', ready: false });
+            // by hand off: stays off
+            w.send('learnDeviceEnable', { device: 'phone', enabled: false });
+            walkIn(w, 'wohnen', 'kueche2');
+            await settle(w);
+            expect(use(w)).to.include({ on: false, by: 'user', offer: true });
+        });
+
+        it('not switched on right after a start, before the receivers are known', async () => {
+            const w = complete();
+            testAll(w);
+            const { devices: _, ...before } = w.data;
+            w.saved = JSON.stringify(before);
+            w.offline = new Set(RECEIVERS);
+            w.restart();
+            await settle(w);
+            expect(use(w)).to.include({ on: false, offer: true });
+        });
+
+        it('inseparable comes from real tests only and goes when it is not true any more', async () => {
+            const w = world();
+            const verdict = (): string => result(w, 'kueche').verdict;
+            test(w, 'kueche', 'flur');
+            walk(w, 'kueche');
+            walk(w, 'kueche');
+            // three walks and always the same mistake, but the user was there only once
+            for (let i = 0; i < 3; i++) {
+                walk(w, 'schlafen');
+                await settle(w);
+                expect(verdict()).to.equal('again');
+            }
+            test(w, 'kueche', 'flur');
+            expect(verdict()).to.equal('inseparable');
+            walk(w, 'schlafen');
+            await settle(w);
+            expect(verdict()).to.equal('inseparable');
+            // the hallway is learned as kitchen: right by now
+            walkIn(w, 'kueche', 'flur');
+            const flur = w.learning.walks.find(x => x.room === 'flur')!.id;
+            w.send('walkDelete', { id: flur });
+            await settle(w);
+            expect(verdict()).to.equal('pass');
+            walk(w, 'flur');
+            w.send('walkDelete', { id: w.learning.walks.filter(x => x.room === 'kueche').at(-1)!.id });
+            await settle(w);
+            expect(result(w, 'kueche')).to.include({ learned: 0, confused: 'flur', verdict: 'again' });
+        });
+
+        it('outdated: a receiver was added, moved or removed; not renamed or in a corrected plan', async () => {
+            const w = world();
+            w.positions = { kueche: [1, 1], flur: [5, 5] };
+            test(w, 'kueche');
+            const outdated = (): boolean => result(w, 'kueche').outdated;
+            const state = (): string => use(w).rooms.find((r: any) => r.room === 'kueche').state;
+            expect(outdated()).to.equal(false);
+            // added
+            w.tracker.setOnline('keller', true);
+            expect(outdated()).to.equal(true);
+            expect(state()).to.equal('retest');
+            w.tracker.removeReceiver('keller');
+            expect(outdated()).to.equal(false);
+            // a correction in the plan, a place entered only now, a real move and back
+            w.positions.kueche = [1.5, 1];
+            w.positions.wohnen = [9, 9];
+            expect(outdated()).to.equal(false);
+            w.positions.kueche = [2.5, 1];
+            expect(outdated()).to.equal(true);
+            w.positions.kueche = [1, 1];
+            expect(outdated()).to.equal(false);
+            // the plan was corrected by 3 m, the receivers follow
+            w.learning.followPlan({
+                follow: ([x, y]: [number, number], floor?: string) => ({ point: [x + 3, y], floor }),
+            } as any);
+            w.positions = { kueche: [4, 1], flur: [8, 5], wohnen: [12, 9] };
+            expect(outdated()).to.equal(false);
+            // renamed with its recordings
+            w.learning.renameReceiver('schlafen', 'eltern');
+            await settle(w);
+            expect(result(w, 'kueche')).to.include({ learned: 1, outdated: false });
+            expect(JSON.parse(Object.values(w.tests)[0]).receivers)
+                .to.include('eltern')
+                .and.not.include('schlafen');
+            w.restart();
+            w.tracker.removeReceiver('schlafen');
+            expect(outdated()).to.equal(false);
+            w.learning.receiverRemoved('flur');
+            expect(outdated()).to.equal(true);
+            w.restart();
+            expect(outdated()).to.equal(true);
+        });
+
+        it('only the raw values of the last test are kept, and never used for learning', () => {
+            const w = world();
+            const places = w.send('learnGet').walkPlaces;
+            const walks = w.learning.walks.length;
+            test(w, 'kueche');
+            test(w, 'flur');
+            const first = Object.keys(w.tests);
+            expect(first).to.have.length(2);
+            test(w, 'kueche');
+            expect(Object.keys(w.tests)).to.have.length(2).and.not.include(first[0]);
+            expect(w.learning.walks).to.have.length(walks);
+            expect(w.send('learnGet').walkPlaces).to.equal(places);
+            // stopped: nothing is stored
+            w.send('testStart', { room: 'kueche' });
+            w.stay('kueche', 70);
+            w.send('testStop');
+            expect(Object.keys(w.tests)).to.have.length(2);
+            // left behind by a crash
+            w.tests.tx = w.tests[first[1]].replace(first[1], 'tx');
+            w.restart();
+            expect(Object.keys(w.tests)).to.have.length(2).and.not.include('tx');
+            w.send('learnRoomDelete', { id: 'flur' });
+            expect(Object.keys(w.tests)).to.have.length(1);
+            w.send('learnReset');
+            expect(w.tests).to.deep.equal({});
+        });
+
+        it('something learned is deleted while a test runs: evaluated again at its end', async () => {
+            const w = world();
+            walk(w, 'kueche');
+            w.send('testStart', { room: 'kueche' });
+            w.stay('kueche', 80);
+            w.send('walkDelete', { id: w.learning.walks[0].id });
+            w.stay('kueche', 42);
+            expect(w.send('learnGet').recalculating).to.equal(true);
+            await settle(w);
+            expect(result(w, 'kueche')).to.include({ learned: 1, outdated: false });
+        });
     });
 
     it('receivers in the same ioBroker room are the same room', () => {
