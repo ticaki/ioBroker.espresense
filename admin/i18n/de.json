@@ -801,10 +801,9 @@
     "prInsideText": "Wird ein Gerät so lange drinnen empfangen, ist es nicht gegangen. Direkt am Eingang gilt das Doppelte, ab dem Schließen der Tür.",
     "prSeconds": "Sekunden",
     "prNotHome": "Nicht zu Hause",
-    "prNotHomeTitle": "Nicht zu Hause (freiwillig)",
+    "prNotHomeTitle": "Nicht zu Hause (für die Anwesenheit empfohlen)",
     "prNotHomeText": "Gilt nur für die Abwesenheit, nicht für die Raumerkennung. Geh mit dem Gerät dorthin, wo es von drinnen noch empfangen wird: vor die Tür, in die Einfahrt, in den Garten. So hält der Adapter es beim Weggehen nicht für „wieder drinnen“, nur weil ein Empfänger es durchs Fenster hört.",
-    "prNotHomeLink": "Nimm auf, wie das Gerät draußen vor der Tür empfangen wird. Dann hält der Adapter es beim Weggehen nicht für „wieder drinnen“. Das machst du im Reiter „Einrichtung“ bei „Räume einlernen“, ganz unten.",
-    "prNotHomeDone": "Aufgenommen sind schon {time} min.",
+    "prNotHomeDone": "Aufgenommen: {time} min",
     "prNotHomeHint": "Geh draußen langsam dort umher, wo das Gerät von drinnen noch empfangen wird. Bleib auch eine Weile vor der Tür stehen. Geh erst wieder hinein, wenn die Aufnahme zu Ende ist.",
     "prNotHomeSoon": "Gleich geht es los. Geh nach draußen.",
     "prNotHomeStored": "Der Adapter weiß jetzt, wie das Gerät draußen empfangen wird.",
@@ -831,5 +830,6 @@
     "prLeaving": "War am Eingang und wird nicht mehr empfangen. Gilt gleich als abwesend.",
     "prArrives": "Zu Hause ist es erst wieder, wenn es durch einen Eingang kommt.",
     "prByHand": "Von Hand gesetzt.",
-    "prSaveFirst": "Speichere den Eingang. Dann steht hier, wer zu Hause ist."
+    "prSaveFirst": "Speichere den Eingang. Dann steht hier, wer zu Hause ist.",
+    "prNotHomeAdvice": "Nimm noch auf, wie das Gerät draußen vor der Tür empfangen wird. Sonst bleibt es oft „zu Hause“, wenn du dich nach dem Hinausgehen noch in der Nähe aufhältst."
 }

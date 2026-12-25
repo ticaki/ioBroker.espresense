@@ -191,6 +191,40 @@ export default function PresencePage(props: { model: PresenceModel }): React.JSX
                 </Button>
             </Section>
 
+            {hasEntrance(saved) && m.outside !== undefined && (
+                <Section
+                    title={t('prNotHome')}
+                    testId="presence-not-home"
+                >
+                    {m.outside > 0 ? (
+                        <Typography
+                            variant="body2"
+                            color="text.secondary"
+                        >
+                            {t('prNotHomeDone', { time: minutes(m.outside) })}
+                        </Typography>
+                    ) : (
+                        <Alert
+                            severity="warning"
+                            data-testid="presence-not-home-missing"
+                        >
+                            {t('prNotHomeAdvice')}
+                            {m.openSetup && (
+                                <Box>
+                                    <Button
+                                        color="inherit"
+                                        sx={{ minHeight: 44, textTransform: 'none', px: 0, fontWeight: 700 }}
+                                        onClick={m.openSetup}
+                                        data-testid="presence-to-setup"
+                                    >
+                                        {t('prToRooms')}
+                                    </Button>
+                                </Box>
+                            )}
+                        </Alert>
+                    )}
+                </Section>
+            )}
             {inUse && (
                 <>
                     <Section
@@ -228,27 +262,6 @@ export default function PresencePage(props: { model: PresenceModel }): React.JSX
                             />
                             <Typography>{t('prSeconds')}</Typography>
                         </Box>
-                    </Section>
-                    <Section
-                        title={t('prNotHome')}
-                        testId="presence-not-home"
-                    >
-                        <Typography>
-                            {t('prNotHomeLink')}
-                            {m.outside.walks > 0 &&
-                                ` ${t('prNotHomeDone', {
-                                    time: minutes(m.outside.seconds),
-                                })}`}
-                        </Typography>
-                        {m.openSetup && hasEntrance(saved) && (
-                            <Button
-                                sx={{ minHeight: 44, textTransform: 'none', px: 0 }}
-                                onClick={m.openSetup}
-                                data-testid="presence-to-setup"
-                            >
-                                {t('prToRooms')}
-                            </Button>
-                        )}
                     </Section>
                 </>
             )}

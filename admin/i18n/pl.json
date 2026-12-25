@@ -801,10 +801,9 @@
     "prInsideText": "Jeśli urządzenie jest tak długo odbierane w środku, to nie wyszło. Przy samym wejściu liczy się dwa razy tyle, od zamknięcia drzwi.",
     "prSeconds": "sekund",
     "prNotHome": "Poza domem",
-    "prNotHomeTitle": "Poza domem (opcjonalnie)",
+    "prNotHomeTitle": "Poza domem (zalecane dla obecności)",
     "prNotHomeText": "Dotyczy tylko nieobecności, nie rozpoznawania pomieszczeń. Idź z urządzeniem tam, gdzie ze środka jest jeszcze odbierane: przed drzwi, na podjazd, do ogrodu. Dzięki temu przy wychodzeniu adapter nie uzna, że jest „znowu w środku”, tylko dlatego, że odbiornik słyszy je przez okno.",
-    "prNotHomeLink": "Nagraj, jak urządzenie jest odbierane na zewnątrz, przed drzwiami. Wtedy przy wychodzeniu adapter nie uzna, że jest „znowu w środku”. Zrobisz to w zakładce „Konfiguracja krok po kroku”, w „Nauka pomieszczeń”, na samym dole.",
-    "prNotHomeDone": "Nagrano już {time} min.",
+    "prNotHomeDone": "Nagrano: {time} min",
     "prNotHomeHint": "Chodź powoli na zewnątrz tam, gdzie urządzenie jest jeszcze odbierane ze środka. Postój też chwilę przed drzwiami. Wejdź z powrotem dopiero po zakończeniu nagrania.",
     "prNotHomeSoon": "Zaraz się zacznie. Wyjdź na zewnątrz.",
     "prNotHomeStored": "Adapter wie teraz, jak urządzenie jest odbierane na zewnątrz.",
@@ -831,5 +830,6 @@
     "prLeaving": "Było przy wejściu i nie jest już odbierane. Zaraz będzie uznane za nieobecne.",
     "prArrives": "Będzie znowu w domu dopiero, gdy przyjdzie przez wejście.",
     "prByHand": "Ustawione ręcznie.",
-    "prSaveFirst": "Zapisz wejście. Wtedy zobaczysz tutaj, kto jest w domu."
+    "prSaveFirst": "Zapisz wejście. Wtedy zobaczysz tutaj, kto jest w domu.",
+    "prNotHomeAdvice": "Nagraj jeszcze, jak urządzenie jest odbierane na zewnątrz, przed drzwiami. Inaczej często pozostaje „w domu”, gdy po wyjściu jesteś jeszcze w pobliżu."
 }

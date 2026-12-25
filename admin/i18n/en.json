@@ -801,10 +801,9 @@
     "prInsideText": "If a device is received inside for this long, it has not left. Right at the entrance twice that applies, from the moment the door is closed.",
     "prSeconds": "seconds",
     "prNotHome": "Not at home",
-    "prNotHomeTitle": "Not at home (optional)",
+    "prNotHomeTitle": "Not at home (recommended for presence)",
     "prNotHomeText": "Only for being away, not for recognising rooms. Go with the device where it is still received from inside: in front of the door, onto the driveway, into the garden. Then the adapter does not take it for “back inside” when you leave, only because a receiver hears it through the window.",
-    "prNotHomeLink": "Record how the device is received outside the door. Then the adapter does not take it for “back inside” when you leave. You do that on the “Setup” tab under “Teach rooms”, at the very bottom.",
-    "prNotHomeDone": "{time} min are already recorded.",
+    "prNotHomeDone": "Recorded: {time} min",
     "prNotHomeHint": "Walk around slowly outside where the device is still received from inside. Also stand in front of the door for a while. Go back in only when the recording is over.",
     "prNotHomeSoon": "It starts in a moment. Go outside.",
     "prNotHomeStored": "The adapter now knows how the device is received outside.",
@@ -831,5 +830,6 @@
     "prLeaving": "Was at an entrance and is no longer received. Counts as away in a moment.",
     "prArrives": "It is at home again only when it comes in through an entrance.",
     "prByHand": "Set by hand.",
-    "prSaveFirst": "Save the entrance. Then you see here who is at home."
+    "prSaveFirst": "Save the entrance. Then you see here who is at home.",
+    "prNotHomeAdvice": "Also record how the device is received outside the door. Otherwise it often stays “at home” if you are still nearby after going out."
 }

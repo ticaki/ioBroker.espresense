@@ -81,7 +81,6 @@ export default class Presence extends PlanBase {
     private get model(): PresenceModel {
         const { learn } = this.state;
         const { openTab } = this;
-        const outside = learn?.notHome ?? [];
         return {
             t: this.tr,
             lang: this.language,
@@ -97,7 +96,7 @@ export default class Presence extends PlanBase {
             })),
             look: this.look,
             rooms: learn && exitRooms(learn, this.receiverName, this.computedRooms),
-            outside: { walks: outside.length, seconds: outside.reduce((sum, w) => sum + w.seconds, 0) },
+            outside: learn?.notHome.reduce((sum, w) => sum + w.seconds, 0),
             whereIs: this.whereIs,
             ask: () => ask<HomeInfo>(this.socket, this.ns, 'presenceGet'),
             button: this.button,

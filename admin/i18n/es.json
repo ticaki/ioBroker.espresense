@@ -801,10 +801,9 @@
     "prInsideText": "Si un dispositivo se recibe dentro durante este tiempo, no se ha ido. Junto a la entrada vale el doble, desde que se cierra la puerta.",
     "prSeconds": "segundos",
     "prNotHome": "Fuera de casa",
-    "prNotHomeTitle": "Fuera de casa (opcional)",
+    "prNotHomeTitle": "Fuera de casa (recomendado para la presencia)",
     "prNotHomeText": "Solo vale para la ausencia, no para reconocer las habitaciones. Ve con el dispositivo adonde todavía se recibe desde dentro: delante de la puerta, al acceso, al jardín. Así, al irte, el adaptador no lo toma por «de nuevo dentro» solo porque un receptor lo oye por la ventana.",
-    "prNotHomeLink": "Graba cómo se recibe el dispositivo fuera, delante de la puerta. Así el adaptador no lo toma por «de nuevo dentro» al irte. Se hace en la pestaña «Puesta en marcha», en «Aprender las habitaciones», abajo del todo.",
-    "prNotHomeDone": "Ya hay {time} min grabados.",
+    "prNotHomeDone": "Grabado: {time} min",
     "prNotHomeHint": "Camina despacio fuera, por donde el dispositivo todavía se recibe desde dentro. Quédate también un rato delante de la puerta. No vuelvas a entrar hasta que termine la grabación.",
     "prNotHomeSoon": "Empieza enseguida. Sal afuera.",
     "prNotHomeStored": "El adaptador ya sabe cómo se recibe el dispositivo fuera.",
@@ -831,5 +830,6 @@
     "prLeaving": "Ha estado en una entrada y ya no se recibe. Enseguida cuenta como fuera.",
     "prArrives": "Solo vuelve a estar en casa cuando llega por una entrada.",
     "prByHand": "Fijado a mano.",
-    "prSaveFirst": "Guarda la entrada. Después verás aquí quién está en casa."
+    "prSaveFirst": "Guarda la entrada. Después verás aquí quién está en casa.",
+    "prNotHomeAdvice": "Graba también cómo se recibe el dispositivo fuera, delante de la puerta. Si no, a menudo sigue «en casa» cuando te quedas cerca después de salir."
 }

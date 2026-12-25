@@ -801,10 +801,9 @@
     "prInsideText": "Si un appareil est capté à l’intérieur aussi longtemps, il n’est pas parti. Juste à l’entrée, c’est le double, à partir de la fermeture de la porte.",
     "prSeconds": "secondes",
     "prNotHome": "Pas à la maison",
-    "prNotHomeTitle": "Pas à la maison (facultatif)",
+    "prNotHomeTitle": "Pas à la maison (recommandé pour la présence)",
     "prNotHomeText": "Vaut seulement pour l’absence, pas pour la reconnaissance des pièces. Allez avec l’appareil là où il est encore capté depuis l’intérieur : devant la porte, dans l’allée, au jardin. Ainsi, quand vous partez, l’adaptateur ne le croit pas « de nouveau à l’intérieur » juste parce qu’un récepteur l’entend par la fenêtre.",
-    "prNotHomeLink": "Enregistrez comment l’appareil est capté dehors, devant la porte. L’adaptateur ne le croit alors pas « de nouveau à l’intérieur » quand vous partez. Cela se fait dans l’onglet « Mise en route », sous « Apprendre les pièces », tout en bas.",
-    "prNotHomeDone": "{time} min sont déjà enregistrées.",
+    "prNotHomeDone": "Enregistré : {time} min",
     "prNotHomeHint": "Marchez lentement dehors, là où l’appareil est encore capté depuis l’intérieur. Restez aussi un moment devant la porte. Ne rentrez que lorsque l’enregistrement est terminé.",
     "prNotHomeSoon": "Cela commence bientôt. Allez dehors.",
     "prNotHomeStored": "L’adaptateur sait maintenant comment l’appareil est capté dehors.",
@@ -831,5 +830,6 @@
     "prLeaving": "Était près d’une entrée et n’est plus capté. Compte bientôt comme absent.",
     "prArrives": "Il n’est de nouveau à la maison que lorsqu’il arrive par une entrée.",
     "prByHand": "Réglé à la main.",
-    "prSaveFirst": "Enregistrez l’entrée. Vous verrez alors ici qui est à la maison."
+    "prSaveFirst": "Enregistrez l’entrée. Vous verrez alors ici qui est à la maison.",
+    "prNotHomeAdvice": "Enregistrez aussi comment l’appareil est capté dehors, devant la porte. Sinon, il reste souvent « à la maison » si vous restez à proximité après être sorti."
 }

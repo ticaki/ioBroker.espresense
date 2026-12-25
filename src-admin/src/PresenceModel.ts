@@ -20,8 +20,8 @@ export interface PresenceModel {
     look: (key: string) => Look;
     /** undefined = the adapter did not answer yet */
     rooms?: ExitRoom[];
-    /** walks outside: number and seconds */
-    outside: { walks: number; seconds: number };
+    /** seconds recorded outside; undefined = the adapter did not answer yet */
+    outside?: number;
     /** room a device is shown in */
     whereIs: (key: string) => string | undefined;
     ask: () => Promise<HomeInfo>;
