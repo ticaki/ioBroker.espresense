@@ -190,6 +190,8 @@
     "presenceLeaveTimeout": 15,
     "presenceDoorWindow": 120,
     "presenceFallback": 10,
+    "entrances": [],
+    "homeStates": [],
     "nodeTuning": "balanced",
     "nodeSkipMs": 3000,
     "nodeRssiWindowMs": 8000,

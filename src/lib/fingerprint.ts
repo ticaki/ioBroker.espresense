@@ -203,6 +203,8 @@ export class FingerprintModel {
     private readonly references: Reference[] = [];
     /** enough points and rooms */
     readonly usable: boolean;
+    /** rooms that can be the result */
+    readonly rooms: ReadonlySet<string>;
     /** factor of the uncertainty, found by leaving out each learned point once (see Learning) */
     uncertaintyScale = 1;
 
@@ -258,6 +260,7 @@ export class FingerprintModel {
                 parts: [[p, 1]],
             }));
         this.references.push(...single, ...places.map(p => this.fromPlace(p)));
+        this.rooms = new Set(this.references.map(r => r.room));
         // the places of a walk lie close together already
         const apart = single.filter(r => !r.dense);
         for (let i = 0; i < apart.length; i++) {

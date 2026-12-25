@@ -232,6 +232,10 @@ function learnSuite(suite, name, options, defineTests) {
                     ...options.native,
                 },
             });
+            // the harness turns arrays inside of arrays into objects
+            const instance = await ctx.harness.objects.getObjectAsync(`system.adapter.${NS}`);
+            Object.assign(instance.native, options.native);
+            await ctx.harness.objects.setObjectAsync(`system.adapter.${NS}`, instance);
             await ctx.harness.startAdapterAndWait();
         });
         after(async () => {
@@ -814,6 +818,161 @@ tests.integration(path.join(__dirname, '..'), {
                 it('the rooms themselves were never changed', async () => {
                     const obj = await ctx.harness.objects.getObjectAsync('enum.rooms.hall');
                     expect(obj.common.members).to.deep.equal([`${NS}.rooms.flur`]);
+                });
+            },
+        );
+
+        const DOOR = '0_userdata.0.espresense_door';
+        const OWN = '0_userdata.0.espresense_phone_home';
+        const set = (ctx, id, val) => ctx.harness.states.setStateAsync(id, { val, ack: true });
+        /** no history of an earlier run */
+        const strangers = async ctx => {
+            for (const file of ['presence/home.json', 'presence/home.bak.json']) {
+                await ctx.harness.objects.unlinkAsync(NS, file).catch(() => {});
+            }
+            for (const id of ['home', 'presenceEvent', 'room', 'roomId', 'roomName']) {
+                await Promise.resolve(ctx.harness.states.delState(`${NS}.devices.phone_tim.${id}`)).catch(() => {});
+                await ctx.harness.objects.delObjectAsync(`${NS}.devices.phone_tim.${id}`).catch(() => {});
+            }
+            for (const id of [DOOR, OWN]) {
+                const common = { name: id, type: 'boolean', role: 'state', read: true, write: true };
+                await ctx.harness.objects.setObjectAsync(id, { type: 'state', common, native: {} });
+            }
+            await set(ctx, DOOR, false);
+            await set(ctx, OWN, true);
+        };
+        const device = (ctx, id) => ctx.state(`devices.phone_tim.${id}`);
+        const presence = ctx => ctx.logs().filter(l => l.startsWith('info: ') && l.includes('Presence phone_tim'));
+
+        learnSuite(
+            suite,
+            'presence: leaving and coming home through a door with a sensor',
+            {
+                data: stored(true),
+                native: {
+                    // ignored as soon as there are entrances
+                    entryRoom: 'kueche',
+                    entrances: [{ name: 'Haustür', rooms: ['flur'], sensors: [DOOR] }],
+                    homeStates: [{ device: 'phone:tim', state: OWN, away: 'take', present: 'off' }],
+                },
+                prepare: strangers,
+            },
+            ctx => {
+                it('silent inside: stays at home in its room', async function () {
+                    this.timeout(120000);
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'kueche', 'kitchen');
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    ctx.place = undefined;
+                    await sleep(45000);
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    expect(await device(ctx, 'room')).to.equal('kueche');
+                    expect(await device(ctx, 'roomName')).to.equal('kueche');
+                    expect(await ctx.state('rooms.kueche.occupancy')).to.equal(1);
+                    expect(presence(ctx)).to.deep.equal([]);
+                    const { active, entrances, devices } = await ctx.send('presenceGet');
+                    expect(active).to.equal(true);
+                    expect(entrances).to.deep.equal([{ name: 'Haustür', sensor: true, open: false, missing: [] }]);
+                    expect(devices[0]).to.include({ device: 'phone_tim', name: 'Tim', home: true, marker: 'none' });
+                    expect(devices[0]).to.include({ place: 'room', room: 'kueche', roomName: 'kueche' });
+                    expect(devices[0].heard).to.be.within(40, 60);
+                });
+
+                it('also after a restart of the adapter', async function () {
+                    this.timeout(120000);
+                    await ctx.harness.stopAdapter();
+                    // the harness is made for one start only
+                    ctx.harness._adapterExit = undefined;
+                    // done by the controller otherwise
+                    await set(ctx, `system.adapter.${NS}.alive`, false);
+                    await ctx.harness.startAdapterAndWait();
+                    await sleep(45000);
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    expect(await device(ctx, 'room')).to.equal('kueche');
+                    expect(await ctx.state('rooms.kueche.occupancy')).to.equal(1);
+                    expect((await ctx.send('presenceGet')).devices[0]).to.not.have.property('heard');
+                });
+
+                it('leaves', async function () {
+                    this.timeout(120000);
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await ctx.send('presenceGet')).devices[0].room === 'kueche', 'received');
+                    ctx.place = 'flur';
+                    await sleep(1500);
+                    await set(ctx, DOOR, true);
+                    await sleep(2500);
+                    ctx.place = undefined;
+                    await set(ctx, DOOR, false);
+                    expect((await ctx.send('presenceGet')).devices[0].marker).to.equal('running');
+                    await sleep(10000);
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    await ctx.until(async () => (await device(ctx, 'home')) === false, 'away', 40000);
+                    await ctx.until(async () => (await device(ctx, 'roomId')) === 'not_home', 'room');
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'not_home', 'node');
+                    expect(await device(ctx, 'presenceEvent')).to.equal('left');
+                    for (const id of ['kueche', 'flur']) {
+                        await ctx.until(async () => (await ctx.state(`rooms.${id}.occupancy`)) === 0, `${id} empty`);
+                    }
+                    expect(presence(ctx)).to.have.length(1);
+                });
+
+                it('comes home: not before the door was opened', async function () {
+                    this.timeout(120000);
+                    ctx.place = 'kueche';
+                    await sleep(12000);
+                    expect(await device(ctx, 'home')).to.equal(false);
+                    expect(await device(ctx, 'room')).to.equal('not_home');
+                    ctx.place = 'flur';
+                    await set(ctx, DOOR, true);
+                    await ctx.until(async () => (await device(ctx, 'home')) === true, 'home', 8000);
+                    expect(await device(ctx, 'presenceEvent')).to.equal('arrived');
+                    await ctx.until(async () => (await ctx.learned()) === 'flur', 'hall', 8000);
+                    await set(ctx, DOOR, false);
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'kueche', 'kitchen');
+                    await ctx.until(async () => (await ctx.send('presenceGet')).devices[0].marker === 'none', 'inside', 45000);
+                });
+
+                it('the state of the user says away', async function () {
+                    this.timeout(60000);
+                    await set(ctx, OWN, false);
+                    await ctx.until(async () => (await device(ctx, 'home')) === false, 'away', 5000);
+                    await set(ctx, OWN, true);
+                    await sleep(5000);
+                    expect(await device(ctx, 'home')).to.equal(false);
+                    await set(ctx, DOOR, true);
+                    await ctx.until(async () => (await device(ctx, 'home')) === true, 'home', 8000);
+                });
+            },
+        );
+
+        learnSuite(
+            suite,
+            'presence: nothing learned and no sensor',
+            {
+                native: {
+                    entrances: [{ name: 'Haustür', rooms: ['flur'], sensors: ['0_userdata.0.espresense_missing'] }],
+                },
+                prepare: strangers,
+            },
+            ctx => {
+                it('the nearest receiver counts', async function () {
+                    this.timeout(180000);
+                    PLACES.hall = [-85, -50, -80, -85];
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'kueche', 'kitchen');
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    ctx.place = 'hall';
+                    await sleep(2500);
+                    ctx.place = undefined;
+                    await ctx.until(async () => (await device(ctx, 'home')) === false, 'away', 50000);
+                    ctx.place = 'kueche';
+                    await sleep(8000);
+                    expect(await device(ctx, 'home')).to.equal(false);
+                    ctx.place = 'hall';
+                    await ctx.until(async () => (await device(ctx, 'home')) === true, 'home', 8000);
+                    expect(presence(ctx)).to.have.length(2);
+                    expect(ctx.logs().filter(l => l.startsWith('warn') && l.includes('espresense_missing'))).to.have.length(1);
                 });
             },
         );

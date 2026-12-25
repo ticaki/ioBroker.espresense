@@ -19,6 +19,15 @@ import {
     type RoomReading,
 } from './lib/room-assignment.js';
 import { defaultPresenceOptions, Presence } from './lib/presence.js';
+import {
+    HomePresence,
+    parseEntrances,
+    parseHomeData,
+    parseHomeStates,
+    type HomeData,
+    type Place,
+} from './lib/home-presence.js';
+import { rssiToDistance } from './lib/rssi-filter.js';
 import { maskIrk } from './lib/ble-identify.js';
 import { fetchPanelAccess } from './lib/panel-access.js';
 import { PanelBridge, roomId } from './lib/panel-bridge.js';
@@ -27,7 +36,7 @@ import { LinkStats, type LinkHour } from './lib/link-stats.js';
 import { nodeRangeAction } from './lib/node-range.js';
 import { nodeNames, receiverTopics } from './lib/receiver-remove';
 import { Calibrations, type CalibrationError } from './lib/calibration.js';
-import { Learning, parseLearnData, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
+import { Learning, parseLearnData, RAW_MS, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
 import type { LearnedRoomState } from './lib/learned-room.js';
 import { walkHead } from './lib/walk-places.js';
 import { parseWalk } from './lib/walks.js';
@@ -56,6 +65,8 @@ const LOOKS_FILE = 'learning/devices';
 /** Report interval of the nodes during a walk */
 const WALK_SKIP_MS = 500;
 const HOUSE_FILE = 'floorplan/house';
+/** Who is at home and who may be leaving, only with entrances */
+const HOME_FILE = 'presence/home';
 /** Read the plan of home3d again at the latest after this time, in case a change was not reported. */
 const HOME3D_FILE = 'data.json';
 /** After this time after the start all devices present have a room again. */
@@ -136,6 +147,11 @@ export class Espresense extends utils.Adapter {
     private effectiveRooms: { [device: string]: string } = Object.create(null);
     private presences: { [device: string]: Presence } = Object.create(null);
     private presenceOptions = defaultPresenceOptions;
+    /** who is at home, only if entrances are configured; presences are not used then */
+    private homePresence: HomePresence | undefined;
+    private homeFile: JsonFile;
+    /** the adapter was running until then */
+    private lastRun = 0;
     /** Time of the last restart command sent by the adapter, per cleaned room id ('*' = all rooms). */
     private restartedAt: { [room: string]: number } = Object.create(null);
     private firmwareWarned: Set<string> = new Set();
@@ -184,6 +200,7 @@ export class Espresense extends utils.Adapter {
         this.testFiles = new WalkFiles(this, TEST_DIR);
         this.looksFile = new JsonFile(this, LOOKS_FILE);
         this.houseFile = new JsonFile(this, HOUSE_FILE);
+        this.homeFile = new JsonFile(this, HOME_FILE);
         this.house = this.createHouse();
         [this.learning, this.signalTracker] = this.createLearning();
         this.on('ready', this.onReady.bind(this));
@@ -202,7 +219,14 @@ export class Espresense extends utils.Adapter {
         await this.setState('info.connection', false, true);
         await this.library.init();
         this.log.info(`Starting ${this.name} adapter v${this.version}`);
-        await this.library.initStates(await this.getStatesAsync('*'));
+        const statesBefore = await this.getStatesAsync('*');
+        for (const [id, state] of Object.entries(statesBefore)) {
+            // written a moment ago
+            if (id !== `${this.namespace}.info.connection`) {
+                this.lastRun = Math.max(this.lastRun, state?.ts ?? 0);
+            }
+        }
+        await this.library.initStates(statesBefore);
         this.library.defaults.updateStateOnChangeOnly = false;
 
         await this.library.writedp('devices', undefined, genericStateObjects.devices);
@@ -363,6 +387,7 @@ export class Espresense extends utils.Adapter {
         await this.loadLearning();
         await this.loadLooks();
         await this.loadRoomEnums();
+        await this.loadHome();
         if (this.houseLoaded) {
             // only now it is known on which floors the devices are
             await this.updateHome3d();
@@ -636,12 +661,7 @@ export class Espresense extends utils.Adapter {
         const area = room === NOT_HOME ? NOT_HOME : (id ?? '');
         const before = this.effectiveAreas[device];
         this.effectiveAreas[device] = area;
-        const name =
-            room === NOT_HOME
-                ? ''
-                : id
-                  ? this.roomEnums.nameOf(id)
-                  : (this.learning.learnRooms.find(r => r.id === room)?.name ?? this.namedDevices[room] ?? room);
+        const name = room === NOT_HOME ? '' : this.nameOfRoom(room);
         await this.library.writedp(`devices.${device}.roomName`, name, genericStateObjects.roomName);
         await this.library.writedp(`devices.${device}.roomId`, area, genericStateObjects.roomId);
         if (before !== area) {
@@ -651,6 +671,152 @@ export class Espresense extends utils.Adapter {
                 }
             }
         }
+    }
+
+    /**
+     * @param room receiver or learned room
+     * @returns its name for the user
+     */
+    private nameOfRoom(room: string): string {
+        const id = this.roomEnums.enumOf(room);
+        return id
+            ? this.roomEnums.nameOf(id)
+            : (this.learning.learnRooms.find(r => r.id === room)?.name ?? this.namedDevices[room] ?? room);
+    }
+
+    // ---------------------------------------------------------------- who is at home
+
+    /** Entrances are configured: they replace the entry room. */
+    private async loadHome(): Promise<void> {
+        const entrances = parseEntrances(this.config.entrances);
+        if (!entrances.length) {
+            return;
+        }
+        const clean = (id: string): string => this.library.cleandp(id, false, true);
+        const presence = new HomePresence(
+            {
+                log: {
+                    debug: t => this.log.debug(maskIrk(t)),
+                    info: t => this.log.info(maskIrk(t)),
+                    warn: t => this.log.warn(maskIrk(t)),
+                },
+                now: Date.now,
+                later: (run, ms) => {
+                    this.setTimeout(run, ms);
+                },
+                place: device =>
+                    this.placeOf(
+                        device,
+                        entrances.map(e => e.rooms),
+                    ),
+                key: room => this.roomKey(room),
+                before: device => {
+                    const home = this.library.readdb(`devices.${device}.home`)?.val;
+                    const node = this.library.readdb(`devices.${device}.room`)?.val;
+                    return {
+                        home: typeof home === 'boolean' ? home : undefined,
+                        shown: typeof node === 'string' && node && node !== NOT_HOME ? { room: node, node } : undefined,
+                    };
+                },
+                changed: device => {
+                    // a device that was never received has no states
+                    if (this.library.readdb(`devices.${device}.room`)) {
+                        this.updateRoom(device).catch(e => this.log.warn(`Room update ${device} failed: ${e}`));
+                    }
+                },
+                save: data => this.homeFile.save(data),
+                roomDelayMs: () => Math.min(this.mqttHandleIntervalMs + 2 * ROOM_UPDATE_MS, 10_000),
+            },
+            entrances,
+            parseHomeStates(this.config.homeStates, clean),
+        );
+        let data: HomeData | undefined;
+        try {
+            data = await this.homeFile.load(parseHomeData);
+        } catch (e: any) {
+            this.log.warn(`Loading who is at home failed, starting again: ${e?.message || e}`);
+        }
+        const selected = (this.config.selectedDevices ?? []).map(d => clean(d.id));
+        for (const device of Object.keys(data?.devices ?? {})) {
+            if (selected.length && !selected.includes(device)) {
+                delete data?.devices[device];
+            }
+        }
+        const values: Parameters<HomePresence['load']>[1] = {};
+        for (const id of presence.stateIds) {
+            try {
+                await this.subscribeForeignStatesAsync(id);
+                const state = await this.getForeignStateAsync(id);
+                values[id] = state ? { val: state.val, lc: state.lc ?? state.ts } : undefined;
+            } catch (e: any) {
+                this.log.debug(`Reading ${id} failed: ${e?.message || e}`);
+            }
+        }
+        presence.load(data, values, this.lastRun);
+        this.homePresence = presence;
+        for (const device of presence.present) {
+            // before the first report: its room and the number of devices in it stay
+            if (this.library.readdb(`devices.${device}.room`)) {
+                await this.updateRoom(device);
+            }
+        }
+    }
+
+    /**
+     * Room of a device by its last reports alone.
+     *
+     * @param device cleaned device id
+     * @param entrances rooms of every entrance
+     * @returns the learned room; as long as not every entrance can be recognised by what was learned, the nearest receiver
+     */
+    private placeOf(device: string, entrances: string[][]): Place {
+        const learned = this.learning.measure(device, rooms => {
+            const known = new Set([...rooms].map(r => this.roomKey(r)));
+            return entrances.every(e => e.some(r => known.has(this.roomKey(r))));
+        });
+        if (learned) {
+            return learned;
+        }
+        let nearest: { room: string; distance: number } | undefined;
+        for (const [room, signal] of Object.entries(this.signalTracker.signals(device, RAW_MS))) {
+            if (!signal.heard) {
+                continue;
+            }
+            const setting = (key: string): number | undefined => {
+                const value = this.library.readdb(`rooms.${room}.${key}`)?.val;
+                return typeof value === 'number' ? value : undefined;
+            };
+            const absorption = setting('absorption') ?? 0;
+            const distance = rssiToDistance(
+                this.deviceRssi1m[device] ?? -65,
+                signal.rssi + (setting('rx_offset_rssi') ?? 0),
+                absorption > 0 ? absorption : 2.7,
+            );
+            const max = setting('max_distance_ioBroker') ?? -1;
+            if ((max < 0 || distance <= max) && distance < (nearest?.distance ?? Infinity)) {
+                nearest = { room, distance };
+            }
+        }
+        return nearest ? { room: nearest.room } : 'unclear';
+    }
+
+    /** For the admin: who is at home, and why. */
+    private get homeStatus(): object {
+        if (!this.homePresence) {
+            return { active: false, entrances: [], devices: [] };
+        }
+        const { entrances, devices } = this.homePresence.status;
+        return {
+            active: true,
+            entrances,
+            devices: devices
+                .filter(d => this.ownsDevice(d.device))
+                .map(d => ({
+                    ...d,
+                    name: this.nameOf(d.device) ?? d.device,
+                    ...(d.room ? { roomName: this.nameOfRoom(d.room) } : {}),
+                })),
+        };
     }
 
     // ---------------------------------------------------------------- learned rooms and positions
@@ -708,6 +874,7 @@ export class Espresense extends utils.Adapter {
                         this.removeLearnedRoom(room.id).catch(e => this.log.warn(`Room ${room.id}: ${e}`));
                     }
                 },
+                measures: device => !!this.homePresence && this.ownsDevice(device),
                 roomByDistance: device => this.roomAssignments[device]?.room ?? NOT_HOME,
                 changed: () => {
                     this.applyNodeRanges();
@@ -1149,6 +1316,7 @@ export class Espresense extends utils.Adapter {
             return used;
         });
 
+        this.homePresence?.forgetRoom(id);
         const assigned = this.roomEnums.all[id];
         this.roomEnums.forget(id);
         await this.roomEnumQueue;
@@ -1252,6 +1420,9 @@ export class Espresense extends utils.Adapter {
         }
         if (raw < 20 && raw >= -127) {
             this.learning.add(device, room, { rssi: raw, n: 1, t: Date.now() }, true);
+            if (this.homePresence && this.isOwnDevice(key)) {
+                this.homePresence.heard(device);
+            }
         }
     }
 
@@ -1834,6 +2005,9 @@ export class Espresense extends utils.Adapter {
             this.linkStats.add(id, room, value.raw, value.t);
         } else {
             this.learning.add(id, room, { rssi: value.raw, n: value.n, t: value.t }, false);
+            if (this.homePresence && this.isOwnDevice(device)) {
+                this.homePresence.heard(id);
+            }
         }
     }
 
@@ -1898,8 +2072,34 @@ export class Espresense extends utils.Adapter {
             delete this.learnedStates[device];
         }
 
+        // with entrances: a silent device at home keeps its room
+        const home =
+            this.homePresence && this.ownsDevice(device)
+                ? this.homePresence.update(
+                      device,
+                      room === NOT_HOME ? undefined : { room, node },
+                      this.roomOptions.staleMs,
+                  )
+                : undefined;
+        if (home) {
+            await this.library.writedp(`devices.${device}.home`, home.home, genericStateObjects.home);
+            if (home.event) {
+                this.log.info(maskIrk(`Presence ${device}: ${home.event} (${home.reason})`));
+                await this.library.writedp(
+                    `devices.${device}.presenceEvent`,
+                    home.event,
+                    genericStateObjects.presenceEvent,
+                );
+            }
+            if (!home.home || room === NOT_HOME) {
+                room = home.shown?.room ?? NOT_HOME;
+                node = home.shown?.node ?? NOT_HOME;
+                roomDistance = null;
+            }
+        }
+
         // Coming home (#74): with an entry room, presence gates the room
-        const entryRoom = this.getEntryRoom(device);
+        const entryRoom = this.homePresence ? '' : this.getEntryRoom(device);
         if (entryRoom) {
             const restored = this.library.readdb(`devices.${device}.home`);
             let presence = this.presences[device];
@@ -1971,7 +2171,7 @@ export class Espresense extends utils.Adapter {
         }
         // Forget devices that have not been seen for a long time (random/rotating MACs would pile up).
         // Keep devices that are still home: the presence logic needs updates to detect leaving.
-        if (result.room === NOT_HOME && !this.presences[device]?.home) {
+        if (result.room === NOT_HOME && !this.presences[device]?.home && !home?.home) {
             const lastSeen = Math.max(0, ...Object.values(this.roomReadings[device] ?? {}).map(r => r.ts));
             if (Date.now() - lastSeen > 2 * this.roomOptions.staleMs) {
                 delete this.roomAssignments[device];
@@ -2177,6 +2377,21 @@ export class Espresense extends utils.Adapter {
     }
 
     /**
+     * The same for a cleaned id, also if the device was not received since the start.
+     *
+     * @param device cleaned device id below devices.
+     * @returns true if the device belongs to the user
+     */
+    private ownsDevice(device: string): boolean {
+        const rawId = this.rawDeviceIds[device];
+        if (rawId !== undefined) {
+            return this.isOwnDevice(rawId);
+        }
+        const selected = this.config.selectedDevices ?? [];
+        return !selected.length || selected.some(d => this.library.cleandp(d.id, false, true) === device);
+    }
+
+    /**
      * Entry room for the coming-home logic: per device (selectedDevices) or the global default.
      * Only devices selected in the config or with an ESPresense alias take part.
      *
@@ -2190,9 +2405,16 @@ export class Espresense extends utils.Adapter {
         }
         const selected = (this.config.selectedDevices || []).find(d => d.id === rawId);
         const entry = (selected?.entryRoom || this.config.entryRoom || '').trim();
-        if (!entry) {
-            return '';
-        }
+        return entry && this.roomKey(entry);
+    }
+
+    /**
+     * What identifies a room of the configuration.
+     *
+     * @param entry room of ioBroker, receiver, id or name of a learned room
+     * @returns ioBroker room, without one the id
+     */
+    private roomKey(entry: string): string {
         if (entry.startsWith(`${ENUM_ROOMS}.`)) {
             return entry;
         }
@@ -2381,6 +2603,7 @@ export class Espresense extends utils.Adapter {
             const stored = this.deviceListLoaded ? this.writeDeviceList() : Promise.resolve();
             // before the connections are closed
             this.learning.shutdown();
+            this.homePresence?.shutdown();
             this.panels?.destroy();
             if (this.mqttClient) {
                 this.mqttClient.destroy();
@@ -2427,6 +2650,9 @@ export class Espresense extends utils.Adapter {
      * @param state The new state object, or null/undefined when the state has been deleted.
      */
     private async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
+        if (this.homePresence?.state(id, state?.val)) {
+            return;
+        }
         if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
             if (state.lc !== undefined && state.lc !== state.ts) {
                 return; // same value reported again, the door did not move
@@ -2604,6 +2830,12 @@ export class Espresense extends utils.Adapter {
                 if (obj.callback) {
                     const answer = { rooms: this.roomEnums.list, receivers: this.roomEnums.all };
                     this.sendTo(obj.from, obj.command, answer, obj.callback);
+                }
+                return;
+            }
+            if (obj.command === 'presenceGet') {
+                if (obj.callback) {
+                    this.sendTo(obj.from, obj.command, this.homeStatus as ioBroker.MessagePayload, obj.callback);
                 }
                 return;
             }

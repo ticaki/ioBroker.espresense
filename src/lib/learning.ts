@@ -238,7 +238,7 @@ type Testing = {
 };
 
 /** A single measurement: reports of the receivers not older than this. At rest nodes report only every few seconds. */
-const RAW_MS = 10_000;
+export const RAW_MS = 10_000;
 
 /** What is left of a walk that was interrupted by a restart */
 export type WalkNote = { room: string; device: string; start: number };
@@ -303,6 +303,8 @@ export type LearningHost = {
     assign(id: string, enumId: string): boolean;
     /** the receiver hangs on another floor: its room of ioBroker has to be found again */
     release(id: string): void;
+    /** single measurements of this device are needed, whatever was learned; missing: of none */
+    measures?(device: string): boolean;
     /** room by distance, NOT_HOME if the device is not there */
     roomByDistance(device: string): string;
     /** rooms, points or the switch changed: evaluate all devices again */
@@ -860,6 +862,7 @@ export class Learning {
         return (
             !!this.usedFor(device) ||
             !!this.withOutside ||
+            this.host.measures?.(device) === true ||
             this.recording?.device === device ||
             this.walking?.device === device ||
             this.testing?.device === device ||
@@ -973,6 +976,30 @@ export class Learning {
         }
         const best = model.match(this.tracker.signals(device, RAW_MS))?.rooms[0];
         return best && best.room === NOT_HOME;
+    }
+
+    /**
+     * What the last report of every receiver says, without smoothing and inertia, compared with everything there is:
+     * points, walks and the rooms computed from the floor plan. Also if learned rooms are switched off for the device.
+     *
+     * @param device cleaned device id
+     * @param enough the rooms that can be recognised are enough
+     * @returns the room that fits best; outside: none of them fits, or the walks outside fit better; unclear: too few
+     *   receivers; undefined if there is nothing to compare with
+     */
+    measure(
+        device: string,
+        enough: (rooms: ReadonlySet<string>) => boolean,
+    ): { room: string } | 'outside' | 'unclear' | undefined {
+        const from = this.all;
+        if (!from.model.usable || !enough(from.model.rooms)) {
+            return undefined;
+        }
+        const best = this.modelFor(device, from).match(this.tracker.signals(device, RAW_MS))?.rooms[0];
+        if (!best) {
+            return 'unclear';
+        }
+        return trustOf(best.deviation) === 0 || this.fitsNotHome(device) ? 'outside' : { room: best.room };
     }
 
     private evaluate(device: string, byDistance: string, from: Comparison): LearnedRoomState {

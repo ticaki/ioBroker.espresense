@@ -23,6 +23,13 @@ declare global {
             presenceLeaveTimeout: number;
             presenceDoorWindow: number;
             presenceFallback: number;
+            entrances: { name: string; rooms: string[]; sensors: string[]; invert?: boolean }[];
+            homeStates: {
+                device: string;
+                state: string;
+                away: 'take' | 'require' | 'off';
+                present: 'take' | 'require' | 'off';
+            }[];
             nodeTuning: '' | 'default' | 'balanced' | 'fast' | 'custom';
             nodeSkipMs: number;
             nodeRssiWindowMs: number;

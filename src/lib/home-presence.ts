@@ -1,0 +1,835 @@
+/**
+ * Who is at home, with one or several entrances. A device leaves when it is not received any more after it was in a room
+ * with a door to the outside, and arrives when it is received after a door was opened. A device that only falls silent
+ * inside stays at home.
+ *
+ * Works with single measurements: somebody who leaves may be in the hallway for a moment only. Replaces presence.ts as
+ * soon as entrances are configured. Pure logic without adapter dependencies.
+ */
+
+/** One way out of the flat */
+export type Entrance = {
+    name: string;
+    /** receivers, learned rooms or rooms of ioBroker from which it leads outside */
+    rooms: string[];
+    /** states of its door, open = true or > 0 */
+    sensors: string[];
+    /** open = false or 0 */
+    invert?: boolean;
+};
+
+/** take: the state decides alone; require: a change needs the state to say the same; off: ignored */
+export type Weight = 'take' | 'require' | 'off';
+
+/** A state that says whether the user of a device is at home: true = at home */
+export type HomeState = { device: string; state: string; away: Weight; present: Weight };
+
+/** What a single measurement says; unclear: too few receivers */
+export type Place = { room: string } | 'outside' | 'unclear';
+
+/** The device was in a room with a door to the outside: silence means that it left. */
+export type Marker = {
+    at: number;
+    /** keys of the rooms of its entrance: being there does not mean to be back inside, also after the door was closed */
+    rooms: string[];
+    /** most of the last measurements are inside since then: silence does not mean anything */
+    inside?: number;
+};
+
+/** What the adapter found out itself, without the states of the user */
+export type StoredHome = { home: boolean; at: number; marker?: Marker; shown?: Shown };
+/** The room of a device in ioBroker: the learned room or receiver, and the nearest receiver */
+export type Shown = { room: string; node: string };
+export type HomeData = { version: 1; devices: { [device: string]: StoredHome } };
+
+export type HomeEvent = 'arrived' | 'left';
+
+export type HomeHost = {
+    log: { debug(text: string): void; info(text: string): void; warn(text: string): void };
+    now(): number;
+    later(run: () => void, ms: number): void;
+    /** the last single measurement */
+    place(device: string): Place;
+    /** what identifies a room, for entries of the configuration as well as for measured rooms */
+    key(room: string): string;
+    /** what ioBroker says about the device since the last run */
+    before(device: string): { home?: boolean; shown?: Shown };
+    /** the device may be home or away now: call update() */
+    changed(device: string): void;
+    save(data: HomeData): void;
+    /** the room of a device follows its signals this much later at most */
+    roomDelayMs(): number;
+};
+
+/** A door is still open for the way through the hallway this long after it was closed */
+export const DOOR_MS = 60_000;
+/** Opening a door also counts for the last measurement if it is not older */
+export const BEFORE_DOOR_MS = 10_000;
+/** The majority of so many measurements tells whether the device is inside */
+const WINDOW = 5;
+const MAJORITY = 3;
+/** Inside for this long: it did not leave */
+export const INSIDE_MS = 30_000;
+/** After a start: a device that was at home left if it is not received for this long and a door was opened meanwhile */
+export const RESTART_MS = 5 * 60_000;
+/** Measurements while they can change something, and otherwise */
+export const MEASURE_MS = 1000;
+export const IDLE_MS = 5000;
+/** The marker alone is stored at most this often; coming and going at once */
+export const SAVE_MS = 60_000;
+
+const texts = (v: unknown): string[] =>
+    Array.isArray(v) ? [...new Set(v.map(t => (typeof t === 'string' ? t.trim() : '')).filter(Boolean))] : [];
+
+/**
+ * @param raw native.entrances
+ * @returns the usable ones: those with a room
+ */
+export function parseEntrances(raw: unknown): Entrance[] {
+    return (Array.isArray(raw) ? raw : []).flatMap((e): Entrance[] => {
+        const { name, rooms, sensors, invert } = (e ?? {}) as { [key in keyof Entrance]?: unknown };
+        const usable = texts(rooms);
+        return usable.length
+            ? [
+                  {
+                      name: (typeof name === 'string' && name.trim()) || usable[0],
+                      rooms: usable,
+                      sensors: texts(sensors),
+                      ...(invert === true ? { invert } : {}),
+                  },
+              ]
+            : [];
+    });
+}
+
+/**
+ * @param raw native.homeStates
+ * @param clean id of a device below devices.
+ * @returns the usable ones, one per device
+ */
+export function parseHomeStates(raw: unknown, clean: (id: string) => string = id => id): HomeState[] {
+    const weight = (v: unknown, missing: Weight): Weight =>
+        v === 'take' || v === 'require' || v === 'off' ? v : missing;
+    const states = new Map<string, HomeState>();
+    for (const e of Array.isArray(raw) ? raw : []) {
+        const { device, state, away, present } = (e ?? {}) as { [key in keyof HomeState]?: unknown };
+        if (typeof device === 'string' && device.trim() && typeof state === 'string' && state.trim()) {
+            const id = clean(device.trim());
+            const own = {
+                device: id,
+                state: state.trim(),
+                away: weight(away, 'take'),
+                present: weight(present, 'off'),
+            };
+            states.set(id, states.get(id) ?? own);
+        }
+    }
+    return [...states.values()];
+}
+
+/**
+ * @param raw parsed file
+ * @returns the data, undefined if it is unusable
+ */
+export function parseHomeData(raw: unknown): HomeData | undefined {
+    const { version, devices } = (raw ?? {}) as { version?: unknown; devices?: unknown };
+    if (version !== 1 || typeof devices !== 'object' || !devices) {
+        return undefined;
+    }
+    return {
+        version,
+        devices: Object.fromEntries(
+            Object.entries(devices as { [id: string]: Partial<StoredHome> | null }).flatMap(([id, d]) => {
+                if (typeof d?.home !== 'boolean' || typeof d.at !== 'number') {
+                    return [];
+                }
+                const { at, rooms, inside } = d.marker ?? {};
+                const marker = typeof at === 'number' && { at, rooms: texts(rooms) };
+                const { room, node } = d.shown ?? {};
+                return [
+                    [
+                        id,
+                        {
+                            home: d.home,
+                            at: d.at,
+                            ...(marker
+                                ? { marker: { ...marker, ...(typeof inside === 'number' ? { inside } : {}) } }
+                                : {}),
+                            ...(typeof room === 'string' && typeof node === 'string' ? { shown: { room, node } } : {}),
+                        },
+                    ],
+                ];
+            }),
+        ),
+    };
+}
+
+/**
+ * @param value value of a state
+ * @returns true for true, numbers above 0 and texts that mean the same
+ */
+export function isOn(value: unknown): boolean {
+    return typeof value === 'string'
+        ? ['open', 'true', 'on'].includes(value.trim().toLowerCase()) || Number(value) > 0
+        : value === true || (typeof value === 'number' && value > 0);
+}
+
+export type HomeStatus = {
+    entrances: {
+        name: string;
+        /** it has a sensor that works */
+        sensor: boolean;
+        open: boolean;
+        /** sensors without a state */
+        missing: string[];
+    }[];
+    devices: {
+        device: string;
+        home: boolean;
+        reason: string;
+        /** what the adapter found out itself, without the state of the user */
+        own: boolean;
+        /** time of the last change of own */
+        since: number;
+        marker: 'none' | 'running' | 'paused';
+        /** seconds since the marker was set */
+        markerAge?: number;
+        /** this change waits for the state of the user */
+        waiting?: HomeEvent;
+        /** seconds since the last report; missing: none since the start */
+        heard?: number;
+        /** the last single measurement */
+        place?: 'room' | 'outside' | 'unclear';
+        /** the last room measured, and how many seconds ago */
+        room?: string;
+        roomAge?: number;
+        state?: { id: string; value: boolean | null };
+    }[];
+};
+
+/** Times of the last change to true and to false */
+type Sensor = { on: boolean; onAt: number; offAt: number };
+
+type Device = StoredHome & {
+    /** why it is home or away */
+    reason: string;
+    /** the last measurements since the marker was set, true = inside */
+    window: boolean[];
+    /** last report; undefined: none since the start */
+    heard?: number;
+    measured: number;
+    last?: { place: Place; at: number };
+    room?: { room: string; at: number };
+    /** the next measurement, replaced if it has to come earlier */
+    timer?: object;
+    /** what was written to ioBroker */
+    reported?: boolean;
+    /** at home without signals: it keeps its room */
+    silent?: boolean;
+    /** a change waits for the state of the user */
+    waiting?: HomeEvent;
+};
+
+/** All devices of the user. */
+export class HomePresence {
+    private readonly devices = new Map<string, Device>();
+    /** missing: there is no such state */
+    private readonly sensors = new Map<string, Sensor>();
+    private readonly states = new Map<string, boolean>();
+    private readonly warned = new Set<string>();
+    private readonly started: number;
+    /** a door was opened or closed while the adapter was not running */
+    private doorMeanwhile = false;
+    private saved = '';
+    private savedAt = -Infinity;
+    private saveDue = false;
+
+    /**
+     * @param host the adapter
+     * @param entrances at least one
+     * @param homeStates states of the user
+     */
+    constructor(
+        private readonly host: HomeHost,
+        private readonly entrances: Entrance[],
+        private readonly homeStates: HomeState[] = [],
+    ) {
+        this.started = host.now();
+    }
+
+    /** All states of others that are needed */
+    get stateIds(): string[] {
+        return [...new Set([...this.entrances.flatMap(e => e.sensors), ...this.homeStates.map(s => s.state)])];
+    }
+
+    /** Devices that are at home for ioBroker or for the adapter itself */
+    get present(): string[] {
+        return [...this.devices].filter(([id, d]) => d.home || this.effective(id, d).home).map(([id]) => id);
+    }
+
+    /**
+     * Go on where the adapter was stopped.
+     *
+     * @param data what was stored
+     * @param values the states of others now with the time of their last change, undefined if there is none
+     * @param stoppedAt until then the adapter was running
+     */
+    load(
+        data: HomeData | undefined,
+        values: { [id: string]: { val: unknown; lc: number } | undefined },
+        stoppedAt: number,
+    ): void {
+        for (const [id, stored] of Object.entries(data?.devices ?? {})) {
+            // it was paused by a majority inside
+            const window = stored.marker?.inside === undefined ? [] : new Array<boolean>(MAJORITY).fill(true);
+            const shown = stored.home ? (stored.shown ?? this.host.before(id).shown) : undefined;
+            this.devices.set(id, { ...stored, shown, reason: 'as before the start', window, measured: 0 });
+        }
+        this.saved = data ? JSON.stringify(this.data) : '';
+        for (const id of this.stateIds) {
+            const value = values[id];
+            if (!value || value.val === null || value.val === undefined) {
+                this.missing(id);
+                continue;
+            }
+            const on = isOn(value.val);
+            if (this.entrances.some(e => e.sensors.includes(id))) {
+                // it was the other way round until then: that is all that is known about the change before
+                this.sensors.set(id, { on, onAt: value.lc, offAt: value.lc });
+                this.doorMeanwhile ||= value.lc > stoppedAt && value.lc <= this.started;
+            }
+            this.states.set(id, on);
+            for (const { device } of this.homeStates.filter(s => s.state === id)) {
+                this.follow(device, on, value.lc);
+            }
+        }
+    }
+
+    /**
+     * A state of others changed.
+     *
+     * @param id its id
+     * @param val new value, undefined if it was deleted
+     * @returns true if it is one that is needed here
+     */
+    state(id: string, val: unknown): boolean {
+        if (!this.stateIds.includes(id)) {
+            return false;
+        }
+        if (val === null || val === undefined) {
+            this.missing(id);
+            return true;
+        }
+        const now = this.host.now();
+        const on = isOn(val);
+        const before = this.states.get(id);
+        this.states.set(id, on);
+        this.warned.delete(id);
+        if (before === on) {
+            return true;
+        }
+        const doors = this.entrances.filter(e => e.sensors.includes(id));
+        if (doors.length) {
+            const { onAt, offAt } = this.sensors.get(id) ?? { onAt: 0, offAt: 0 };
+            this.sensors.set(id, { on, onAt: on ? now : onAt, offAt: on ? offAt : now });
+            if (doors.some(e => this.isOpen(e))) {
+                this.opened(now);
+            } else if (before === undefined) {
+                // the first value of a closed door: it was not closed just now
+                this.sensors.set(id, { on, onAt, offAt });
+            }
+        }
+        for (const { device } of this.homeStates.filter(s => s.state === id)) {
+            this.follow(device, on, now);
+            const d = this.devices.get(device);
+            if (d?.heard !== undefined && now - d.heard <= BEFORE_DOOR_MS) {
+                // a change may have waited for it
+                this.measure(device, d);
+            }
+            if (d) {
+                this.host.changed(device);
+            }
+        }
+        return true;
+    }
+
+    private missing(id: string): void {
+        this.sensors.delete(id);
+        this.states.delete(id);
+        if (!this.warned.has(id)) {
+            this.warned.add(id);
+            this.host.log.warn(
+                this.homeStates.some(s => s.state === id)
+                    ? `The state ${id} does not exist or has no value, it is ignored for the presence`
+                    : `The door sensor ${id} does not exist or has no value. Without any other sensor its entrance is treated like one without sensor`,
+            );
+        }
+    }
+
+    // ---------------------------------------------------------------- doors
+
+    private hasSensor(e: Entrance): boolean {
+        return e.sensors.some(s => this.sensors.has(s));
+    }
+
+    private isOpen(e: Entrance): boolean {
+        return e.sensors.some(s => this.sensors.has(s) && this.sensors.get(s)?.on !== (e.invert === true));
+    }
+
+    /**
+     * @param e entrance
+     * @returns when one of its doors was opened last, -Infinity if that is not known
+     */
+    private openedAt(e: Entrance): number {
+        return Math.max(
+            ...e.sensors.map(s => (e.invert ? this.sensors.get(s)?.offAt : this.sensors.get(s)?.onAt) ?? -Infinity),
+        );
+    }
+
+    /**
+     * Somebody may go out here now.
+     *
+     * @param e entrance
+     * @param now current time
+     * @returns true if the door is open or was a moment ago, and always without a sensor
+     */
+    private passable(e: Entrance, now: number): boolean {
+        const closed = e.sensors.map(
+            s => (e.invert ? this.sensors.get(s)?.onAt : this.sensors.get(s)?.offAt) ?? -Infinity,
+        );
+        return !this.hasSensor(e) || this.isOpen(e) || now - Math.max(...closed) <= DOOR_MS;
+    }
+
+    private leadsFrom(e: Entrance, room: string): boolean {
+        const key = this.host.key(room);
+        return e.rooms.some(r => this.host.key(r) === key);
+    }
+
+    private keysOf(entrances: Entrance[]): string[] {
+        return [...new Set(entrances.flatMap(e => e.rooms.map(r => this.host.key(r))))];
+    }
+
+    private opened(now: number): void {
+        for (const [id, d] of this.devices) {
+            if (d.heard === undefined || now - d.heard > BEFORE_DOOR_MS) {
+                continue;
+            }
+            const { last } = d;
+            // first what was measured before
+            if (d.home && last && now - last.at <= BEFORE_DOOR_MS) {
+                this.mark(id, d, last.place, now);
+            }
+            if (d.heard > d.measured) {
+                this.measure(id, d);
+            } else {
+                // from now on every second
+                d.timer = undefined;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- measurements
+
+    /**
+     * The device was received.
+     *
+     * @param device cleaned device id
+     */
+    heard(device: string): void {
+        const now = this.host.now();
+        let d = this.devices.get(device);
+        if (!d) {
+            // nothing is known about it: it is here
+            const { home } = this.decided(device, true);
+            d = { home, at: now, reason: 'received for the first time', window: [], measured: 0 };
+            this.devices.set(device, d);
+            this.store(true);
+            this.host.changed(device);
+        }
+        d.heard = now;
+        if (d.timer) {
+            return;
+        }
+        const wait = d.measured + (this.matters(d, now) ? MEASURE_MS : IDLE_MS) - now;
+        if (wait <= 0) {
+            this.measure(device, d);
+            return;
+        }
+        const timer = (d.timer = {});
+        this.host.later(() => {
+            if (d.timer === timer) {
+                this.measure(device, d);
+            }
+        }, wait);
+    }
+
+    /**
+     * Could a measurement change anything now? A comparison takes some time, so it is done less often otherwise.
+     *
+     * @param d the device
+     * @param now current time
+     * @returns true if it could
+     */
+    private matters(d: Device, now: number): boolean {
+        return d.home
+            ? !!d.marker || this.entrances.some(e => this.passable(e, now))
+            : this.entrances.some(e => !this.hasSensor(e)) || this.openSince(d.at).length > 0;
+    }
+
+    /**
+     * @param at time
+     * @returns entrances with a door that is open or was opened since then
+     */
+    private openSince(at: number): Entrance[] {
+        return this.entrances.filter(e => this.hasSensor(e) && (this.isOpen(e) || this.openedAt(e) > at));
+    }
+
+    private measure(device: string, d: Device): void {
+        const now = this.host.now();
+        const place = this.host.place(device);
+        d.timer = undefined;
+        d.measured = now;
+        d.last = { place, at: now };
+        if (typeof place === 'object') {
+            d.room = { room: place.room, at: now };
+        }
+        if (!d.home) {
+            this.arrive(device, d, place, now);
+            return;
+        }
+        this.count(device, d, place, now);
+        this.mark(device, d, place, now);
+    }
+
+    private arrive(device: string, d: Device, place: Place, now: number): void {
+        if (place === 'outside') {
+            return;
+        }
+        const doors = this.openSince(d.at);
+        const without = this.entrances.filter(
+            e => !this.hasSensor(e) && typeof place === 'object' && this.leadsFrom(e, place.room),
+        );
+        if (!doors.length && !without.length) {
+            return;
+        }
+        if (this.waits(device, d, 'arrived')) {
+            return;
+        }
+        // through the door that was opened last
+        const last = Math.max(...doors.map(e => this.openedAt(e)));
+        const through = doors.length ? doors.filter(e => this.openedAt(e) === last) : without;
+        const room = typeof place === 'object' ? ` in ${place.room}` : '';
+        d.home = true;
+        d.at = now;
+        d.reason = doors.length
+            ? `received${room}, the door ${through[0].name} was opened ${Math.round((now - last) / 1000)} s ago`
+            : `received${room} at the entrance ${through[0].name}`;
+        this.setMarker(d, this.keysOf(through), now);
+        this.store(true);
+        this.host.changed(device);
+    }
+
+    /**
+     * A room from which nobody can leave now: no entrance leads outside there, or its door is closed for a while. The
+     * rooms of the entrance of the marker never count, the device may still be in front of the door.
+     *
+     * @param marker the marker
+     * @param place measurement
+     * @param now current time
+     * @returns true if the device is inside
+     */
+    private isInside(marker: Marker, place: Place, now: number): boolean {
+        return (
+            typeof place === 'object' &&
+            !marker.rooms.includes(this.host.key(place.room)) &&
+            !this.entrances.some(e => this.leadsFrom(e, place.room) && this.passable(e, now))
+        );
+    }
+
+    /**
+     * Is the device back inside? The majority counts, not every single measurement.
+     *
+     * @param device its id
+     * @param d the device
+     * @param place measurement
+     * @param now current time
+     */
+    private count(device: string, d: Device, place: Place, now: number): void {
+        const { marker } = d;
+        if (!marker) {
+            return;
+        }
+        d.window = [...d.window, this.isInside(marker, place, now)].slice(-WINDOW);
+        const inside = d.window.filter(Boolean).length >= MAJORITY;
+        if (!inside && marker.inside !== undefined) {
+            marker.inside = undefined;
+            this.debug(device, 'not inside any more, it may leave');
+        } else if (inside && marker.inside === undefined) {
+            marker.inside = now;
+            this.debug(device, 'inside again, silence means nothing for now');
+        } else if (inside && now - (marker.inside ?? now) >= INSIDE_MS) {
+            d.marker = undefined;
+            this.debug(device, `inside for ${INSIDE_MS / 1000} s, it did not leave`);
+        } else {
+            return;
+        }
+        this.store();
+    }
+
+    /**
+     * A single measurement in a room with a door to the outside is enough. A marker that exists stays as it is, unless a
+     * door was opened after it.
+     *
+     * @param device its id
+     * @param d the device
+     * @param place measurement
+     * @param now current time
+     */
+    private mark(device: string, d: Device, place: Place, now: number): void {
+        if (typeof place !== 'object') {
+            return;
+        }
+        const out = this.entrances.filter(e => this.leadsFrom(e, place.room) && this.passable(e, now));
+        const { marker } = d;
+        if (!out.length || (marker && !out.some(e => this.openedAt(e) > marker.at))) {
+            return;
+        }
+        this.setMarker(d, this.keysOf(out), now);
+        this.debug(device, `in ${place.room}, it may leave (${out.map(e => e.name).join(', ')})`);
+        this.store();
+    }
+
+    private setMarker(d: Device, rooms: string[], now: number): void {
+        d.marker = { at: now, rooms };
+        d.window = [];
+    }
+
+    private debug(device: string, text: string): void {
+        this.host.log.debug(`Presence ${device}: ${text}`);
+    }
+
+    // ---------------------------------------------------------------- home or away
+
+    /**
+     * What the states of the user say.
+     *
+     * @param device its id
+     * @returns the state and its value, undefined without one
+     */
+    private stateOf(device: string): (HomeState & { value: boolean }) | undefined {
+        const state = this.homeStates.find(s => s.device === device);
+        const value = state && this.states.get(state.state);
+        return state && value !== undefined ? { ...state, value } : undefined;
+    }
+
+    /**
+     * @param device its id
+     * @param own what the adapter found out itself
+     * @returns what counts, and the state if it decided
+     */
+    private decided(device: string, own: boolean): { home: boolean; by?: string } {
+        const state = this.stateOf(device);
+        return state && (state.value ? state.present : state.away) === 'take'
+            ? { home: state.value, by: state.state }
+            : { home: own };
+    }
+
+    private effective(device: string, d: Device): { home: boolean; reason: string } {
+        const { home, by } = this.decided(device, d.home);
+        return { home, reason: by ? `${by} says so` : d.reason };
+    }
+
+    /**
+     * Does a change need a state that does not say so yet?
+     *
+     * @param device its id
+     * @param d the device
+     * @param event the change
+     * @returns true if it has to wait
+     */
+    private waits(device: string, d: Device, event: HomeEvent): boolean {
+        const state = this.stateOf(device);
+        const weight = event === 'left' ? state?.away : state?.present;
+        const waits = weight === 'require' && state?.value !== (event === 'arrived');
+        if (waits && d.waiting !== event) {
+            this.debug(device, `${event}, but ${state?.state} does not say so yet`);
+        }
+        d.waiting = waits ? event : undefined;
+        return waits;
+    }
+
+    /**
+     * A state that decides alone changed: what the adapter found out itself starts again from there.
+     *
+     * @param device its id
+     * @param value the state
+     * @param at time of the change
+     */
+    private follow(device: string, value: boolean, at: number): void {
+        const state = this.homeStates.find(s => s.device === device);
+        const d = this.devices.get(device);
+        if (!state || (value ? state.present : state.away) !== 'take' || (d && (at <= d.at || (value && d.home)))) {
+            return;
+        }
+        // home again only through a door that is opened later
+        const next: Device = d ?? { home: value, at, reason: '', window: [], measured: 0 };
+        next.home = value;
+        next.at = at;
+        next.reason = `${state.state} said so`;
+        next.marker = value ? { at, rooms: [] } : undefined;
+        next.window = [];
+        next.waiting = undefined;
+        this.devices.set(device, next);
+        this.store(true);
+    }
+
+    /**
+     * State of a device now, called for every new room and every few seconds.
+     *
+     * @param device cleaned device id
+     * @param room its room by its signals, undefined if there is none
+     * @param staleMs without a report for this long the signal is gone
+     * @returns home or not, the room to show and what changed since the last call, undefined if nothing is known yet
+     */
+    update(
+        device: string,
+        room: Shown | undefined,
+        staleMs: number,
+    ): { home: boolean; shown?: Shown; event?: HomeEvent; reason?: string } | undefined {
+        const d = this.devices.get(device);
+        if (!d) {
+            return undefined;
+        }
+        const now = this.host.now();
+        const gone = !room && now - (d.heard ?? this.started) > staleMs;
+        if (d.waiting === (gone ? 'arrived' : 'left')) {
+            d.waiting = undefined;
+        }
+        if (gone && d.home) {
+            this.leave(device, d, now);
+        }
+        const { home, reason } = this.effective(device, d);
+        const before = (d.reported ??= this.host.before(device).home);
+        if (home && before !== home && !room && !gone && now - d.at <= this.host.roomDelayMs()) {
+            // together with its room, that comes in a moment
+            return before === undefined ? undefined : { home: before };
+        }
+        d.reported = home;
+        if (!home) {
+            d.shown = undefined;
+        } else if (room) {
+            d.shown = room;
+            d.silent = false;
+        } else if (!d.silent) {
+            // the room stays, also after a restart
+            d.silent = true;
+            this.store();
+        }
+        const { shown } = d;
+        return before === home || before === undefined
+            ? { home, shown }
+            : { home, shown, event: home ? 'arrived' : 'left', reason };
+    }
+
+    /**
+     * A receiver was removed: nobody is there any more.
+     *
+     * @param room its id
+     */
+    forgetRoom(room: string): void {
+        for (const d of this.devices.values()) {
+            if (d.shown?.room === room || d.shown?.node === room) {
+                d.shown = undefined;
+            }
+        }
+    }
+
+    private leave(device: string, d: Device, now: number): void {
+        const { marker } = d;
+        const running = marker && marker.inside === undefined;
+        const missed = d.heard === undefined && this.doorMeanwhile && now - this.started >= RESTART_MS;
+        if ((!running && !missed) || this.waits(device, d, 'left')) {
+            return;
+        }
+        d.home = false;
+        d.at = now;
+        d.reason = running
+            ? `not received any more, ${Math.round((now - marker.at) / 1000)} s ago at the entrance ${marker.rooms.join(', ')}`.trim()
+            : 'not received since the start, a door was opened before it';
+        d.marker = undefined;
+        this.store(true);
+    }
+
+    // ---------------------------------------------------------------- storage and admin
+
+    private get data(): HomeData {
+        return {
+            version: 1,
+            devices: Object.fromEntries(
+                [...this.devices].map(([id, { home, at, marker, shown }]) => [id, { home, at, marker, shown }]),
+            ),
+        };
+    }
+
+    private store(atOnce = false): void {
+        const wait = this.savedAt + SAVE_MS - this.host.now();
+        if (atOnce || wait <= 0) {
+            this.write();
+        } else if (!this.saveDue) {
+            this.saveDue = true;
+            this.host.later(() => {
+                this.saveDue = false;
+                this.write();
+            }, wait);
+        }
+    }
+
+    private write(): void {
+        const { data } = this;
+        const text = JSON.stringify(data);
+        if (text !== this.saved) {
+            this.saved = text;
+            this.savedAt = this.host.now();
+            this.host.save(data);
+        }
+    }
+
+    /** The adapter stops: store what is not stored yet. */
+    shutdown(): void {
+        this.write();
+    }
+
+    /**
+     * For the admin.
+     *
+     * @returns doors and devices as they are now
+     */
+    get status(): HomeStatus {
+        const now = this.host.now();
+        const ago = (at: number): number => Math.max(Math.round((now - at) / 1000), 0);
+        return {
+            entrances: this.entrances.map(e => ({
+                name: e.name,
+                sensor: this.hasSensor(e),
+                open: this.isOpen(e),
+                missing: e.sensors.filter(s => !this.sensors.has(s)),
+            })),
+            devices: [...this.devices].map(([device, d]) => {
+                const state = this.homeStates.find(s => s.device === device);
+                return {
+                    device,
+                    ...this.effective(device, d),
+                    own: d.home,
+                    since: d.at,
+                    marker: d.marker ? (d.marker.inside === undefined ? 'running' : 'paused') : 'none',
+                    ...(d.marker ? { markerAge: ago(d.marker.at) } : {}),
+                    ...(d.waiting ? { waiting: d.waiting } : {}),
+                    ...(d.heard === undefined ? {} : { heard: ago(d.heard) }),
+                    ...(d.last ? { place: typeof d.last.place === 'object' ? 'room' : d.last.place } : {}),
+                    ...(d.room ? { room: d.room.room, roomAge: ago(d.room.at) } : {}),
+                    ...(state ? { state: { id: state.state, value: this.states.get(state.state) ?? null } } : {}),
+                };
+            }),
+        };
+    }
+}

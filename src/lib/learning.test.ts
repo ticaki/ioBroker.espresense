@@ -45,6 +45,8 @@ class World {
     floors: Record<string, string> = {};
     /** receivers that do not report the device below this level */
     limits: Record<string, number> = {};
+    /** devices whose single measurements are needed */
+    measured = new Set<string>();
     private timers: { at: number; run: () => void }[] = [];
     tracker!: SignalTracker;
     learning!: Learning;
@@ -99,6 +101,7 @@ class World {
                     const p = this.positions[id];
                     return p && { x: p[0], y: p[1], floor: this.floors[id] ?? this.house?.base };
                 },
+                measures: device => this.measured.has(device),
                 enumOf: id => this.enums[id],
                 assign: (id, enumId) => !!(this.enums[id] = enumId),
                 release: id => delete this.enums[id],
@@ -2471,6 +2474,59 @@ describe('walks outside (not_home)', () => {
         expect(w.learning.walks).to.have.length(0);
         expect(w.learning.fitsNotHome('phone')).to.equal(undefined);
         expect(w.learning.wants('other')).to.equal(false);
+    });
+});
+
+describe('single measurements for the presence', () => {
+    const all = (): boolean => true;
+
+    it('the last reports count, also if learned rooms are switched off', () => {
+        const w = new World();
+        w.learnAll();
+        w.measured.add('phone');
+        w.send('learnEnable', { enabled: false });
+        w.restart();
+        expect(w.learning.wants('phone')).to.equal(true);
+        expect(w.learning.wants('other')).to.equal(false);
+        expect(w.learning.measure('phone', all)).to.equal('unclear');
+        w.stay('kueche', 60);
+        w.stay('flur', 1);
+        expect(w.learning.measure('phone', all)).to.deep.equal({ room: 'flur' });
+        // nothing else changed
+        expect(w.room()).to.equal(undefined);
+        w.time += 11_000;
+        RECEIVERS.forEach(r => w.tracker.seen(r));
+        expect(w.learning.measure('phone', all)).to.equal('unclear');
+    });
+
+    it('outside: no room fits, or a walk recorded outside fits better', () => {
+        const w = new World();
+        w.learnAll();
+        w.measured.add('phone');
+        PLACES.nowhere = PLACES.kueche.map(v => (v === null ? -40 : v > -70 ? null : -45));
+        w.stay('nowhere', 15);
+        expect(w.learning.measure('phone', all)).to.equal('outside');
+        delete PLACES.nowhere;
+        w.stay('outside', 15);
+        expect(w.learning.measure('phone', all)).to.have.property('room');
+        w.send('walkStart', { room: 'not_home' });
+        w.stay('outside', 60);
+        w.send('walkStop');
+        w.stay('outside', 1);
+        expect(w.learning.measure('phone', all)).to.equal('outside');
+        w.stay('flur', 1);
+        expect(w.learning.measure('phone', all)).to.deep.equal({ room: 'flur' });
+    });
+
+    it('nothing to compare with: too little was learned, or not the rooms that are needed', () => {
+        const w = new World();
+        w.measured.add('phone');
+        w.stay('flur', 5);
+        expect(w.learning.measure('phone', all)).to.equal(undefined);
+        w.learnAll();
+        w.stay('flur', 5);
+        expect(w.learning.measure('phone', rooms => rooms.has('flur'))).to.deep.equal({ room: 'flur' });
+        expect(w.learning.measure('phone', rooms => rooms.has('wohnen'))).to.equal(undefined);
     });
 });
 
