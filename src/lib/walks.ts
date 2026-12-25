@@ -178,7 +178,9 @@ function parseAnchor(v: unknown): WalkAnchor | undefined {
 /**
  * When a walk starts and ends by itself.
  *
- * @param msg delay (one of WALK_DELAYS_S, 0 if missing) and duration (the longest possible one if missing), both in s
+ * @param msg times in s as the admin sends them
+ * @param msg.delay one of WALK_DELAYS_S, 0 if missing
+ * @param msg.duration the longest possible one if missing
  * @param now current time in ms
  * @returns start and end in ms, undefined if a value cannot be used
  */

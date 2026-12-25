@@ -688,6 +688,7 @@ export class Espresense extends utils.Adapter {
                 },
                 roomByDistance: device => this.roomAssignments[device]?.room ?? NOT_HOME,
                 changed: () => {
+                    this.applyNodeRanges();
                     this.updateAllRooms().catch(e => this.log.warn(`Room update failed: ${e}`));
                 },
             },
@@ -1225,7 +1226,7 @@ export class Espresense extends utils.Adapter {
         }
         if (/^(learn|walk|route|test)/.test(obj.command)) {
             answer = { ...this.learning.command(obj.command, msg), panels: this.panels?.panelRooms ?? [] };
-            if (obj.command === 'learnEnable' || obj.command === 'walkStart') {
+            if (obj.command === 'walkStart') {
                 this.applyNodeRanges();
             }
         } else {

@@ -60,12 +60,15 @@ import {
     type WalkStepKind,
 } from './walks';
 import {
+    isReady,
     parseRoomTest,
+    roomState,
     TEST_COUNT_MS,
     TEST_LEAD_MS,
     TEST_TICK_MS,
     TestTally,
     verdictOf,
+    type RoomState,
     type RoomTest,
 } from './room-test';
 import { groupMarks, sameMark } from './same-mark';
@@ -154,11 +157,28 @@ export type Route = {
     points: [number, number][];
 };
 
+/** Decision for one device: learned points and walks together, or only the nearest receiver */
+export type DeviceUse = {
+    /** cleaned device id */
+    device: string;
+    on: boolean;
+    /** test: switched on by the adapter after the final test, user: by hand */
+    by: 'test' | 'user';
+};
+
 export type LearnData = {
     version: 1;
+    /** learned rooms are used for every device without a decision of its own (devices) */
     enabled: boolean;
-    /** also compare with places taken from the recorded walks */
+    /** the same devices are also compared with places taken from the recorded walks */
     useWalks?: boolean;
+    /** devices with a decision of their own */
+    devices?: DeviceUse[];
+    /**
+     * The adapter may switch learned rooms on after the final test although `enabled` is off. false: switched off by
+     * hand; missing: a file of an earlier version, there it is not known why they are off
+     */
+    auto?: boolean;
     rooms: LearnRoom[];
     points: StoredPoint[];
     /** at most one per room */
@@ -393,6 +413,16 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
     if (raw.weak === true) {
         data.weak = true;
     }
+    if (typeof raw.auto === 'boolean') {
+        data.auto = raw.auto;
+    }
+    for (const d of Array.isArray(raw.devices) ? (raw.devices as unknown[]) : []) {
+        const device = isRecord(d) ? text(d.device) : '';
+        if (isRecord(d) && device && !data.devices?.some(o => o.device === device)) {
+            const by = d.by === 'test' ? 'test' : 'user';
+            (data.devices ??= []).push({ device, on: d.on === true, by });
+        }
+    }
     for (const r of raw.rooms as unknown[]) {
         if (isRecord(r) && text(r.id) && !data.rooms.some(o => o.id === r.id)) {
             data.rooms.push({
@@ -619,6 +649,11 @@ export class Learning {
      */
     load(data: LearnData | undefined): void {
         this.data = data ?? emptyData();
+        const { points, enabled, useWalks } = this.data;
+        if (!points.length && !this.storedWalks.length && !enabled && !useWalks) {
+            // nothing learned yet, so nobody switched it off either
+            this.data.auto ??= true;
+        }
         this.rebuild();
         this.ready = true;
         // random start, so that an open admin page notices a restart
@@ -670,12 +705,44 @@ export class Learning {
         this.stopWalking();
     }
 
-    /** Learned points decide on rooms and positions. */
+    /** Learned rooms are used for the devices without a decision of their own. */
     get active(): boolean {
-        return (
-            this.chosen.model.usable &&
-            ((this.data.enabled && this.chosen.enough) || (this.withoutPoints && !this.pointsEnough))
-        );
+        return !!this.usedFor('');
+    }
+
+    private useOf(device: string): DeviceUse | undefined {
+        return this.data.devices?.find(d => d.device === device);
+    }
+
+    /**
+     * What was learned and is used for a device.
+     *
+     * @param device cleaned device id
+     * @returns undefined if it is switched off or not enough
+     */
+    private learnedFor(device: string): Comparison | undefined {
+        const use = this.useOf(device);
+        if (!(use?.on ?? this.data.enabled)) {
+            return undefined;
+        }
+        const from = use ? this.all : this.chosen;
+        return from.enough && from.model.usable ? from : undefined;
+    }
+
+    /**
+     * What decides on room and position of a device.
+     *
+     * @param device cleaned device id
+     * @returns undefined if only the distances do
+     */
+    private usedFor(device: string): Comparison | undefined {
+        const computed = this.withoutPoints && !this.pointsEnough && this.chosen.model.usable;
+        return this.learnedFor(device) ?? (computed ? this.chosen : undefined);
+    }
+
+    /** What is checked for the quality of the rooms: that what is used, if only for some devices */
+    private get checked(): Comparison {
+        return this.data.devices?.some(d => d.on) ? this.all : this.chosen;
     }
 
     /** Points and walks together, whatever is switched on. */
@@ -707,7 +774,7 @@ export class Learning {
 
     /** Nodes shall report weak devices too: since the first walk, or as learned rooms are used. */
     get needsWeak(): boolean {
-        return this.data.weak === true || this.data.enabled;
+        return this.data.weak === true || this.data.enabled || this.data.devices?.some(d => d.on) === true;
     }
 
     get learnRooms(): readonly LearnRoom[] {
@@ -732,7 +799,7 @@ export class Learning {
      */
     wants(device: string): boolean {
         return (
-            this.active ||
+            !!this.usedFor(device) ||
             this.recording?.device === device ||
             this.walking?.device === device ||
             this.testing?.device === device ||
@@ -793,7 +860,8 @@ export class Learning {
         ) {
             this.rebuild();
         }
-        const state = this.active ? this.evaluate(device, byDistance) : undefined;
+        const from = this.usedFor(device);
+        const state = from && this.evaluate(device, byDistance, from);
         if (this.walking?.device === device) {
             this.noteDecision(this.walking, state?.room ?? byDistance, state?.learned ? 1 : 0);
         }
@@ -811,7 +879,7 @@ export class Learning {
         }
     }
 
-    private evaluate(device: string, byDistance: string): LearnedRoomState {
+    private evaluate(device: string, byDistance: string, from: Comparison): LearnedRoomState {
         let room = this.rooms.get(device);
         if (!room) {
             room = new LearnedRoom(this.options);
@@ -819,7 +887,7 @@ export class Learning {
         }
         const state = room.update(
             byDistance,
-            this.modelFor(device).match(this.tracker.signals(device)),
+            this.modelFor(device, from).match(this.tracker.signals(device)),
             this.host.now(),
         );
         const planRoom = state.estimate && this.planRoomOf(state.room);
@@ -849,7 +917,7 @@ export class Learning {
      */
     explain(device: string, state: LearnedRoomState): string {
         const signals = this.tracker.signals(device);
-        const result = this.modelFor(device).match(this.tracker.signals(device));
+        const result = this.modelFor(device, this.usedFor(device) ?? this.chosen).match(signals);
         const heard = Object.entries(signals).map(([r, s]) => `${r} ${s.heard ? Math.round(s.rssi) : 'not heard'}`);
         const rooms = result?.rooms.slice(0, 3).map(r => `${r.room} ${r.deviation.toFixed(2)}`);
         const points = state.estimate?.points
@@ -1109,6 +1177,8 @@ export class Learning {
             this.reset();
         } else if (command === 'learnEnable') {
             error = this.enable(msg.enabled === true);
+        } else if (command === 'learnDeviceEnable') {
+            error = this.enableDevice(msg);
         } else if (command === 'learnUseWalks') {
             this.useWalks(msg.on === true);
         } else if (command !== 'learnGet') {
@@ -1144,7 +1214,7 @@ export class Learning {
      * @param from what may be compared with
      * @returns the model
      */
-    private modelFor(device: string, from: Comparison = this.chosen): FingerprintModel {
+    private modelFor(device: string, from: Comparison): FingerprintModel {
         let model = from.models.get(device);
         if (!model) {
             const { points, converted } = pointsFor(from.points, device);
@@ -1236,7 +1306,7 @@ export class Learning {
     /** A walk was added, deleted or changed: that only matters if walks are used. */
     private walksChanged(): void {
         this.everything = undefined;
-        if (this.data.useWalks) {
+        if (this.data.useWalks || this.data.devices?.some(d => d.on)) {
             this.rebuild();
             this.host.changed();
         }
@@ -1291,7 +1361,7 @@ export class Learning {
         this.calibration = 'running';
         const points = this.groupedPoints;
         const house = this.host.house();
-        const { walkPoints: walked, model: full } = this.chosen;
+        const { walkPoints: walked, model: full } = this.checked;
         // only real points are checked, but with everything the model compares with
         const all = [...points, ...walked];
         const plain = house ? undefined : new FingerprintModel(all);
@@ -1815,7 +1885,8 @@ export class Learning {
             rev: this.revision,
             enabled: data.enabled,
             useWalks: data.useWalks === true,
-            walkPlaces: this.chosen.walkPoints.length,
+            walkPlaces: this.checked.walkPoints.length,
+            devices: this.deviceStates(device),
             usable: this.chosen.enough,
             testable: this.recordedRooms().size >= MIN_ROOMS,
             needed: { points: MIN_POINTS, rooms: MIN_ROOMS, receivers: MIN_RECEIVERS },
@@ -1887,8 +1958,10 @@ export class Learning {
 
     private live(device: string): object {
         const byDistance = this.host.roomByDistance(device);
-        const state = this.evaluate(device, byDistance);
-        const result = this.modelFor(device).match(this.tracker.signals(device));
+        // nothing is used yet: show what it would be like
+        const from = this.usedFor(device) ?? (this.chosen.enough ? this.chosen : this.all);
+        const state = this.evaluate(device, byDistance, from);
+        const result = this.modelFor(device, from).match(this.tracker.signals(device));
         return {
             byDistance,
             room: state.learned ? state.room : byDistance,
@@ -2061,6 +2134,8 @@ export class Learning {
         this.data.enabled = false;
         this.data.useWalks = undefined;
         this.data.weak = undefined;
+        this.data.devices = undefined;
+        this.data.auto = true;
         this.host.log.info(`All learned points deleted (${this.data.points.length})`);
         this.dropRooms([...this.data.rooms]);
     }
@@ -2319,17 +2394,57 @@ export class Learning {
         return undefined;
     }
 
+    /**
+     * By hand for all devices, also for those with a decision of their own.
+     *
+     * @param enabled use the learned rooms
+     * @returns error
+     */
     private enable(enabled: boolean): LearnError | undefined {
         if (enabled && !this.chosen.enough) {
             return 'notEnough';
         }
-        if (enabled !== this.data.enabled) {
+        if (enabled !== this.data.enabled || this.data.devices?.some(d => d.on !== enabled)) {
             this.data.enabled = enabled;
+            this.data.devices = this.data.devices?.map(d => (d.on === enabled ? d : { ...d, on: enabled, by: 'user' }));
+            if (!enabled) {
+                this.data.auto = false;
+            }
             this.host.log.info(`Learned points are ${enabled ? 'used' : 'no longer used'} for rooms and positions`);
             this.store();
             this.host.changed();
         }
         return undefined;
+    }
+
+    /**
+     * By hand for one device.
+     *
+     * @param msg device, enabled
+     * @returns error
+     */
+    private enableDevice(msg: Record<string, unknown>): LearnError | undefined {
+        const device = text(msg.device);
+        if (!device) {
+            return 'noDevice';
+        }
+        if (typeof msg.enabled !== 'boolean') {
+            return 'invalid';
+        }
+        if (msg.enabled && !this.all.enough) {
+            return 'notLearned';
+        }
+        this.decideFor({ device, on: msg.enabled, by: 'user' });
+        return undefined;
+    }
+
+    private decideFor(use: DeviceUse): void {
+        this.data.devices = [...(this.data.devices ?? []).filter(d => d.device !== use.device), use];
+        this.host.log.info(
+            `Learned points and walks are ${use.on ? 'used' : 'not used'} for the rooms of ${use.device}${use.by === 'test' ? ': all rooms were tested' : ''}`,
+        );
+        this.store();
+        this.host.changed();
     }
 
     private skip(msg: Record<string, unknown>): LearnError | undefined {
@@ -2841,6 +2956,70 @@ export class Learning {
             `Test of ${room} with ${device}: recognised ${percent(result.learned)} of the time, by the nearest receiver ${percent(result.nearest)}${result.confused ? `, taken for ${result.confused} most often` : ''}`,
         );
         this.store(false);
+        this.enableTested(device);
+    }
+
+    /**
+     * After the final test the learned rooms are switched on for the device, if they are better for it than the nearest
+     * receiver. What was switched off by hand stays off, the admin only offers it.
+     *
+     * @param device the device that was tested
+     */
+    private enableTested(device: string): void {
+        const use = this.useOf(device);
+        // for all devices on by the old switch: from now on this device is compared with points and walks together
+        const allowed = !use && (this.data.enabled || this.data.auto === true);
+        if (allowed && isReady(this.roomStates(device).map(r => r.state))) {
+            this.decideFor({ device, on: true, by: 'test' });
+        }
+    }
+
+    /**
+     * What is missing before the learned rooms are switched on for a device.
+     *
+     * @param device cleaned device id
+     * @param recorded rooms with recordings
+     * @returns every learned room and every receiver without one; rooms that are the same count once
+     */
+    private roomStates(device: string, recorded = this.recordedRooms()): { room: string; state: RoomState }[] {
+        const rooms = new Set([
+            ...this.data.rooms.map(r => this.canonical(r.id)),
+            ...this.tracker.receiverIds.map(r => this.belongsTo(r)),
+        ]);
+        return [...rooms].map(room => {
+            const test = this.data.tests?.find(t => t.device === device && this.canonical(t.room) === room);
+            return { room, state: roomState(recorded.has(room), test, !!test && this.isOutdated(test)) };
+        });
+    }
+
+    /**
+     * Use of the learned rooms per device, for the admin.
+     *
+     * @param device device chosen in the admin
+     * @returns this one and all with recordings, tests or a decision of their own
+     */
+    private deviceStates(device: string): object[] {
+        const { devices = [], tests = [], points } = this.data;
+        const known = new Set([...devices, ...tests, ...points, ...this.storedWalks].map(d => d.device));
+        if (device) {
+            known.add(device);
+        }
+        known.delete('');
+        const recorded = this.recordedRooms();
+        return [...known].map(id => {
+            const use = this.useOf(id);
+            const on = !!this.learnedFor(id);
+            const rooms = this.roomStates(id, recorded);
+            const ready = isReady(rooms.map(r => r.state));
+            return {
+                device: id,
+                on,
+                by: use?.by ?? (this.data.enabled ? 'all' : undefined),
+                ready,
+                offer: ready && !on,
+                rooms,
+            };
+        });
     }
 
     private testStatus({ room, device, from, until, tally }: Testing, now: number): object {
@@ -2939,7 +3118,7 @@ export class Learning {
         // rooms of the plan can be recognised without any point of their own
         const places = !this.host.houseOptions().onlyPoints;
         const checkable = (room: string): boolean => count(room) > 1 || (places && !!this.planRoomOf(room));
-        const all = [...points, ...this.chosen.walkPoints];
+        const all = [...points, ...this.checked.walkPoints];
         const plain = house ? undefined : new FingerprintModel(all);
         const every = Math.max(Math.ceil(points.length / CHECK_POINTS), 1);
         const pairs = new Map<string, { rooms: [string, string]; count: number; narrow: number }>();

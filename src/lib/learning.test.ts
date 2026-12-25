@@ -14,6 +14,7 @@ const PLACES: Record<string, (number | null)[]> = {
     flur: [-80, -71, -66, -80],
     flur2: [-76, -66, -70, -78],
     schlafen: [null, -81, -55, null],
+    wohnen: [-74, -83, null, -52],
     bad: [-73, -62, -80, null],
     bad2: [-70, -60, -82, null],
 };
@@ -370,7 +371,7 @@ describe('learning', () => {
         w.send('learnSkip', { room: 'flur' });
         expect(w.data.rooms.find(r => r.id === 'flur')?.target).to.equal(3);
         w.send('learnReset');
-        expect(w.data).to.deep.equal({ version: 1, enabled: false, rooms: [], points: [] });
+        expect(w.data).to.deep.equal({ version: 1, enabled: false, auto: true, rooms: [], points: [] });
         expect(w.removed).to.include('Gaeste_Bad');
     });
 
@@ -628,12 +629,13 @@ describe('learning', () => {
         expect(tab('learnStart', { room: 'flur', x: 5, y: 5 })).to.not.have.property('error');
         w.stay('flur', RECORD_MS / 1000 + 2, -6, 'tab');
         const learning = w.learning as any;
-        const ids: string[] = learning.modelFor('tab').points.map((p: { id: string }) => p.id);
+        const ids: string[] = learning.modelFor('tab', learning.chosen).points.map((p: { id: string }) => p.id);
         // 6 points of the phone converted, the one at the base is replaced by the real one
         expect(ids.filter(id => id.endsWith('~tab'))).to.have.length(6);
         expect(ids.filter(id => !id.includes('~'))).to.have.length(1);
         // the phone sees the tablet's point converted as well, but has its own at the same place
-        expect(learning.modelFor('phone').points.some((p: { id: string }) => p.id.includes('~'))).to.equal(false);
+        const phone: { id: string }[] = learning.modelFor('phone', learning.chosen).points;
+        expect(phone.some(p => p.id.includes('~'))).to.equal(false);
         w.stay('kueche', 40, -6, 'tab');
         expect(w.room('tab')).to.equal('kueche');
         // changing the room takes a while
@@ -1594,6 +1596,11 @@ describe('walks: learning without a floor plan', () => {
 });
 
 describe('final test', () => {
+    const walk = (w: World, room: string, device = 'phone'): void => {
+        expect(w.send('walkStart', { room, device })).to.not.have.property('error');
+        w.stay(room, 40, 0, device);
+        expect(w.send('walkStop')).to.not.have.property('error');
+    };
     /** walks in three rooms, nothing is switched on */
     const world = (): World => {
         const w = new World();
@@ -1602,11 +1609,6 @@ describe('final test', () => {
             walk(w, room);
         }
         return w;
-    };
-    const walk = (w: World, room: string, device = 'phone'): void => {
-        expect(w.send('walkStart', { room, device })).to.not.have.property('error');
-        w.stay(room, 40, 0, device);
-        expect(w.send('walkStop')).to.not.have.property('error');
     };
     /**
      * @param w the world
@@ -1765,6 +1767,149 @@ describe('final test', () => {
         expect(tests()).to.deep.equal([['kueche', 'hall']]);
         w.send('learnReset');
         expect(w.data.tests).to.deep.equal([]);
+    });
+
+    // state of the device as the admin gets it
+    const use = (w: World, device = 'phone'): any =>
+        w.send('learnGet', { device }).devices.find((d: any) => d.device === device);
+    /**
+     * Test every room with a receiver while the nearest receiver is always the one in the hall.
+     *
+     * @param w the world
+     * @param device the device
+     */
+    const testAll = (w: World, device = 'phone'): void => {
+        w.byDistance = 'flur';
+        for (const room of ['kueche', 'flur', 'schlafen', 'wohnen']) {
+            test(w, room, room, device);
+        }
+    };
+    /** All rooms with a receiver are learned. */
+    const complete = (): World => {
+        const w = world();
+        w.send('learnRoomSave', { id: 'wohnen', name: 'wohnen' });
+        walk(w, 'wohnen');
+        return w;
+    };
+
+    it('switched on by itself for the tested device, once every room with a receiver was tested', () => {
+        const w = world();
+        w.byDistance = 'flur';
+        test(w, 'kueche');
+        test(w, 'flur');
+        test(w, 'schlafen');
+        // the living room has a receiver but was not learned: it would be taken for another room
+        const states = (d: any): string[] => d.rooms.map((r: any) => `${r.room} ${r.state}`);
+        expect(use(w)).to.include({ on: false, ready: false, offer: false, by: undefined });
+        expect(states(use(w))).to.deep.equal(['kueche better', 'flur same', 'schlafen better', 'wohnen record']);
+        w.send('learnRoomSave', { id: 'wohnen', name: 'wohnen' });
+        walk(w, 'wohnen');
+        expect(states(use(w))).to.deep.equal(['kueche retest', 'flur retest', 'schlafen retest', 'wohnen test']);
+        testAll(w);
+        expect(use(w)).to.include({ on: true, ready: true, offer: false, by: 'test' });
+        // points and walks together, although the switches for all devices are off
+        expect(w.send('learnGet')).to.include({ enabled: false, useWalks: false });
+        w.stay('kueche', 60);
+        expect(w.room()).to.equal('kueche');
+        // others were not tested
+        w.stay('kueche', 60, 0, 'watch');
+        expect(w.room('watch')).to.equal(undefined);
+        expect(use(w, 'watch')).to.include({ on: false, ready: false });
+        w.restart();
+        w.stay('kueche', 60);
+        expect(w.room()).to.equal('kueche');
+        expect(w.learning.needsWeak).to.equal(true);
+    });
+
+    it('not switched on if a room got worse or none better', () => {
+        const w = complete();
+        for (const room of ['kueche', 'flur', 'schlafen', 'wohnen']) {
+            w.byDistance = room;
+            test(w, room);
+        }
+        expect(use(w)).to.include({ on: false, ready: false });
+        w.byDistance = 'kueche';
+        test(w, 'schlafen');
+        expect(use(w)).to.include({ on: true, ready: true });
+        const other = complete();
+        other.byDistance = 'kueche';
+        test(other, 'kueche', 'flur');
+        other.byDistance = 'flur';
+        test(other, 'flur');
+        test(other, 'schlafen');
+        test(other, 'wohnen');
+        expect(use(other).rooms[0].state).to.equal('worse');
+        expect(use(other)).to.include({ on: false, ready: false });
+    });
+
+    it('switched off by hand stays off and is only offered', () => {
+        const w = complete();
+        testAll(w);
+        expect(w.send('learnDeviceEnable', { device: 'phone', enabled: false })).to.not.have.property('error');
+        expect(use(w)).to.include({ on: false, by: 'user', offer: true });
+        testAll(w);
+        w.restart();
+        expect(use(w)).to.include({ on: false, by: 'user', offer: true });
+        w.send('learnDeviceEnable', { device: 'phone', enabled: true });
+        expect(use(w)).to.include({ on: true, by: 'user', offer: false });
+        // the switch for all devices counts for this one too, and for those tested later
+        w.send('learnEnable', { enabled: false });
+        expect(use(w)).to.include({ on: false, by: 'user', offer: true });
+        testAll(w, 'watch');
+        expect(use(w, 'watch')).to.include({ on: false, by: undefined, offer: true });
+        // everything deleted: starts from the beginning
+        w.send('learnReset');
+        expect(w.data.devices).to.equal(undefined);
+        expect(w.data.auto).to.equal(true);
+    });
+
+    it('switching a device by hand needs a device, a value and learned rooms', () => {
+        const w = new World();
+        const enable = (msg: object): string => w.send('learnDeviceEnable', msg).error;
+        expect(enable({ device: '', enabled: true })).to.equal('learnError_noDevice');
+        expect(enable({ device: 'phone' })).to.equal('learnError_invalid');
+        expect(enable({ device: 'phone', enabled: true })).to.equal('learnError_notLearned');
+        expect(w.data.devices).to.equal(undefined);
+    });
+
+    it('a file of an earlier version: nothing changes until the device passed the tests', () => {
+        const recorded = complete();
+        recorded.record('kueche', 'kueche', 1, 1);
+        recorded.record('kueche', 'kueche', 2, 1);
+        recorded.record('flur', 'flur', 5, 5);
+        recorded.record('flur', 'flur', 6, 5);
+        const { version, rooms, points } = recorded.data;
+        for (const enabled of [false, true]) {
+            for (const useWalks of [undefined, true]) {
+                const w = new World();
+                w.files = { ...recorded.files };
+                w.time = recorded.time;
+                w.saved = JSON.stringify({ version, enabled, useWalks, rooms, points });
+                w.restart();
+                const what = `enabled ${enabled}, walks ${useWalks}`;
+                const check = (): void => {
+                    expect(w.send('learnGet'), what).to.include({ enabled, useWalks: !!useWalks, usable: true });
+                    expect(w.send('learnGet').walkPlaces > 0, what).to.equal(!!useWalks);
+                    w.stay('schlafen', 90);
+                    if (enabled && !useWalks) {
+                        // known from a walk only
+                        expect(w.room(), what).to.not.equal('schlafen');
+                    } else {
+                        expect(w.room(), what).to.equal(enabled ? 'schlafen' : undefined);
+                    }
+                };
+                check();
+                w.byDistance = 'flur';
+                test(w, 'kueche');
+                expect(w.data.devices, what).to.equal(undefined);
+                check();
+                testAll(w);
+                // it is not known whether it was switched off by hand
+                expect(use(w), what).to.include(
+                    enabled ? { on: true, by: 'test', offer: false } : { on: false, by: undefined, offer: true },
+                );
+            }
+        }
     });
 
     it('receivers in the same ioBroker room are the same room', () => {
