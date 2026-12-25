@@ -59,7 +59,7 @@ import {
     type WalkStep,
     type WalkStepKind,
 } from './walks';
-import { groupMarks } from './same-mark';
+import { groupMarks, sameMark } from './same-mark';
 import { walkPlaces } from './walk-places';
 import {
     CHECK_WALK_PLACES,
@@ -131,12 +131,17 @@ type Place = {
     replaces?: string;
 };
 
-/** Way of the device in the guided walks of a room, it starts and ends at a learned point */
+/** Place in a room where the way of a guided walk starts and ends */
+export type RouteStart = { x: number; y: number; floor?: string };
+
+/** Way of the device in the guided walks of a room, it starts and ends at a learned point or simply at a place */
 export type Route = {
     room: string;
     /** id of the learned point */
-    anchor: string;
-    /** waypoints without the anchor, in the direction of the first round */
+    anchor?: string;
+    /** the place, only without a learned point; it is no learned point and never compared with */
+    start?: RouteStart;
+    /** waypoints without the start, in the direction of the first round */
     points: [number, number][];
 };
 
@@ -382,13 +387,17 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
     for (const r of Array.isArray(raw.routes) ? (raw.routes as unknown[]) : []) {
         const points = isRecord(r) ? routePoints(r.points) : undefined;
         if (
-            isRecord(r) &&
-            points &&
-            data.rooms.some(o => o.id === r.room) &&
-            data.points.some(p => p.id === r.anchor) &&
-            !data.routes?.some(o => o.room === r.room)
+            !isRecord(r) ||
+            !points ||
+            !data.rooms.some(o => o.id === r.room) ||
+            data.routes?.some(o => o.room === r.room)
         ) {
-            (data.routes ??= []).push({ room: r.room as string, anchor: r.anchor as string, points });
+            continue;
+        }
+        const start = r.anchor === undefined ? routeStartIn(r.start) : undefined;
+        if (start || data.points.some(p => p.id === r.anchor)) {
+            const from = start ? { start } : { anchor: r.anchor as string };
+            (data.routes ??= []).push({ room: r.room as string, ...from, points });
         }
     }
     const pending = point(raw.pending);
@@ -421,6 +430,11 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
 
 function floorIn(v: Record<string, unknown>): { floor?: string } {
     return text(v.floor) ? { floor: text(v.floor) } : {};
+}
+
+function routeStartIn(v: unknown): RouteStart | undefined {
+    const [x, y] = isRecord(v) ? [coordinate(v.x), coordinate(v.y)] : [];
+    return x === undefined || y === undefined ? undefined : { x, y, ...floorIn(v as Record<string, unknown>) };
 }
 
 function replacesOf(v: unknown): { replaces?: string } {
@@ -1034,9 +1048,14 @@ export class Learning {
         }
         // a room that is not drawn, e.g. the balcony: its points know the floor
         const known = this.data.rooms.find(r => r.id === id);
-        return known && !known.receiver
-            ? this.data.points.find(p => p.room === id && house.floors?.some(f => f.id === p.floor))?.floor
-            : this.host.floorOf(id);
+        if (!known || known.receiver) {
+            return this.host.floorOf(id);
+        }
+        const drawn = (floor: string | undefined): boolean => !!house.floors?.some(f => f.id === floor);
+        return (
+            this.data.points.find(p => p.room === id && drawn(p.floor))?.floor ??
+            this.data.routes?.find(r => r.room === id && drawn(r.start?.floor))?.start?.floor
+        );
     }
 
     /**
@@ -1381,9 +1400,12 @@ export class Learning {
         };
         // before the points: the floor of a route is the one of its anchor in the plan until now
         for (const route of this.data.routes ?? []) {
-            const anchor = this.data.points.find(p => p.id === route.anchor);
-            const floor = anchor && this.onFloor(anchor).floor;
-            route.points = route.points.map(p => plan.follow(p, floor).point);
+            const start = this.startOf(route);
+            route.points = route.points.map(p => plan.follow(p, start?.floor).point);
+            if (route.start && start) {
+                const { point, floor } = plan.follow([start.x, start.y], start.floor);
+                route.start = { x: point[0], y: point[1], ...(floor === undefined ? {} : { floor }) };
+            }
         }
         this.data.points = this.data.points.map(follow);
         if (this.data.pending) {
@@ -1901,17 +1923,36 @@ export class Learning {
 
     // ---------------------------------------------------------------- routes
 
-    /** A route needs its room and its anchor in this room. */
+    /** A route needs its room, and its learned point in this room if it starts at one. */
     private pruneRoutes(): void {
         const { routes, rooms, points } = this.data;
         this.data.routes = routes?.filter(route => {
             const anchor = points.find(p => p.id === route.anchor);
             return (
                 rooms.some(r => r.id === route.room) &&
-                !!anchor &&
-                this.canonical(anchor.room) === this.canonical(route.room)
+                (!!route.start || (!!anchor && this.canonical(anchor.room) === this.canonical(route.room)))
             );
         });
+    }
+
+    /**
+     * Where a route starts.
+     *
+     * @param route the route
+     * @returns the place with its floor in the plan, undefined if its learned point is gone
+     */
+    private startOf(route: Route): RouteStart | undefined {
+        const from = route.start ?? this.data.points.find(p => p.id === route.anchor);
+        if (!from) {
+            return undefined;
+        }
+        const { x, y, floor } = this.onFloor<Place>({
+            room: route.room,
+            x: from.x,
+            y: from.y,
+            ...(from.floor ? { floor: from.floor } : {}),
+        });
+        return { x, y, ...(floor === undefined ? {} : { floor }) };
     }
 
     private moveRoutes(from: string, to: string): void {
@@ -1934,47 +1975,54 @@ export class Learning {
     }
 
     /**
-     * Room and anchor of a route as the admin names them.
+     * Room and start of a route as the admin names them.
      *
-     * @param msg room, anchor
-     * @returns both or why they cannot be used
+     * @param msg room and anchor (id of a learned point) or x, y, floor
+     * @returns a route without waypoints and its start on the floor, or why they cannot be used
      */
-    private routeStart(msg: Record<string, unknown>): { room: string; anchor: StoredPoint } | LearnError {
+    private routeStart(msg: Record<string, unknown>): { route: Omit<Route, 'points'>; start: RouteStart } | LearnError {
         const room = this.data.rooms.find(r => r.id === msg.room)?.id;
         if (!room) {
             return 'noRoom';
+        }
+        if (msg.anchor === undefined || msg.anchor === '') {
+            const place = this.placeInside(room, msg);
+            if (typeof place === 'string') {
+                return place;
+            }
+            const { x, y, floor } = place;
+            const start = { x, y, ...(floor ? { floor } : {}) };
+            return { route: { room, start }, start };
         }
         const anchor = this.data.points.find(p => p.id === msg.anchor);
         if (!anchor || this.canonical(anchor.room) !== this.canonical(room)) {
             return 'invalid';
         }
-        return { room, anchor: this.onFloor(anchor) };
+        return { route: { room, anchor: anchor.id }, start: this.onFloor(anchor) };
     }
 
     private routeSave(msg: Record<string, unknown>): LearnError | undefined {
-        const start = this.routeStart(msg);
-        if (typeof start === 'string') {
-            return start;
+        const from = this.routeStart(msg);
+        if (typeof from === 'string') {
+            return from;
         }
+        const { route, start } = from;
         const points = routePoints(msg.points);
         if (!points) {
             return 'invalid';
         }
         const house = this.host.house();
-        const own = this.planRoomOf(start.room);
+        const own = this.planRoomOf(route.room);
         const elsewhere = (p: [number, number]): boolean => {
-            const at = house && roomAt(house, p, start.anchor.floor);
+            const at = house && roomAt(house, p, start.floor);
             // rooms touch each other: a little beyond the own outline is still this room
             return !!at && at.id !== own?.id && !(own && nearestOnPolygon(p, own.points).distance <= WALL_REACH);
         };
         if (points.some(elsewhere)) {
             return 'otherRoom';
         }
-        const before = this.routeOf(start.room);
-        this.data.routes = [
-            ...(this.data.routes ?? []).filter(r => r !== before),
-            { room: start.room, anchor: start.anchor.id, points },
-        ];
+        const before = this.routeOf(route.room);
+        this.data.routes = [...(this.data.routes ?? []).filter(r => r !== before), { ...route, points }];
         this.store(false);
         return undefined;
     }
@@ -1992,16 +2040,16 @@ export class Learning {
     /**
      * Proposal for a route, nothing is stored.
      *
-     * @param msg room, anchor
+     * @param msg as for routeSave, without the waypoints
      * @returns the proposal, no points without an outline of the room; or an error
      */
     private routeSuggest(msg: Record<string, unknown>): Route | LearnError {
-        const start = this.routeStart(msg);
-        if (typeof start === 'string') {
-            return start;
+        const from = this.routeStart(msg);
+        if (typeof from === 'string') {
+            return from;
         }
-        const { room, anchor } = start;
-        const outline = this.planRoomOf(room);
+        const { route, start } = from;
+        const outline = this.planRoomOf(route.room);
         const house = this.host.house();
         const here = <T extends { floor?: string }>(items: T[] = []): T[] =>
             items.filter(i => i.floor === outline?.floor);
@@ -2013,7 +2061,7 @@ export class Learning {
             points = outline
                 ? suggestRoute(
                       outline.points,
-                      [anchor.x, anchor.y],
+                      [start.x, start.y],
                       blocks.map(f => f.points),
                       here(house?.walls),
                   )
@@ -2022,7 +2070,7 @@ export class Learning {
                 break;
             }
         }
-        return { room, anchor: anchor.id, points };
+        return { ...route, points };
     }
 
     /**
@@ -2049,6 +2097,30 @@ export class Learning {
             return 'noRoom';
         }
         return { room, x, y, ...(floor ? { floor } : {}) };
+    }
+
+    /**
+     * A place that has to lie in a certain room.
+     *
+     * @param room the room
+     * @param msg x, y, floor
+     * @returns the place or why it cannot be used
+     */
+    private placeInside(
+        room: string,
+        msg: Record<string, unknown>,
+    ): Exclude<ReturnType<Learning['placeOf']>, string> | LearnError {
+        const place = this.placeOf({ ...msg, room });
+        if (typeof place === 'string') {
+            return place === 'noRoom' ? 'otherRoom' : place;
+        }
+        // placeOf keeps the chosen room in a room of the plan that was not learned
+        const house = this.host.house();
+        const own = this.planRoomOf(room);
+        const at = house && roomAt(house, [place.x, place.y], place.floor);
+        return this.canonical(place.room) !== this.canonical(room) || (own && at && at.id !== own.id)
+            ? 'otherRoom'
+            : place;
     }
 
     /**
@@ -2240,29 +2312,9 @@ export class Learning {
         if (this.storedWalks.length >= MAX_WALKS) {
             return 'tooMany';
         }
-        let anchor: WalkAnchor | undefined;
-        if (msg.point !== undefined && msg.point !== '') {
-            const point = this.data.points.find(p => p.id === msg.point);
-            if (!point || this.canonical(point.room) !== this.canonical(room)) {
-                return 'invalid';
-            }
-            const route = this.routeOf(room);
-            if (route?.anchor !== point.id) {
-                return 'noRoute';
-            }
-            const height = carryHeight(msg.height);
-            if (height === undefined) {
-                return 'invalid';
-            }
-            const { x, y, floor } = this.onFloor(point);
-            anchor = {
-                point: point.id,
-                x,
-                y,
-                ...(floor ? { floor } : {}),
-                route: route.points.map(([px, py]) => [px, py]),
-                height,
-            };
+        const anchor = this.walkAnchor(room, msg);
+        if (typeof anchor === 'string') {
+            return anchor;
         }
         const walking: Walking = {
             room,
@@ -2288,6 +2340,39 @@ export class Learning {
             }
         }, WALK_MAX_MS + 1500);
         return undefined;
+    }
+
+    /**
+     * Start of a guided walk, on the stored route of its room.
+     *
+     * @param room the room
+     * @param msg point (id of a learned point) or x, y, floor; height
+     * @returns undefined for a free walk, or why the walk cannot be guided
+     */
+    private walkAnchor(room: string, msg: Record<string, unknown>): WalkAnchor | undefined | LearnError {
+        const byPoint = msg.point !== undefined && msg.point !== '';
+        if (!byPoint && msg.x === undefined && msg.y === undefined) {
+            return undefined;
+        }
+        const from = this.routeStart({ ...msg, room, anchor: byPoint ? msg.point : undefined });
+        if (typeof from === 'string') {
+            return from;
+        }
+        const route = this.routeOf(room);
+        const start = route && this.startOf(route);
+        if (!start || (byPoint ? route.anchor !== msg.point : !sameMark(start, from.start))) {
+            return 'noRoute';
+        }
+        const height = carryHeight(msg.height);
+        if (height === undefined) {
+            return 'invalid';
+        }
+        return {
+            ...(route.anchor === undefined ? {} : { point: route.anchor }),
+            ...start,
+            route: route.points.map(([x, y]) => [x, y]),
+            height,
+        };
     }
 
     private walkStop(): LearnError | undefined {
@@ -2327,16 +2412,9 @@ export class Learning {
         if (walking.marks.length >= WALK_MAX_MARKS) {
             return 'tooMany';
         }
-        const place = this.placeOf({ ...msg, room: walking.room });
+        const place = this.placeInside(walking.room, msg);
         if (typeof place === 'string') {
-            return place === 'noRoom' ? 'otherRoom' : place;
-        }
-        // placeOf keeps the chosen room in a room of the plan that was not learned
-        const house = this.host.house();
-        const own = this.planRoomOf(walking.room);
-        const at = house && roomAt(house, [place.x, place.y], place.floor);
-        if (this.canonical(place.room) !== this.canonical(walking.room) || (own && at && at.id !== own.id)) {
-            return 'otherRoom';
+            return place;
         }
         walking.marks.push([Math.min(this.host.now() - walking.start, WALK_MAX_MS), place.x, place.y]);
         return undefined;

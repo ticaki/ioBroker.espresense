@@ -32,9 +32,10 @@ export type WalkMark = [ms: number, x: number, y: number];
 export type WalkStepKind = (typeof WALK_STEP_KINDS)[number];
 /** ms since the start */
 export type WalkStep = [ms: number, kind: WalkStepKind];
-/** Learned point a guided walk started at; copied, the point may be moved or deleted later */
+/** Where a guided walk started; copied, a learned point may be moved or deleted later */
 export type WalkAnchor = {
-    point: string;
+    /** id of the learned point, missing if it was only a place */
+    point?: string;
     x: number;
     y: number;
     floor?: string;
@@ -88,7 +89,7 @@ export type WalkInfo = {
     reports: { [receiver: string]: number };
     /** number of places marked by the user */
     marks: number;
-    /** a guided walk from a learned point */
+    /** a guided walk along a route */
     anchored: boolean;
     /** carrying height of a guided walk */
     height?: number;
@@ -160,9 +161,9 @@ function parseAnchor(v: unknown): WalkAnchor | undefined {
     const [point, floor] = [text(v.point), text(v.floor)];
     const [x, y] = [coordinate(v.x), coordinate(v.y)];
     const [route, height] = [routePoints(v.route), carryHeight(v.height)];
-    return point && x !== undefined && y !== undefined
+    return (point || v.point === undefined) && x !== undefined && y !== undefined
         ? {
-              point,
+              ...(point ? { point } : {}),
               x,
               y,
               ...(floor ? { floor } : {}),

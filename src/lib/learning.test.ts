@@ -1271,6 +1271,104 @@ describe('routes', () => {
     });
 });
 
+describe('routes: start at a place without a learned point', () => {
+    const START = { x: 1, y: 1 };
+    const POINTS: [number, number][] = [
+        [2, 1],
+        [2, 2],
+    ];
+    const world = (): World => {
+        const w = new World();
+        w.send('learnRoomSave', { id: 'kueche', name: 'Küche' });
+        w.send('learnRoomSave', { id: 'flur', name: 'Flur' });
+        return w;
+    };
+
+    it('stored in the route only: no learned point, kept over a restart, gone with its room', () => {
+        const w = world();
+        expect(w.send('routeSave', { room: 'kueche', points: POINTS }).error).to.equal('learnError_invalid');
+        const route = { room: 'kueche', start: START, points: POINTS };
+        expect(w.send('routeSave', { room: 'kueche', ...START, points: POINTS }).routes).to.deep.equal([route]);
+        expect(w.data.points).to.deep.equal([]);
+        w.restart();
+        expect(w.send('learnGet').routes).to.deep.equal([route]);
+        w.learning.renameReceiver('kueche', 'kitchen');
+        expect(w.data.routes).to.deep.equal([{ ...route, room: 'kitchen' }]);
+        w.send('learnRoomDelete', { id: 'kitchen' });
+        expect(w.data.routes).to.deep.equal([]);
+    });
+
+    it('unusable ones are dropped when read, those with a learned point stay as they were', () => {
+        const w = new World();
+        w.learnAll();
+        const [point] = w.data.points;
+        const anchored = { room: 'kueche', anchor: point.id, points: POINTS };
+        const placed = { room: 'flur', start: { ...START, floor: 'eg' }, points: POINTS };
+        const read = (routes: unknown[]): unknown => parseLearnData({ ...w.data, routes })?.routes;
+        expect(read([anchored, placed])).to.deep.equal([anchored, placed]);
+        expect(
+            read([
+                { ...anchored, anchor: 'gone' },
+                { ...placed, start: { x: 1 } },
+                { ...placed, start: undefined },
+                { ...placed, room: 'nowhere' },
+            ]),
+        ).to.equal(undefined);
+    });
+
+    it('a guided walk starts there, only on the stored route', () => {
+        const w = world();
+        const start = (msg: object): any => w.send('walkStart', { room: 'kueche', ...START, height: 1.2, ...msg });
+        expect(start({}).error).to.equal('learnError_noRoute');
+        w.send('routeSave', { room: 'kueche', ...START, points: POINTS });
+        expect(start({ x: 5 }).error).to.equal('learnError_noRoute');
+        expect(start({ y: undefined }).error).to.equal('learnError_invalid');
+        expect(start({ height: undefined }).error).to.equal('learnError_invalid');
+        const anchor = { ...START, route: POINTS, height: 1.2 };
+        expect(start({}).walking.anchor).to.deep.equal(anchor);
+        w.stay('kueche', 30);
+        w.send('walkStep', { kind: 'lying' });
+        expect(w.send('walkStop').walks[0]).to.include({ anchored: true, height: 1.2 });
+        expect(parseWalk(JSON.parse(Object.values(w.files)[0]))?.anchor).to.deep.equal(anchor);
+        // known places, but still no learned point
+        w.send('learnUseWalks', { on: true });
+        expect(w.data.points).to.deep.equal([]);
+        const places = (w.learning as any).placesOfWalks();
+        expect(places.some((p: any) => !p.vague && p.x === 1 && p.y === 1)).to.equal(true);
+    });
+
+    it('a route from a learned point can be started with its place too', () => {
+        const w = new World();
+        w.learnAll();
+        const point = w.data.points.find(p => p.room === 'kueche')!;
+        w.send('routeSave', { room: 'kueche', anchor: point.id, points: POINTS });
+        const answer = w.send('walkStart', { room: 'kueche', x: point.x, y: point.y, height: 1 });
+        expect(answer.walking.anchor).to.include({ point: point.id, x: point.x, y: point.y });
+    });
+
+    it('with a plan: inside the room, proposal from there, follows a corrected plan', () => {
+        const w = new World();
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        const [first, second] = w.house.rooms;
+        const inside = (room: typeof first): { x: number; y: number } => {
+            const [x, y] = suggestPlaces(room, 1)[0];
+            return { x, y };
+        };
+        w.send('learnRoomSave', { name: 'Eins', planRoom: first.id });
+        const at = inside(first);
+        expect(w.send('routeSuggest', { room: 'Eins', ...inside(second) }).error).to.equal('learnError_otherRoom');
+        const { suggestion } = w.send('routeSuggest', { room: 'Eins', ...at });
+        expect(suggestion).to.deep.include({ room: 'Eins', start: { ...at, floor: first.floor } });
+        expect(suggestion.points.length).to.be.at.least(2);
+        expect(w.data.routes).to.equal(undefined);
+        expect(w.send('routeSave', { room: 'Eins', ...at, points: suggestion.points })).to.not.have.property('error');
+        w.learning.followPlan({ moved: true, follow: ([x, y], floor) => ({ point: [x + 1, y], floor }) });
+        const [route] = w.data.routes!;
+        expect(route.start).to.deep.equal({ x: at.x + 1, y: at.y, floor: first.floor });
+        expect(route.points[0]).to.deep.equal([suggestion.points[0][0] + 1, suggestion.points[0][1]]);
+    });
+});
+
 describe('walks: used for recognising', () => {
     /** a walk in the kitchen with signals that fit none of the learned points */
     const world = (): World => {
