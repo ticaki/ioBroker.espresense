@@ -644,6 +644,7 @@ tests.integration(path.join(__dirname, '..'), {
                             reports: { flur: 60, kueche: 60 },
                             marks: 0,
                             anchored: true,
+                            rounds: 0,
                         },
                     ]);
                     const stored = async () => JSON.parse((await db.readFile(NS, 'learning/walks/w1.json', null)).file.toString());

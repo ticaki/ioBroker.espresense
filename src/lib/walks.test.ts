@@ -65,7 +65,9 @@ describe('walks', () => {
             marks: 1,
             anchored: true,
             height: 1.1,
+            rounds: 0,
         });
+        expect(walkInfo({ ...walkHead(walk()), places: { rounds: [1, 2] } }).rounds).to.equal(2);
         const without = walk();
         delete without.decisions;
         delete without.marks;

@@ -95,6 +95,8 @@ export type WalkInfo = {
     anchored: boolean;
     /** carrying height of a guided walk */
     height?: number;
+    /** recognised rounds of a guided walk; without any there are no places along its route */
+    rounds: number;
 };
 
 /**
@@ -282,8 +284,10 @@ export function countReports(samples: Iterable<[string, WalkSample[]]>): { [rece
  * @param walk the walk
  * @returns what the admin shows
  */
-export function walkInfo(walk: Omit<Walk, 'samples' | 'decisions'> & Pick<WalkInfo, 'reports'>): WalkInfo {
-    const { id, room, device, start, end, note, reports, marks, anchor } = walk;
+export function walkInfo(
+    walk: Omit<Walk, 'samples' | 'decisions'> & Pick<WalkInfo, 'reports'> & { places: { rounds: unknown[] } },
+): WalkInfo {
+    const { id, room, device, start, end, note, reports, marks, anchor, places } = walk;
     return {
         id,
         room,
@@ -295,6 +299,7 @@ export function walkInfo(walk: Omit<Walk, 'samples' | 'decisions'> & Pick<WalkIn
         marks: marks?.length ?? 0,
         anchored: !!anchor,
         ...(anchor?.height === undefined ? {} : { height: anchor.height }),
+        rounds: places.rounds.length,
     };
 }
 

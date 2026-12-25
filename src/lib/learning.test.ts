@@ -957,6 +957,7 @@ describe('walks', () => {
                 reports: { kueche: 30, flur: 31, schlafen: 30 },
                 marks: 0,
                 anchored: false,
+                rounds: 0,
             },
         ]);
         // only if something changed, and no points are made

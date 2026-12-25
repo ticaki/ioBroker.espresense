@@ -2992,7 +2992,9 @@ export class Learning {
     }
 
     /**
-     * Voluntary hint of the user; no order is expected, the phases are found in the signals.
+     * Hint of the user, no order is expected. Rounds are only made of "lying" hints and of marks at the anchor (see
+     * roundsOf in walk-places.ts): without both, a guided walk has no places along its route. Only how long the device
+     * lies around such a moment is found in the signals.
      *
      * @param msg kind
      * @returns error
