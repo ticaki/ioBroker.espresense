@@ -149,7 +149,7 @@ export function learningOf(
         learning,
         log,
         match: signals => {
-            const best = (learning as any).model.match(signals)?.rooms[0];
+            const best = (learning as any).chosen.model.match(signals)?.rooms[0];
             const byDistance = Object.entries(signals).reduce((a, b) =>
                 (b[1].heard ? b[1].rssi : -200) > (a[1].heard ? a[1].rssi : -200) ? b : a,
             )[0];

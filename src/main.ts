@@ -1343,7 +1343,8 @@ export class Espresense extends utils.Adapter {
             if (obj.command === 'walkStart') {
                 this.applyNodeRanges();
             }
-            if (/^(learn|walk|test)Start$/.test(obj.command) && typeof msg.device === 'string') {
+            const started = /^(learn|walk|test)Start$/.test(obj.command) && !('error' in answer);
+            if (started && typeof msg.device === 'string') {
                 this.addLook(msg.device);
             }
         } else {

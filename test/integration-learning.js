@@ -413,6 +413,45 @@ tests.integration(path.join(__dirname, '..'), {
                     );
                 });
 
+                it('final test without the admin page: learned room against the nearest receiver', async function () {
+                    this.timeout(150000);
+                    const before = await ctx.ids('');
+                    expect((await ctx.send('testStart', { room: 'wohnen' })).error).to.equal('learnError_noRoom');
+                    const { testing, setup, connected } = await ctx.send('testStart', { room: 'flur' });
+                    expect(testing).to.include({ room: 'flur', device: 'phone_tim', phase: 'lead', total: 60 });
+                    expect(setup).to.deep.equal({ receivers: 4, online: 4, needed: 3, enough: true });
+                    expect(connected).to.equal(true);
+                    expect((await ctx.send('walkStart', { room: 'flur' })).error).to.equal('learnError_testRunning');
+                    await sleep(123000);
+                    const { tests: results, devices, enabled } = await ctx.send('learnGet');
+                    expect(results).to.have.length(1);
+                    // the nearest one is the bedroom
+                    expect(results[0]).to.include({ room: 'flur', device: 'phone_tim', nearest: 0, verdict: 'pass' });
+                    expect(results[0].learned).to.be.within(0.8, 1);
+                    // one tested room changes nothing for an existing installation
+                    expect(enabled).to.equal(true);
+                    expect(devices.find(d => d.device === 'phone_tim')).to.include({ on: true, by: 'all', ready: false });
+                    expect((await ctx.file()).tests).to.have.length(1);
+                    expect((await ctx.file()).devices).to.equal(undefined);
+                    expect(await ctx.ids('')).to.deep.equal(before);
+                });
+
+                it('walk outside: no object, no influence on the settings of the nodes', async function () {
+                    this.timeout(60000);
+                    ctx.ranges.length = 0;
+                    const { walking } = await ctx.send('walkStart', { room: 'not_home', duration: 20 });
+                    expect(walking).to.include({ room: 'not_home', phase: 'walk', max: 20 });
+                    await ctx.until(async () => !(await ctx.send('learnGet')).walking, 'ends by itself');
+                    const { notHome, walks, rooms } = await ctx.send('learnGet');
+                    expect(notHome).to.have.length(1);
+                    expect(walks).to.deep.equal([]);
+                    expect(rooms.map(r => r.id)).to.not.include('not_home');
+                    expect(await ctx.harness.objects.getObjectAsync(`${NS}.rooms.not_home`)).to.not.be.ok;
+                    expect((await ctx.send('learnRoomDelete', { id: 'not_home' })).notHome).to.deep.equal([]);
+                    expect(ctx.ranges).to.deep.equal([]);
+                    expect(await ctx.learned()).to.equal('flur');
+                });
+
                 it('failure of a receiver does not change the room', async function () {
                     this.timeout(90000);
                     ctx.offline.add('kueche');
