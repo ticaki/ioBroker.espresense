@@ -21,6 +21,9 @@ import SetupRooms from './SetupRooms';
 import SetupRun, { type Run } from './SetupRun';
 import SetupTest from './SetupTest';
 
+/** So long after the page was opened a missing connection is nothing that passes by itself (ms) */
+const START_MS = 10000;
+
 /** One line per step that says where it stands, also while it is folded */
 function summary(m: SetupModel, step: StepId, state: StepState): string {
     const { t, facts, learn } = m;
@@ -100,7 +103,14 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
     const loading = facts.alive && facts.connected === undefined;
     /** chosen by the user or found when the page was opened, null = all folded */
     const [open, setOpen] = React.useState<StepId | null | undefined>();
-    const settled = !loading && (!facts.connected || !!learn);
+    // the page may have been opened while the adapter starts: with a known broker the connection follows in a moment
+    const configured = !!m.setting(m.setting('MQTTUseServer') === true ? 'MQTTUsername' : 'MQTTServerIp');
+    const [waited, setWaited] = React.useState(false);
+    React.useEffect(() => {
+        const timer = setTimeout(() => setWaited(true), START_MS);
+        return () => clearTimeout(timer);
+    }, []);
+    const settled = !loading && (facts.connected ? !!learn : !configured || waited);
     React.useEffect(() => {
         if (settled && open === undefined) {
             setOpen(next ?? (states.test === 'locked' ? null : 'test'));

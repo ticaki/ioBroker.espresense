@@ -20,6 +20,21 @@ import { SKETCH_ACCEPT, type Sketch } from './sketch';
 /** Enough of the plan on a phone, and the text above it stays visible */
 const planHeight = (): number => Math.round(Math.min(Math.max(window.innerHeight * 0.45, 260), 460));
 
+/**
+ * What to do next stands above the plan and may be scrolled out of sight.
+ *
+ * @param on the text changes with it
+ * @returns for the element with the text
+ */
+function useInView(on: unknown): React.RefObject<HTMLDivElement | null> {
+    const ref = React.useRef<HTMLDivElement>(null);
+    React.useEffect(() => {
+        // no short form: newer browsers return a promise here, which is no cleanup for React
+        void ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, [on]);
+    return ref;
+}
+
 /** Metres typed by the user, undefined if it is no usable length */
 function metres(value: string): number | undefined {
     const n = Number(value.trim().replace(',', '.'));
@@ -64,6 +79,7 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
             m.scaleReceivers(factor);
         }
     };
+    const hint = useInView(marks.length);
     return (
         <>
             <ToggleButtonGroup
@@ -92,6 +108,7 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
                 </ToggleButton>
             </ToggleButtonGroup>
             <Typography
+                ref={hint}
                 sx={{ mb: 1 }}
                 data-testid="setup-scale-hint"
             >
@@ -99,40 +116,35 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
                     ? t('suScaleWidthHint')
                     : t(marks.length === 0 ? 'suScaleFirst' : marks.length === 1 ? 'suScaleSecond' : 'suScaleLength')}
             </Typography>
-            {m.renderPlacing(planHeight(), {
-                locked: true,
-                walkMarks: way === 'points' ? marks : [],
-                onMoveMarker:
-                    way === 'points'
-                        ? (x, y) => setMarks(marks.length === 2 ? [[x, y]] : [...marks, [x, y]])
-                        : undefined,
-            })}
-            <Box sx={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mt: 1 }}>
-                <TextField
-                    size="small"
-                    label={t(way === 'width' ? 'suImageWidth' : 'suDistance')}
-                    value={length}
-                    disabled={way === 'points' && marks.length < 2}
-                    error={!!length && wanted === undefined}
-                    onChange={e => setLength(e.target.value)}
-                    slotProps={{
-                        htmlInput: {
-                            inputMode: 'decimal',
-                            'data-testid': 'setup-scale-length',
-                            style: { fontSize: 16 },
-                        },
-                    }}
-                    sx={{ width: 220 }}
-                />
-                <Button
-                    variant="contained"
-                    sx={BIG}
-                    disabled={factor === undefined || m.sketchBusy}
-                    onClick={() => void store()}
-                    data-testid="setup-scale-save"
-                >
-                    {t('suScaleSave')}
-                </Button>
+            <Box sx={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 1 }}>
+                {(way === 'width' || marks.length === 2) && (
+                    <>
+                        <TextField
+                            size="small"
+                            label={t(way === 'width' ? 'suImageWidth' : 'suDistance')}
+                            value={length}
+                            error={!!length && wanted === undefined}
+                            onChange={e => setLength(e.target.value)}
+                            slotProps={{
+                                htmlInput: {
+                                    inputMode: 'decimal',
+                                    'data-testid': 'setup-scale-length',
+                                    style: { fontSize: 16 },
+                                },
+                            }}
+                            sx={{ width: 220 }}
+                        />
+                        <Button
+                            variant="contained"
+                            sx={BIG}
+                            disabled={factor === undefined || m.sketchBusy}
+                            onClick={() => void store()}
+                            data-testid="setup-scale-save"
+                        >
+                            {t('suScaleSave')}
+                        </Button>
+                    </>
+                )}
                 <Button
                     sx={BIG}
                     disabled={m.sketchBusy}
@@ -141,6 +153,14 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
                     {t('fpSketchCancel')}
                 </Button>
             </Box>
+            {m.renderPlacing(planHeight(), {
+                locked: true,
+                walkMarks: way === 'points' ? marks : [],
+                onMoveMarker:
+                    way === 'points'
+                        ? (x, y) => setMarks(marks.length === 2 ? [[x, y]] : [...marks, [x, y]])
+                        : undefined,
+            })}
         </>
     );
 }
@@ -158,10 +178,12 @@ function PlaceReceivers(props: { model: SetupModel }): React.JSX.Element {
         }
     }, [placingNode, open.length, paused]);
     React.useEffect(() => () => m.setPlacing(undefined), []);
+    const hint = useInView(placingNode);
     return (
         <>
             {placingNode ? (
                 <Alert
+                    ref={hint}
                     severity="info"
                     sx={{ mb: 1, alignItems: 'center' }}
                     data-testid="setup-placing"

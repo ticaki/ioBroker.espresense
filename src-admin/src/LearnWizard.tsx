@@ -493,8 +493,15 @@ function LiveView(props: LearnWizardProps): React.JSX.Element {
                 </Typography>
                 {here && (
                     <Typography variant="body2">
-                        {live.learned ? t('flLiveLearned', { m: live.uncertainty ?? '?' }) : t('flLiveDistance')}
-                        {live.learned && ` · ${t('flWithout', { room: roomName(live.byDistance) })}`}
+                        {(live.learned
+                            ? [
+                                  live.uncertainty !== undefined && t('flLiveLearned', { m: live.uncertainty }),
+                                  t('flWithout', { room: roomName(live.byDistance) }),
+                              ]
+                            : [t('flLiveDistance')]
+                        )
+                            .filter(Boolean)
+                            .join(' · ')}
                     </Typography>
                 )}
                 {live?.rooms?.map(r => (
@@ -546,17 +553,18 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
     const more = (room: string): void => props.onSession({ step: 'record', room });
     const checked = result?.points.filter(p => p.found !== undefined) ?? [];
     const right = checked.filter(p => p.found === p.room).length;
+    const learnedIn = (room: string): boolean => pointsIn(status, room) > 0 || status.walks.some(w => w.room === room);
     // rooms with a receiver that nobody learned: a device in there is searched in the other rooms
     const inPlan = new Set((status.planRooms ?? []).flatMap(p => p.receivers));
     const missing = [
         ...status.receivers
-            .filter(r => r.state !== 'offline' && !inPlan.has(r.id) && !pointsIn(status, r.id))
-            .filter(r => !status.rooms.some(l => l.enumId && l.enumId === r.enumId && pointsIn(status, l.id)))
+            .filter(r => r.state !== 'offline' && !inPlan.has(r.id) && !learnedIn(r.id))
+            .filter(r => !status.rooms.some(l => l.enumId && l.enumId === r.enumId && learnedIn(l.id)))
             .map(r => props.receiverName(r.id)),
         ...(status.planRooms ?? [])
             // floors that are not learned at all are no oversight
             .filter(p => status.rooms.some(r => r.floor === p.floor))
-            .filter(p => !p.small && !(p.room && pointsIn(status, p.room)))
+            .filter(p => !p.small && !(p.room && learnedIn(p.room)))
             .map(p => p.name),
     ];
     const suggestion = (id: string, text: string, rooms: string[], severity: 'warning' | 'info'): React.JSX.Element => (
@@ -583,86 +591,92 @@ function CheckStep(props: LearnWizardProps): React.JSX.Element {
     const names = (ids: string[]): string => ids.map(roomName).join(', ');
     return (
         <>
-            <Typography>{t('flCheckText')}</Typography>
-            {!status.usable ? (
-                <Alert
-                    severity="warning"
-                    sx={{ mt: 1 }}
-                >
-                    {t('flNotEnough', { points: status.needed.points, rooms: status.needed.rooms })}
-                </Alert>
-            ) : (
-                result && (
-                    <>
-                        {checked.length > 0 && (
-                            <Alert
-                                severity={
-                                    right === checked.length
-                                        ? 'success'
-                                        : right / checked.length >= 0.8
-                                          ? 'info'
-                                          : 'warning'
-                                }
-                                sx={{ mt: 1 }}
-                                data-testid="learn-check"
-                            >
-                                {t('flCheckResult', { right, total: checked.length })}
-                                {result.error !== undefined && (
-                                    <>
-                                        <br />
-                                        <b>{t('flCheckError', { m: result.error })}</b>
-                                    </>
-                                )}
-                            </Alert>
-                        )}
-                        {result.plan && (
-                            <Alert
-                                severity="info"
-                                sx={{ mt: 1 }}
-                                data-testid="learn-walls"
-                            >
-                                {t('fhCompare', {
-                                    without: `${result.plan.noWalls.right}/${result.plan.noWalls.total}, ${result.plan.noWalls.error ?? '–'} m`,
-                                    with: `${result.plan.walls.right}/${result.plan.walls.total}, ${result.plan.walls.error ?? '–'} m`,
-                                })}
-                                <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                                    <Switch
-                                        checked={props.walls}
-                                        onChange={e =>
-                                            void props.onWalls(e.target.checked).then(() => check().then(setResult))
-                                        }
-                                    />
-                                    {t('fhUseWalls')}
-                                </Box>
-                            </Alert>
-                        )}
-                        {result.confused
-                            .filter(c => c.count > 0)
-                            .slice(0, 4)
-                            .map(c =>
-                                suggestion(
-                                    c.rooms.join('|'),
-                                    t('flConfused', { a: roomName(c.rooms[0]), b: roomName(c.rooms[1]) }),
-                                    c.rooms,
-                                    'warning',
-                                ),
-                            )}
-                        {result.single.length > 0 &&
-                            suggestion('single', t('flSingle', { rooms: names(result.single) }), result.single, 'info')}
-                        {result.unknownReceivers.length > 0 &&
-                            suggestion(
-                                'receivers',
-                                t('flNewReceiver', {
-                                    receivers: result.unknownReceivers
-                                        .map(r => props.receiverName(r.receiver))
-                                        .join(', '),
-                                }),
-                                [],
-                                'info',
-                            )}
-                    </>
-                )
-            )}
+            {(status.points.length > 0 || !status.walks.length) && <Typography>{t('flCheckText')}</Typography>}
+            {!status.usable
+                ? // with walks no points are needed
+                  !status.walks.length && (
+                      <Alert
+                          severity="warning"
+                          sx={{ mt: 1 }}
+                      >
+                          {t('flNotEnough', { points: status.needed.points, rooms: status.needed.rooms })}
+                      </Alert>
+                  )
+                : result && (
+                      <>
+                          {checked.length > 0 && (
+                              <Alert
+                                  severity={
+                                      right === checked.length
+                                          ? 'success'
+                                          : right / checked.length >= 0.8
+                                            ? 'info'
+                                            : 'warning'
+                                  }
+                                  sx={{ mt: 1 }}
+                                  data-testid="learn-check"
+                              >
+                                  {t('flCheckResult', { right, total: checked.length })}
+                                  {result.error !== undefined && (
+                                      <>
+                                          <br />
+                                          <b>{t('flCheckError', { m: result.error })}</b>
+                                      </>
+                                  )}
+                              </Alert>
+                          )}
+                          {result.plan && (
+                              <Alert
+                                  severity="info"
+                                  sx={{ mt: 1 }}
+                                  data-testid="learn-walls"
+                              >
+                                  {t('fhCompare', {
+                                      without: `${result.plan.noWalls.right}/${result.plan.noWalls.total}, ${result.plan.noWalls.error ?? '–'} m`,
+                                      with: `${result.plan.walls.right}/${result.plan.walls.total}, ${result.plan.walls.error ?? '–'} m`,
+                                  })}
+                                  <Box sx={{ display: 'flex', alignItems: 'center' }}>
+                                      <Switch
+                                          checked={props.walls}
+                                          onChange={e =>
+                                              void props.onWalls(e.target.checked).then(() => check().then(setResult))
+                                          }
+                                      />
+                                      {t('fhUseWalls')}
+                                  </Box>
+                              </Alert>
+                          )}
+                          {result.confused
+                              .filter(c => c.count > 0)
+                              .slice(0, 4)
+                              .map(c =>
+                                  suggestion(
+                                      c.rooms.join('|'),
+                                      t('flConfused', { a: roomName(c.rooms[0]), b: roomName(c.rooms[1]) }),
+                                      c.rooms,
+                                      'warning',
+                                  ),
+                              )}
+                          {result.single.length > 0 &&
+                              suggestion(
+                                  'single',
+                                  t('flSingle', { rooms: names(result.single) }),
+                                  result.single,
+                                  'info',
+                              )}
+                          {result.unknownReceivers.length > 0 &&
+                              suggestion(
+                                  'receivers',
+                                  t('flNewReceiver', {
+                                      receivers: result.unknownReceivers
+                                          .map(r => props.receiverName(r.receiver))
+                                          .join(', '),
+                                  }),
+                                  [],
+                                  'info',
+                              )}
+                      </>
+                  )}
             {missing.length > 0 &&
                 suggestion('missing', t('flMissing', { rooms: [...new Set(missing)].join(', ') }), [], 'info')}
             <LiveView {...props} />

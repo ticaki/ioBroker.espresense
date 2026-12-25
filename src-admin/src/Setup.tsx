@@ -115,7 +115,7 @@ export default class Setup extends PlanBase {
     private setHeight = (id: string, z: number): void => {
         const pos = this.nodes().find(n => n.id === id)?.pos;
         if (pos) {
-            this.writePosition(id, [pos[0], pos[1], roundCm(z)]);
+            void this.writePosition(id, [pos[0], pos[1], roundCm(z)]);
         }
     };
 
@@ -219,7 +219,7 @@ export default class Setup extends PlanBase {
             scaleReceivers: factor => {
                 for (const { id, pos } of nodes) {
                     if (pos) {
-                        this.writePosition(id, [roundCm(pos[0] * factor), roundCm(pos[1] * factor), pos[2]]);
+                        void this.writePosition(id, [roundCm(pos[0] * factor), roundCm(pos[1] * factor), pos[2]]);
                     }
                 }
             },

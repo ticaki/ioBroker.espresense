@@ -680,7 +680,7 @@ export default class Floorplan extends PlanBase {
                             const setAxis = (axis: 0 | 1 | 2, v: number): void => {
                                 const p: Vec3 = n.pos ? [...n.pos] : [0, 0, 0];
                                 p[axis] = roundCm(v);
-                                this.writePosition(n.id, p);
+                                void this.writePosition(n.id, p);
                             };
                             const tuning = this.state.tuneNode === n.id;
                             const fine = [
@@ -1239,7 +1239,7 @@ export default class Floorplan extends PlanBase {
                                 this.state.moveNodes
                                     ? (id, x, y) => {
                                           const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
-                                          this.writePosition(id, [x, y, z]);
+                                          void this.writePosition(id, [x, y, z]);
                                       }
                                     : undefined
                             }

@@ -477,12 +477,15 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
         if (this.floors.length && this.floorOfNode(id) !== this.floor) {
             void this.moveToFloor(id, this.floor as string);
         }
-        this.writePosition(id, [x, y, this.nodes().find(n => n.id === id)?.pos?.[2] ?? 0]);
-        this.setState({ placingNode: undefined, selectedNode: id });
+        this.setState({ selectedNode: id });
+        // only with its place stored it is the turn of the next one
+        void this.writePosition(id, [x, y, this.nodes().find(n => n.id === id)?.pos?.[2] ?? 0]).then(() =>
+            this.setState({ placingNode: undefined }),
+        );
     };
 
-    protected writePosition(node: string, pos: Vec3): void {
-        void this.write(`rooms.${node}.positionsArray`, formatPosition(pos));
+    protected writePosition(node: string, pos: Vec3): Promise<void> {
+        return this.write(`rooms.${node}.positionsArray`, formatPosition(pos));
     }
 
     /** node ids: from objects and from states (a node may exist before its object is reloaded) */
