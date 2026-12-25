@@ -8,8 +8,13 @@ import type { Walk, WalkSample } from './walks';
 
 /** Length of the time window of one place */
 export const WALK_PLACE_MS = 5000;
-/** Places of one walk at most, longer walks get longer windows */
-export const WALK_MAX_PLACES = 150;
+/** Places of one walk at most, longer walks get longer windows: enough for WALK_MAX_MS */
+export const WALK_MAX_PLACES = 360;
+/**
+ * Places of all walks together that are compared with. A comparison of a device takes some 15 ms with so many, and there
+ * is one per device every few seconds.
+ */
+export const MAX_COMPARED_PLACES = 10_000;
 /** A receiver silent within a window is looked for this much before and after it: panels report less often */
 const AROUND_MS = 10_000;
 const MIN_SD = 2;
@@ -37,10 +42,34 @@ type Round = { from: number; to: number; path: Place[] };
 type Span = { from: number; to: number };
 type Profile = { [receiver: string]: number };
 
+/**
+ * Reports of a time span. A long walk has thousands of reports and hundreds of windows, so they are not all looked at.
+ *
+ * @param list reports in the order of time
+ * @param from first ms
+ * @param to end, not included
+ * @returns the reports in between
+ */
+function between(list: WalkSample[], from: number, to: number): WalkSample[] {
+    const first = (ms: number): number => {
+        let [low, high] = [0, list.length];
+        while (low < high) {
+            const mid = (low + high) >> 1;
+            if (list[mid][0] < ms) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    };
+    return list.slice(first(from), first(to));
+}
+
 function profileOf(walk: Walk, from: number, to: number): Profile {
     const profile: Profile = {};
     for (const [receiver, list] of Object.entries(walk.samples)) {
-        const own = list.filter(([ms]) => ms >= from && ms < to);
+        const own = between(list, from, to);
         if (own.length >= 2) {
             profile[receiver] = own.reduce((sum, [, rssi]) => sum + rssi, 0) / own.length;
         }
@@ -164,7 +193,7 @@ function signalsOf(walk: Walk, from: number, to: number): Signals {
     const signals: Signals = {};
     for (const receiver of new Set([...Object.keys(walk.samples), ...walk.working])) {
         const list = walk.samples[receiver] ?? [];
-        const within = (margin: number): WalkSample[] => list.filter(([ms]) => ms >= from - margin && ms < to + margin);
+        const within = (margin: number): WalkSample[] => between(list, from - margin, to + margin);
         const own = within(0);
         const around = own.length ? [] : within(AROUND_MS);
         if (own.length) {
@@ -236,4 +265,17 @@ export function walkPlaces(walk: Walk, fallback: Position | undefined): LearnedP
             ? { ...place, x: fallback.x, y: fallback.y, vague: true }
             : { ...place, x: 0, y: 0, vague: true, placeless: true };
     }).filter(p => p !== undefined);
+}
+
+/**
+ * Too many long walks would slow down every comparison: then only every n-th place of all walks takes part.
+ *
+ * @param places places of all walks
+ * @param max places that may take part
+ * @returns the places, evenly thinned out if there are more
+ */
+export function thinOut<T>(places: T[], max = MAX_COMPARED_PLACES): T[] {
+    return places.length <= max
+        ? places
+        : Array.from({ length: max }, (_, i) => places[Math.floor((i * places.length) / max)]);
 }

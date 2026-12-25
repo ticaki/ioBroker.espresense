@@ -258,11 +258,12 @@ export class FingerprintModel {
                 parts: [[p, 1]],
             }));
         this.references.push(...single, ...places.map(p => this.fromPlace(p)));
-        for (let i = 0; i < single.length; i++) {
-            for (let j = i + 1; j < single.length; j++) {
-                const [a, b] = [single[i], single[j]];
-                // the places of a walk lie close together already
-                if (!a.dense && !b.dense && a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
+        // the places of a walk lie close together already
+        const apart = single.filter(r => !r.dense);
+        for (let i = 0; i < apart.length; i++) {
+            for (let j = i + 1; j < apart.length; j++) {
+                const [a, b] = [apart[i], apart[j]];
+                if (a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
                     this.references.push(...STEPS.map(share => this.between(a, b, share)));
                 }
             }

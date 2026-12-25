@@ -60,7 +60,7 @@ import {
     type WalkStepKind,
 } from './walks';
 import { groupMarks, sameMark } from './same-mark';
-import { walkPlaces } from './walk-places';
+import { thinOut, walkPlaces } from './walk-places';
 import {
     CHECK_WALK_PLACES,
     neighboursOf,
@@ -1084,7 +1084,7 @@ export class Learning {
             return [];
         }
         const points = this.groupedPoints;
-        return this.storedWalks.flatMap(walk => {
+        const places = this.storedWalks.flatMap(walk => {
             if (!this.data.rooms.some(r => r.id === walk.room)) {
                 return [];
             }
@@ -1110,6 +1110,7 @@ export class Learning {
                 quality: 'good',
             }));
         });
+        return thinOut(places);
     }
 
     /** A walk was added, deleted or changed: that only matters if walks are used. */

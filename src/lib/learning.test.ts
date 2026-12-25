@@ -854,7 +854,7 @@ describe('walks', () => {
             room: 'kueche',
             device: 'phone',
             elapsed: 30,
-            max: 600,
+            max: 1800,
             reports: { kueche: 30, flur: 31, schlafen: 30 },
             marks: [],
             anchor: undefined,
@@ -943,15 +943,16 @@ describe('walks', () => {
         expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_busy');
     });
 
-    it('ends by itself after the longest time, at most 60 walks', () => {
+    it('ends by itself after the longest time, at most 200 walks', () => {
         const w = world();
         w.send('walkStart', { room: 'kueche' });
         w.stay('kueche', WALK_MAX_MS / 1000 + 5);
         expect(w.send('learnGet').walking).to.equal(undefined);
         const [file] = stored(w);
         expect(file.end - file.start).to.equal(WALK_MAX_MS);
-        expect(file.samples.kueche).to.have.length(600);
-        w.learning.loadWalks(Array.from({ length: 60 }, (_v, i) => ({ ...file, id: `w${i}` })));
+        // nothing of the 30 minutes is missing
+        expect(file.samples.kueche).to.have.length(WALK_MAX_MS / 1000);
+        w.learning.loadWalks(Array.from({ length: 200 }, (_v, i) => ({ ...file, id: `w${i}` })));
         expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_tooMany');
     });
 

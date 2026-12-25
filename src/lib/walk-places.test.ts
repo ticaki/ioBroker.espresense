@@ -1,6 +1,6 @@
 import { expect } from 'chai';
-import { WALK_MAX_PLACES, walkPlaces } from './walk-places';
-import type { Walk, WalkSample } from './walks';
+import { thinOut, WALK_MAX_PLACES, WALK_PLACE_MS, walkPlaces } from './walk-places';
+import { WALK_MAX_MS, type Walk, type WalkSample } from './walks';
 
 const FALLBACK = { x: 7, y: 7 };
 
@@ -183,8 +183,21 @@ describe('walk places', () => {
     });
 
     it('at most so many places, then the windows get longer', () => {
-        const places = walkPlaces(walk(1500), FALLBACK);
+        const places = walkPlaces(walk(3600), FALLBACK);
         expect(places).to.have.length(WALK_MAX_PLACES);
         expect(places[0].signals.k).to.include({ n: 10 });
+    });
+
+    it('the longest walk still has places of 5 s', () => {
+        const places = walkPlaces(walk(WALK_MAX_MS / 1000), FALLBACK);
+        expect(places).to.have.length(WALK_MAX_MS / WALK_PLACE_MS);
+        expect(places.every(p => p.signals.k.heard && p.signals.k.n === 5)).to.equal(true);
+    });
+
+    it('too many places are thinned out evenly, fewer stay as they are', () => {
+        const list = Array.from({ length: 10 }, (_, i) => i);
+        expect(thinOut(list, 10)).to.equal(list);
+        expect(thinOut(list, 5)).to.deep.equal([0, 2, 4, 6, 8]);
+        expect(thinOut(list, 7)).to.have.length(7);
     });
 });

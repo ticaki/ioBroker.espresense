@@ -8,12 +8,12 @@ import { ROUTE_MAX, ROUTE_MIN } from './route';
 /** Shorter walks are not stored */
 export const WALK_MIN_MS = 20_000;
 /** A walk ends and is stored by itself after this time */
-export const WALK_MAX_MS = 600_000;
-/** Reports of one walk */
-export const WALK_MAX_SAMPLES = 40_000;
+export const WALK_MAX_MS = 30 * 60_000;
+/** Reports of one walk: ten receivers with six reports a second each for the whole time */
+export const WALK_MAX_SAMPLES = 120_000;
 /** Changes of the recognised room within one walk */
 export const WALK_MAX_DECISIONS = 5000;
-export const MAX_WALKS = 60;
+export const MAX_WALKS = 200;
 /** "I am here now" of the user within one walk */
 export const WALK_MAX_MARKS = 500;
 /** Hints of the user about what happens now */
