@@ -709,7 +709,7 @@
     "suGoThere": "现在请前往：{room}",
     "suStayThere": "请留在这里：{room}",
     "suTestLead": "检查马上会自动开始。如果您已经到了，请稍等。",
-    "suTestCount": "请像平时一样走动或坐下。时间结束后再离开房间。",
+    "suTestCount": "先把设备放在它平时常放的地方 30 秒，然后拿着它稍微走动一下。时间结束后再离开房间。",
     "suTally": "目前正确：{n} / {total}",
     "suTestStop": "取消测试",
     "suTestStopConfirm": "确定取消吗？",

@@ -709,7 +709,7 @@
     "suGoThere": "Geh jetzt hierhin: {room}",
     "suStayThere": "Bleib hier: {room}",
     "suTestLead": "Gleich beginnt die Prüfung von selbst. Bist du schon da, warte einfach.",
-    "suTestCount": "Geh ein wenig herum oder setz dich hin, wie im Alltag. Verlass den Raum erst, wenn die Zeit abgelaufen ist.",
+    "suTestCount": "Leg das Gerät zuerst 30 Sekunden dorthin, wo es oft liegt. Geh danach ein wenig damit herum. Verlass den Raum erst, wenn die Zeit abgelaufen ist.",
     "suTally": "Bisher richtig: {n} von {total}",
     "suTestStop": "Test abbrechen",
     "suTestStopConfirm": "Wirklich abbrechen?",

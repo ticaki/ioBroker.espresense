@@ -709,7 +709,7 @@
     "suGoThere": "Go here now: {room}",
     "suStayThere": "Stay here: {room}",
     "suTestLead": "The check starts by itself in a moment. If you are already there, just wait.",
-    "suTestCount": "Walk around a little or sit down, as you do every day. Leave the room only when the time is up.",
+    "suTestCount": "First put the device where it often lies, for 30 seconds. Then walk around with it a little. Leave the room only when the time is up.",
     "suTally": "Right so far: {n} of {total}",
     "suTestStop": "Cancel the test",
     "suTestStopConfirm": "Really cancel?",

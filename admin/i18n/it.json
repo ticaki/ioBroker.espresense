@@ -709,7 +709,7 @@
     "suGoThere": "Ora vai qui: {room}",
     "suStayThere": "Resta qui: {room}",
     "suTestLead": "Il controllo comincia da solo tra poco. Se sei già lì, aspetta e basta.",
-    "suTestCount": "Cammina un po’ o siediti, come sempre. Lascia la stanza solo quando il tempo è scaduto.",
+    "suTestCount": "Prima appoggia il dispositivo per 30 secondi dove si trova spesso. Poi cammina un po’ tenendolo con te. Lascia la stanza solo quando il tempo è scaduto.",
     "suTally": "Giusto finora: {n} su {total}",
     "suTestStop": "Annulla il test",
     "suTestStopConfirm": "Annullare davvero?",

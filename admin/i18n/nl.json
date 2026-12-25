@@ -709,7 +709,7 @@
     "suGoThere": "Ga nu hierheen: {room}",
     "suStayThere": "Blijf hier: {room}",
     "suTestLead": "De controle begint zo vanzelf. Ben je er al, wacht dan gewoon.",
-    "suTestCount": "Loop wat rond of ga zitten, zoals altijd. Verlaat de ruimte pas als de tijd om is.",
+    "suTestCount": "Leg het apparaat eerst 30 seconden daar waar het vaak ligt. Loop er daarna wat mee rond. Verlaat de ruimte pas als de tijd om is.",
     "suTally": "Tot nu toe goed: {n} van {total}",
     "suTestStop": "Test afbreken",
     "suTestStopConfirm": "Echt afbreken?",

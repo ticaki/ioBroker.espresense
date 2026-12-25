@@ -709,7 +709,7 @@
     "suGoThere": "Ve ahora aquí: {room}",
     "suStayThere": "Quédate aquí: {room}",
     "suTestLead": "La comprobación empieza sola enseguida. Si ya estás allí, simplemente espera.",
-    "suTestCount": "Camina un poco o siéntate, como de costumbre. No salgas de la habitación hasta que se acabe el tiempo.",
+    "suTestCount": "Primero deja el dispositivo 30 segundos donde suele estar. Después camina un poco con él. No salgas de la habitación hasta que se acabe el tiempo.",
     "suTally": "Correcto hasta ahora: {n} de {total}",
     "suTestStop": "Cancelar la prueba",
     "suTestStopConfirm": "¿Cancelar de verdad?",

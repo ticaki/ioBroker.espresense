@@ -709,7 +709,7 @@
     "suGoThere": "Vá agora para aqui: {room}",
     "suStayThere": "Fique aqui: {room}",
     "suTestLead": "A verificação começa sozinha daqui a pouco. Se já lá está, basta esperar.",
-    "suTestCount": "Ande um pouco ou sente-se, como no dia a dia. Só saia da divisão quando o tempo acabar.",
+    "suTestCount": "Primeiro, pouse o dispositivo 30 segundos onde costuma estar. Depois, ande um pouco com ele. Só saia da divisão quando o tempo acabar.",
     "suTally": "Certo até agora: {n} de {total}",
     "suTestStop": "Cancelar o teste",
     "suTestStopConfirm": "Cancelar mesmo?",
