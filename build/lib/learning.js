@@ -19,6 +19,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var learning_exports = {};
 __export(learning_exports, {
   Learning: () => Learning,
+  RAW_MS: () => RAW_MS,
   RECORD_MS: () => RECORD_MS,
   parseLearnData: () => parseLearnData,
   summarize: () => summarize
@@ -456,8 +457,8 @@ class Learning {
    * @returns true if they are
    */
   wants(device) {
-    var _a, _b, _c, _d;
-    return !!this.usedFor(device) || !!this.withOutside || ((_a = this.recording) == null ? void 0 : _a.device) === device || ((_b = this.walking) == null ? void 0 : _b.device) === device || ((_c = this.testing) == null ? void 0 : _c.device) === device || ((_d = this.watched) == null ? void 0 : _d.device) === device && this.host.now() < this.watched.until;
+    var _a, _b, _c, _d, _e, _f;
+    return !!this.usedFor(device) || !!this.withOutside || ((_b = (_a = this.host).measures) == null ? void 0 : _b.call(_a, device)) === true || ((_c = this.recording) == null ? void 0 : _c.device) === device || ((_d = this.walking) == null ? void 0 : _d.device) === device || ((_e = this.testing) == null ? void 0 : _e.device) === device || ((_f = this.watched) == null ? void 0 : _f.device) === device && this.host.now() < this.watched.until;
   }
   /**
    * Report of a receiver, before anything is merged or smoothed by the adapter.
@@ -551,6 +552,27 @@ class Learning {
     }
     const best = (_a = model.match(this.tracker.signals(device, RAW_MS))) == null ? void 0 : _a.rooms[0];
     return best && best.room === import_room_assignment.NOT_HOME;
+  }
+  /**
+   * What the last report of every receiver says, without smoothing and inertia, compared with everything there is:
+   * points, walks and the rooms computed from the floor plan. Also if learned rooms are switched off for the device.
+   *
+   * @param device cleaned device id
+   * @param enough the rooms that can be recognised are enough
+   * @returns the room that fits best; outside: none of them fits, or the walks outside fit better; unclear: too few
+   *   receivers; undefined if there is nothing to compare with
+   */
+  measure(device, enough2) {
+    var _a;
+    const from = this.all;
+    if (!from.model.usable || !enough2(from.model.rooms)) {
+      return void 0;
+    }
+    const best = (_a = this.modelFor(device, from).match(this.tracker.signals(device, RAW_MS))) == null ? void 0 : _a.rooms[0];
+    if (!best) {
+      return "unclear";
+    }
+    return (0, import_fingerprint.trustOf)(best.deviation) === 0 || this.fitsNotHome(device) ? "outside" : { room: best.room };
   }
   evaluate(device, byDistance, from) {
     let room = this.rooms.get(device);
@@ -2960,6 +2982,7 @@ function positionOf(estimate) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   Learning,
+  RAW_MS,
   RECORD_MS,
   parseLearnData,
   summarize

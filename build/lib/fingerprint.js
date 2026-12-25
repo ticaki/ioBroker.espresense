@@ -114,6 +114,7 @@ class FingerprintModel {
       parts: [[p, 1]]
     }));
     this.references.push(...single, ...places.map((p) => this.fromPlace(p)));
+    this.rooms = new Set(this.references.map((r) => r.room));
     const apart = single.filter((r) => !r.dense);
     for (let i = 0; i < apart.length; i++) {
       for (let j = i + 1; j < apart.length; j++) {
@@ -129,6 +130,8 @@ class FingerprintModel {
   references = [];
   /** enough points and rooms */
   usable;
+  /** rooms that can be the result */
+  rooms;
   /** factor of the uncertainty, found by leaving out each learned point once (see Learning) */
   uncertaintyScale = 1;
   fromPlace(place) {
