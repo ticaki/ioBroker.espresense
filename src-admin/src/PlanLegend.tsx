@@ -6,8 +6,6 @@ import { groupMarks } from '../../src/lib/same-mark';
 
 /** Colours of the plan that are explained by the legend */
 export const PLAN_COLORS = {
-    device: '#ff9800',
-    live: '#2196f3',
     marker: '#d81b60',
     door: '#c98b4f',
     window: '#5aa9e6',
@@ -52,6 +50,16 @@ export default function PlanLegend(props: {
             {children}
         </svg>
     );
+    const picture = (icon: string): React.JSX.Element =>
+        symbol(
+            <image
+                href={icon}
+                x={-8}
+                y={-8}
+                width={16}
+                height={16}
+            />,
+        );
     const line = (color: string): React.JSX.Element =>
         symbol(
             <line
@@ -92,36 +100,13 @@ export default function PlanLegend(props: {
             t('lgNode'),
         ]);
     }
-    if (canvas.devices.some(d => d.pos)) {
-        entries.push([
-            'device',
-            symbol(
-                <>
-                    <circle
-                        r={7.5}
-                        fill={PLAN_COLORS.device}
-                        fillOpacity={0.25}
-                    />
-                    <circle
-                        r={3.5}
-                        fill={PLAN_COLORS.device}
-                    />
-                </>,
-            ),
-            t('lgDevice'),
-        ]);
+    const placed = canvas.devices.filter(d => d.pos);
+    // with many devices the names on the plan are enough
+    for (const d of placed.slice(0, 6)) {
+        entries.push([`device ${d.id}`, picture(d.icon), t('lgDevice', { device: d.name })]);
     }
     if (canvas.live) {
-        entries.push([
-            'live',
-            symbol(
-                <circle
-                    r={5}
-                    fill={PLAN_COLORS.live}
-                />,
-            ),
-            t('lgLive'),
-        ]);
+        entries.push(['live', picture(canvas.live.icon), t('lgLive')]);
     }
     for (const [name, { color, count }] of groups) {
         entries.push([

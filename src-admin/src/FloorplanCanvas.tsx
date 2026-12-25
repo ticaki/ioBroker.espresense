@@ -33,6 +33,9 @@ export interface CanvasNode {
 export interface CanvasDevice {
     id: string;
     name: string;
+    color: string;
+    /** data URL of its round icon */
+    icon: string;
     pos?: Vec3;
     quality?: number;
     room?: string;
@@ -106,7 +109,7 @@ export interface FloorplanCanvasProps {
     /** set = the marker may be moved */
     onMoveMarker?: (x: number, y: number) => void;
     /** calculated position of the device, radius = expected error in metres */
-    live?: { x: number; y: number; r: number; label: string };
+    live?: { x: number; y: number; r: number; label: string; color: string; icon: string };
     /** background image */
     sketch?: Sketch;
     /** set = the sketch is being edited; nodes and devices cannot be touched meanwhile */
@@ -123,7 +126,12 @@ export interface FloorplanCanvasProps {
     /** lines between all receivers, otherwise only those of the selected one */
     showPairs: boolean;
     dark: boolean;
+    /** used until the user chose another height */
     height: number;
+    /** the height cannot be changed, e.g. in a dialog */
+    fixedHeight?: boolean;
+    /** without the explanation of the symbols */
+    plain?: boolean;
     onSelectNode: (id: string | undefined) => void;
     onSelectDevice: (id: string | undefined) => void;
     /** set = a placed receiver can be dragged */
@@ -239,7 +247,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     const { nodes, devices, measuredBetween, dark, sketch, onChangeSketch, t } = props;
     const metres = (value: number): string => formatNumber(value, props.lang ?? 'en', 2, 2);
     const svgRef = useRef<SVGSVGElement>(null);
-    const [height, setHeight] = useState(() => storedHeight() ?? props.height);
+    const [chosenHeight, setHeight] = useState(() => storedHeight() ?? props.height);
+    const height = props.fixedHeight ? props.height : chosenHeight;
     const resizing = useRef<{ pointerId: number; y: number; height: number } | null>(null);
     /** how to move and zoom the plan, shown for a moment when the wheel or a finger scrolls the page over it */
     const [zoomHint, setZoomHint] = useState<'fpZoomHint' | 'fpTouchHint' | undefined>();
@@ -893,23 +902,30 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             cx={x}
                             cy={y}
                             r={r}
-                            fill="#ff9800"
+                            fill={d.color}
                             fillOpacity={selected ? 0.18 : 0.08}
-                            stroke="#ff9800"
+                            stroke={d.color}
                             strokeOpacity={0.5}
                         />
                     )}
                     <circle
                         cx={x}
                         cy={y}
-                        r={selected ? 7 : 5}
-                        fill="#ff9800"
+                        r={selected ? 13 : 10}
+                        fill={d.color}
                         stroke={fg}
                         strokeWidth={selected ? 2 : 1}
                     />
+                    <image
+                        href={d.icon}
+                        x={x - (selected ? 13 : 10)}
+                        y={y - (selected ? 13 : 10)}
+                        width={selected ? 26 : 20}
+                        height={selected ? 26 : 20}
+                    />
                     {(selected || !crowded || !selDev) && (
                         <text
-                            x={x + 9}
+                            x={x + (selected ? 17 : 14)}
                             y={y + 4}
                             fontSize={selected ? 12 : 11}
                             fontWeight={selected ? 700 : 400}
@@ -1576,22 +1592,29 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     cx={x}
                     cy={y}
                     r={Math.max(props.live.r * v.scale, 8)}
-                    fill="#2196f3"
+                    fill={props.live.color}
                     fillOpacity={0.15}
-                    stroke="#2196f3"
+                    stroke={props.live.color}
                     strokeOpacity={0.6}
                 />
                 <circle
                     cx={x}
                     cy={y}
-                    r={8}
-                    fill="#2196f3"
+                    r={13}
+                    fill={props.live.color}
                     stroke="#fff"
                     strokeWidth={2.5}
                 />
+                <image
+                    href={props.live.icon}
+                    x={x - 13}
+                    y={y - 13}
+                    width={26}
+                    height={26}
+                />
                 <text
                     x={x}
-                    y={y - 14}
+                    y={y - 19}
                     fontSize={13}
                     fontWeight={700}
                     textAnchor="middle"
@@ -1874,31 +1897,35 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     {t(zoomHint)}
                 </div>
             )}
-            <div
-                data-testid="floorplan-resize"
-                title={t('fpResize')}
-                aria-label={t('fpResize')}
-                role="separator"
-                aria-orientation="horizontal"
-                onPointerDown={onResizeDown}
-                onPointerMove={onResizeMove}
-                onPointerUp={onResizeUp}
-                onPointerCancel={onResizeUp}
-                style={{
-                    height: 12,
-                    cursor: 'ns-resize',
-                    touchAction: 'none',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                }}
-            >
-                <div style={{ width: 48, height: 4, borderRadius: 2, background: axisColor, opacity: 0.6 }} />
-            </div>
-            <PlanLegend
-                canvas={props}
-                t={t}
-            />
+            {!props.fixedHeight && (
+                <div
+                    data-testid="floorplan-resize"
+                    title={t('fpResize')}
+                    aria-label={t('fpResize')}
+                    role="separator"
+                    aria-orientation="horizontal"
+                    onPointerDown={onResizeDown}
+                    onPointerMove={onResizeMove}
+                    onPointerUp={onResizeUp}
+                    onPointerCancel={onResizeUp}
+                    style={{
+                        height: 12,
+                        cursor: 'ns-resize',
+                        touchAction: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                    }}
+                >
+                    <div style={{ width: 48, height: 4, borderRadius: 2, background: axisColor, opacity: 0.6 }} />
+                </div>
+            )}
+            {!props.plain && (
+                <PlanLegend
+                    canvas={props}
+                    t={t}
+                />
+            )}
         </div>
     );
 }

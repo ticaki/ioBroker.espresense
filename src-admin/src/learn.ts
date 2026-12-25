@@ -1,13 +1,15 @@
 /** Answers of the adapter about learned points, see src/lib/learning.ts and src/lib/calibration.ts */
 
+import { LOOK_COLORS, type DeviceIcon, type DeviceLook } from '../../src/lib/device-looks';
 import type { House, HousePlacement } from '../../src/lib/house-plan';
 import type { RoomQuality } from '../../src/lib/room-quality';
+import type { RoomState, RoomTest } from '../../src/lib/room-test';
 import type { ObstacleLevel } from '../../src/lib/wall-model';
 
 export type RoomSize = 'small' | 'medium' | 'large';
 export type Quality = 'good' | 'few' | 'moved';
+/** Remembered by the adapter. The setup only knows "rooms": the question about the plan is answered. */
 export type LearnStep = 'prepare' | 'rooms' | 'record' | 'check' | 'enable';
-export const LEARN_STEPS: LearnStep[] = ['prepare', 'rooms', 'record', 'check', 'enable'];
 
 export interface LearnRoom {
     id: string;
@@ -73,9 +75,27 @@ export interface WalkInfo {
 /** Way of the device in the guided walks of a room, see src/lib/learning.ts */
 export interface Route {
     room: string;
-    anchor: string;
+    /** learned point it starts at, only in routes of earlier versions */
+    anchor?: string;
+    start?: { x: number; y: number; floor?: string };
     points: [number, number][];
 }
+
+/** Use of the learned rooms for a device */
+export interface DeviceUse {
+    device: string;
+    /** what was learned is used for it */
+    on: boolean;
+    by?: 'test' | 'user' | 'all';
+    ready: boolean;
+    /** everything fits, but it is switched off */
+    offer: boolean;
+    /** every learned room and every receiver without one */
+    rooms: { room: string; state: RoomState }[];
+}
+
+/** Result of the final test, see src/lib/room-test.ts */
+export type TestResult = RoomTest & { outdated: boolean };
 
 export interface LearnLive {
     byDistance: string;
@@ -131,12 +151,15 @@ export interface HouseStatus {
 
 export interface LearnStatus {
     rev: number;
+    /** connected with the MQTT broker */
+    connected?: boolean;
+    setup: { receivers: number; online: number; needed: number; enough: boolean };
+    /** old switch for all devices without an entry of their own */
     enabled: boolean;
-    /** also compare with places taken from the recorded walks */
-    useWalks: boolean;
-    /** number of these places in the models */
-    walkPlaces: number;
+    devices: DeviceUse[];
     usable: boolean;
+    /** enough rooms with recordings for a test */
+    testable: boolean;
     needed: { points: number; rooms: number; receivers: number };
     rooms: LearnRoom[];
     points: LearnPoint[];
@@ -146,13 +169,19 @@ export interface LearnStatus {
     walking?: {
         room: string;
         device: string;
+        /** delay = it starts in a moment */
+        phase: 'delay' | 'walk';
+        /** until it starts */
+        delay: number;
         elapsed: number;
+        /** until it ends by itself */
+        remaining: number;
         max: number;
         reports: Record<string, number>;
         marks: [number, number][];
-        /** learned point a guided walk started at */
+        /** where a guided walk started */
         anchor?: {
-            point: string;
+            point?: string;
             x: number;
             y: number;
             floor?: string;
@@ -162,6 +191,23 @@ export interface LearnStatus {
         /** [ms since the start, what the user said happens] */
         steps: [number, WalkStepKind][];
     };
+    /** a restart of the adapter ended this walk */
+    walkInterrupted?: { room: string; device: string; start: number };
+    /** test in progress: time to go there, then it is counted */
+    testing?: {
+        room: string;
+        device: string;
+        phase: 'lead' | 'count';
+        remaining: number;
+        total: number;
+        heard: number;
+        learned: number;
+        nearest: number;
+    };
+    testFailed?: { room: string; device: string; error: string };
+    tests: TestResult[];
+    /** tests are calculated again after a recording */
+    recalculating?: boolean;
     session?: { device: string; step: LearnStep; room?: string };
     pending?: LearnPoint & { replaces?: string };
     /** result of the last recording; the point is already stored */
@@ -226,8 +272,6 @@ export interface CalibrationInfo {
 export const formatNumber = (value: number, lang: string, min = 0, max = 3): string =>
     value.toLocaleString(lang, { minimumFractionDigits: min, maximumFractionDigits: max, useGrouping: false });
 
-export const DEFAULT_TARGET: Record<RoomSize, number> = { small: 2, medium: 3, large: 6 };
-
 /**
  * Points of a room
  *
@@ -242,96 +286,42 @@ export const pointsIn = (status: LearnStatus, room: string, device?: string): nu
 export const learnDevice = (status: LearnStatus | undefined): string | undefined =>
     status?.recording?.device ??
     status?.walking?.device ??
+    status?.testing?.device ??
     status?.pending?.device ??
     status?.interrupted?.device ??
     status?.session?.device;
 
-/**
- * Progress over all rooms; additional points of one room do not hide missing ones in another.
- *
- * @param status state of learning
- * @param device count only the points recorded with this device
- */
-export function progress(status: LearnStatus, device?: string): { done: number; total: number } {
-    let done = 0;
-    let total = 0;
-    for (const room of status.rooms) {
-        done += Math.min(pointsIn(status, room.id, device), room.target);
-        total += room.target;
-    }
-    return { done, total };
+/** Answer to lookGet and lookSave, see src/lib/device-looks.ts */
+export interface Looks {
+    /** devices that have their icon and colour for good */
+    looks: DeviceLook[];
+    proposals: (DeviceLook & { asked: string; stored: boolean })[];
+    icons: DeviceIcon[];
+    colors: string[];
 }
 
-/**
- * Room for the next point: the given one as long as something is missing there, then the next one.
- *
- * @param status state of learning
- * @param current room of the last point
- * @param device count only the points recorded with this device
- */
-export function nextRoom(status: LearnStatus, current?: string, device?: string): string | undefined {
-    const open = (id: string): boolean => {
-        const room = status.rooms.find(r => r.id === id);
-        return !!room && pointsIn(status, id, device) < room.target;
-    };
-    if (current && open(current)) {
-        return current;
-    }
-    const index = status.rooms.findIndex(r => r.id === current);
-    const order = [...status.rooms.slice(index + 1), ...status.rooms.slice(0, index + 1)];
-    return order.find(r => open(r.id))?.id;
-}
+export type Look = Pick<DeviceLook, 'icon' | 'color'>;
 
-/**
- * No red, yellow or green: these say how well a room is found. Not the orange of the calculated positions and not the
- * colour of the marker.
- */
-const COLORS = ['#1e88e5', '#8e24aa', '#00838f', '#6d4c41', '#f48fb1', '#546e7a', '#1a237e', '#4dd0e1'];
+/** A device that has no look (yet) */
+export const NO_LOOK: Look = { icon: 'phone', color: LOOK_COLORS[5] };
 
-/**
- * Colour of the points recorded with a device. The order of the first recordings counts, so that a new device does not
- * change the colours of the others.
- *
- * @param points all learned points
- * @returns colour per device
- */
-export function deviceColors(points: LearnPoint[]): Map<string, string> {
-    const devices = [...new Set([...points].sort((a, b) => a.time - b.time).map(p => p.device))];
-    return new Map(devices.map((id, i) => [id, COLORS[i % COLORS.length]]));
-}
+/** Is anything that was learned used? */
+export const learnedUsed = (status: LearnStatus | undefined): boolean =>
+    !!status && (status.enabled || status.devices.some(d => d.on));
 
 /** Recorded at the same place with two devices the points connect both (see src/lib/extrapolate.ts). */
 export const samePlace = (a: { x: number; y: number }, b: { x: number; y: number }): boolean =>
     Math.abs(a.x - b.x) < 0.011 && Math.abs(a.y - b.y) < 0.011;
-
-/** From so many points on another device has something to teach. */
-const TEACHER_POINTS = 3;
-
-/**
- * Another device that knows the rooms better: its points are converted, only a few have to be recorded at the same place.
- *
- * @param points all learned points
- * @param device the device that is being learned
- * @returns the device with the most points and how many places both share, undefined if there is none
- */
-export function teacherOf(points: LearnPoint[], device: string): { device: string; shared: number } | undefined {
-    const own = points.filter(p => p.device === device);
-    const others = [...new Set(points.map(p => p.device))]
-        .filter(id => id !== device)
-        .map(id => ({ id, points: points.filter(p => p.device === id) }))
-        .sort((a, b) => b.points.length - a.points.length);
-    const best = others[0];
-    return best && best.points.length >= TEACHER_POINTS && best.points.length > own.length
-        ? { device: best.id, shared: own.filter(p => best.points.some(o => samePlace(o, p))).length }
-        : undefined;
-}
 
 /** Translate and fill in {placeholders}. */
 export type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 const ANSWER_MS = 6000;
 
-/** sendTo that always ends: a phone that was asleep never gets some answers. Throws the error key of the adapter. */
+/**
+ * sendTo that always ends: a phone that was asleep never gets some answers. Throws the error key of the adapter; while
+ * its learning is not ready it still says whether it is connected.
+ */
 export async function ask<T>(
     socket: { sendTo(instance: string, command: string, data: unknown): Promise<unknown> },
     instance: string,
@@ -351,7 +341,7 @@ export async function ask<T>(
     }
     const error = (answer as { error?: unknown }).error;
     if (typeof error === 'string') {
-        throw new Error(error);
+        throw Object.assign(new Error(error), { connected: (answer as { connected?: unknown }).connected });
     }
     return answer as T;
 }
