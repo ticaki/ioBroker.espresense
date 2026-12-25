@@ -742,6 +742,8 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
 - (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
+- (ticaki) Internal MQTT server: retained messages (e.g. settings for the nodes) are no longer lost for connected clients when other messages arrive at the same time
+- (ticaki) Internal MQTT server: aedes 2.2.1 with current security fixes
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required
