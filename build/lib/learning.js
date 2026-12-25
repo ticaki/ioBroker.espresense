@@ -900,7 +900,11 @@ class Learning {
     } else if (command === "learnUseWalks") {
       this.useWalks(msg.on === true);
     } else if (command === "receiverOffMap") {
-      error = this.tracker.receiverIds.includes(text(msg.id)) ? this.setOffMap(msg) : "invalid";
+      if (this.tracker.receiverIds.includes(text(msg.id))) {
+        this.setOffMap(msg);
+      } else {
+        error = "invalid";
+      }
     } else if (command !== "learnGet") {
       error = "invalid";
     }
@@ -1207,7 +1211,6 @@ class Learning {
    * The user says that a receiver is not on the map, or that it is.
    *
    * @param msg receiver and whether it is off the map
-   * @returns no error
    */
   setOffMap(msg) {
     const { offMap = [] } = this.data;
@@ -1225,8 +1228,9 @@ class Learning {
    * @param state the learned room of the device
    * @returns false if there is no position: the room is only held, or is not on the map and has no learned place
    */
-  hasPlace({ room, estimate, noPlace }) {
+  hasPlace(state) {
     var _a, _b;
+    const { room, estimate, noPlace } = state;
     if (estimate || !noPlace) {
       return !!estimate;
     }
