@@ -322,7 +322,9 @@ tests.integration(path.join(__dirname, '..'), {
 
                 it('the selection for real nodes still works', async () => {
                     const devices = await ctx.send('getDevices', { id: '' });
-                    expect(devices).to.deep.include({ label: 'Mein iPhone', value: 'phone:test' });
+                    const phone = devices.find(d => d.value === 'phone:test');
+                    expect(phone).to.include({ label: 'Mein iPhone' });
+                    expect(phone.received).to.be.a('boolean');
                     const rooms = await ctx.send('panelRooms', { load: true });
                     expect(rooms.native.panels.map(p => p.mac).sort()).to.deep.equal([KITCHEN, HALL]);
                 });
