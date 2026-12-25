@@ -1627,7 +1627,7 @@ export class Espresense extends utils.Adapter {
                 }
                 const temp = this.library.cloneGenericObject(statesObjects[typ]._channel) as ioBroker.DeviceObject;
                 temp.common.name = this.namedDevices[`node:${subDevice}`] || subDevice;
-                message.friendlyRoomName = this.namedDevices[`node:${subDevice}`] || 'Error: Report to developer';
+                message.friendlyRoomName = this.namedDevices[`node:${subDevice}`] || subDevice;
                 const tempObj: LibraryStateVal = this.library.readdb(`${typ}.${device}.${subDevice}.convertFactor`);
                 const max_distance_ioBroker: LibraryStateVal = this.library.readdb(
                     `rooms.${subDevice}.max_distance_ioBroker`,

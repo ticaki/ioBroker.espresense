@@ -305,6 +305,8 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(last.signals.schlafen.rssi).to.be.closeTo(-66, 1);
                 await ctx.until(async () => (await ctx.file())?.points.length === 1, 'stored');
                 expect(await ctx.state('devices.phone_tim.room')).to.equal('schlafen');
+                // a node without a name of its own
+                expect(await ctx.state('devices.phone_tim.kueche.friendlyRoomName')).to.equal('kueche');
             });
 
             it('icon and colour of a device: at its object, chosen in the admin', async function () {
