@@ -93,3 +93,41 @@ describe('library: throttled states', () => {
         expect(library.readdb('devices.phone.b.distance')?.val).to.equal(3.2);
     });
 });
+
+describe('library: a state got a new name', () => {
+    it('objects from before get it once, a name of the user stays', async () => {
+        const { library } = setup();
+        const objects: Record<string, ioBroker.StateObject> = {};
+        const renamed: string[] = [];
+        const add = (id: string, name: ioBroker.StringOrTranslated): void => {
+            objects[id] = { ...number(), common: { ...number().common, type: 'boolean', name } };
+        };
+        add('devices.phone.presense', { en: 'Presense', de: 'Anwesenheit' });
+        add('devices.phone.flur.presense', 'My phone');
+        add('devices.phone.room', 'Presense');
+        const adapter = (library as unknown as { adapter: Record<string, unknown> }).adapter;
+        adapter.getObjectAsync = (id: string) => Promise.resolve(objects[id]);
+        adapter.extendObject = (id: string, change: ioBroker.Object) => {
+            if (change.common.name) {
+                renamed.push(id);
+                objects[id].common.name = change.common.name;
+            }
+            return Promise.resolve();
+        };
+        const state = { val: true, ts: 1, ack: true };
+        const start = (): Promise<void> =>
+            library.initStates(Object.fromEntries(Object.keys(objects).map(id => [`espresense.0.${id}`, state])));
+        await start();
+        const name = await library.getTranslationObj('genericStateObjects.presense');
+        const definition = (): ioBroker.StateObject => ({ ...number(), common: { ...number().common, name } });
+        await library.writedp('devices.phone.presense', true, definition());
+        await library.writedp('devices.phone.flur.presense', true, definition());
+        await start();
+        expect(objects['devices.phone.presense'].common.name).to.deep.equal(name);
+        expect(objects['devices.phone.flur.presense'].common.name).to.equal('My phone');
+        expect(renamed).to.deep.equal(['devices.phone.presense']);
+        // all others as before
+        await library.writedp('devices.phone.room', 'x', number());
+        expect(objects['devices.phone.room'].common.name).to.equal('x');
+    });
+});

@@ -4,6 +4,7 @@ import type { statesObjectsType } from './definition';
 import { genericStateObjects, statesObjects } from './definition';
 import type { Espresense } from '../main';
 import { maskIrk } from './ble-identify';
+import { isRenamed, newName } from './state-names';
 import { WriteThrottle, type WriteRule } from './write-throttle';
 
 // only change this for other adapters
@@ -310,7 +311,10 @@ export class Library extends BaseClass {
                 obj.common.desc = await this.getTranslationObj(obj.common.desc);
             }
             if (!del) {
-                await this.adapter.extendObject(dp, obj);
+                const { name: _name, ...common } = obj.common;
+                // its name was brought up to date at the start, it may be one of the user
+                const change = isRenamed(dp) ? { ...obj, common } : obj;
+                await this.adapter.extendObject(dp, change as ioBroker.Object);
             }
         }
 
@@ -611,6 +615,7 @@ export class Library extends BaseClass {
             const del = !this.isDirAllowed(dp);
             if (!del) {
                 const obj = await this.adapter.getObjectAsync(dp);
+                await this.renew(dp, obj);
                 this.setdb(
                     dp,
                     'state',
@@ -630,6 +635,31 @@ export class Library extends BaseClass {
                 await this.adapter.delObjectAsync(channel, { recursive: true });
                 this.log.debug(`Delete channel with dp:${channel}`);
             }
+        }
+    }
+
+    /**
+     * Give a state from an earlier version its new name, unless the user named it.
+     *
+     * @param dp id of the state
+     * @param obj its object, is changed
+     */
+    private async renew(dp: string, obj: ioBroker.Object | null | undefined): Promise<void> {
+        const definition = (genericStateObjects as { [id: string]: ioBroker.Object })[
+            dp.slice(dp.lastIndexOf('.') + 1)
+        ];
+        if (!obj?.common || !definition || !isRenamed(dp)) {
+            return;
+        }
+        const current = definition.common.name;
+        const name = newName(
+            dp,
+            obj.common.name,
+            typeof current === 'string' ? await this.getTranslationObj(current) : current,
+        );
+        if (name) {
+            obj.common.name = name;
+            await this.adapter.extendObject(dp, { common: { name } });
         }
     }
 
