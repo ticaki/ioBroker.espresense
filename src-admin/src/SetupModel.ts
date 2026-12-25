@@ -41,6 +41,8 @@ export interface SetupModel {
     save: () => void;
     suggestPort: () => Promise<number | undefined>;
 
+    /** the port in the settings may be replaced by a free one, see broker-port.ts */
+    mayProposePort: (typed: boolean) => boolean;
     /** devices in the settings, saved or not */
     selected: SelectedDevice[];
     select: (devices: SelectedDevice[]) => Promise<void>;

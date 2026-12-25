@@ -25,14 +25,21 @@ export default function SetupConnection(props: { model: SetupModel }): React.JSX
     const portOk = Number.isInteger(port) && port >= 1024 && port <= 65535;
     const complete =
         portOk && (own ? !!text('MQTTUsername').trim() && !!text('MQTTPassword') : kind === 'other' && !!address);
+    /** the user changed the port on this page */
+    const typed = React.useRef(false);
+    const now = React.useRef(m);
+    now.current = m;
     const choose = (next: 'own' | 'other'): void => {
         setKind(next);
         m.change('MQTTUseServer', next === 'own');
-    };
-    React.useEffect(() => {
-        if (kind === 'own' && own && !facts.connected) {
-            // the usual port may be taken on this computer
-            void m.suggestPort().then(free => free && free !== port && m.change('MQTTServerPort', free));
+        if (next === 'own') {
+            // the answer takes a moment: only what is in the fields then counts
+            void m
+                .suggestPort()
+                .then(
+                    free =>
+                        free && now.current.mayProposePort(typed.current) && now.current.change('MQTTServerPort', free),
+                );
         }
     }, [kind, own]);
     const field = (
@@ -50,6 +57,7 @@ export default function SetupConnection(props: { model: SetupModel }): React.JSX
             value={text(name)}
             onChange={e => {
                 const { value } = e.target;
+                typed.current ||= name === 'MQTTServerPort';
                 m.change(name, options.numeric && /^\d+$/.test(value) ? Number(value) : value);
             }}
             onBlur={() => {

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Box } from '@mui/material';
+import { mayProposePort } from './broker-port';
 import FloorplanCanvas from './FloorplanCanvas';
 import { cleanId, roundCm } from './geometry';
 import { ask, type DeviceUse } from './learn';
@@ -89,8 +90,11 @@ export default class Setup extends PlanBase {
 
     private suggestPort = async (): Promise<number | undefined> => {
         try {
-            const { MQTTUseServer: useServer, MQTTServerPort: port } = this.props.data as Record<string, unknown>;
-            const options = await ask<{ value: number }[]>(this.socket, this.ns, 'suggestPort', { useServer, port });
+            const { MQTTServerPort: port } = this.props.data as Record<string, unknown>;
+            const options = await ask<{ value: number }[]>(this.socket, this.ns, 'suggestPort', {
+                useServer: true,
+                port,
+            });
             return Array.isArray(options) ? options[0]?.value : undefined;
         } catch {
             return undefined;
@@ -168,6 +172,12 @@ export default class Setup extends PlanBase {
                     void this.loadKnown();
                 }
             },
+            mayProposePort: typed =>
+                mayProposePort(
+                    this.props.data as Record<string, unknown> | undefined,
+                    this.props.originalData as Record<string, unknown> | undefined,
+                    typed,
+                ),
             known: state.known,
             looks: state.looks,
             look: this.look,
