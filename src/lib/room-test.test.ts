@@ -1,5 +1,19 @@
 import { expect } from 'chai';
-import { isReady, roomState, TestTally, verdictOf, type RoomTest } from './room-test';
+import {
+    isReady,
+    parseRoomTest,
+    PartsTally,
+    renameConfused,
+    roomState,
+    sharesAgain,
+    TestTally,
+    verdictAgain,
+    verdictOf,
+    withoutRecord,
+    type RoomTest,
+    type TestPart,
+    type TestResult,
+} from './room-test';
 
 describe('room test', () => {
     const tally = (list: [found: string, nearest: string, times: number][]): TestTally => {
@@ -53,6 +67,107 @@ describe('room test', () => {
         expect(verdictOf(failed, 3, test({ confused: 'flur', verdict: 'inseparable' }))).to.equal('inseparable');
         expect(verdictOf(failed, 3, test({ confused: 'wohnen' }))).to.equal('again');
         expect(verdictOf(failed, 3, test({ confused: 'flur', verdict: 'pass' }))).to.equal('again');
+    });
+
+    const parts = (still: number, carried: number, confused = 'flur'): TestResult => {
+        const shares = (learned: number): object => ({ learned, nearest: 0, ...(learned < 1 ? { confused } : {}) });
+        return { ...shares((still + carried) / 2), still: shares(still), carried: shares(carried) } as TestResult;
+    };
+
+    it('two parts: each one for itself and both together', () => {
+        const t = new PartsTally();
+        const add = (found: string, nearest: string, times: number, part?: TestPart): void => {
+            for (let i = 0; i < times; i++) {
+                t.add(found, nearest, 'kueche', part);
+            }
+        };
+        add('flur', 'kueche', 20, 'still');
+        add('kueche', 'flur', 20, 'carried');
+        expect(t).to.include({ ticks: 40, heard: 40, learned: 20, nearest: 20, unheard: undefined });
+        expect(t.result).to.deep.equal({
+            learned: 0.5,
+            nearest: 0.5,
+            confused: 'flur',
+            still: { learned: 0, nearest: 1, confused: 'flur' },
+            carried: { learned: 1, nearest: 0 },
+        });
+        // hardly received in one part: no result, although it was received most of the time
+        add('not_home', 'not_home', 21, 'carried');
+        expect(t.heard / t.ticks).to.be.greaterThan(0.6);
+        expect(t.unheard).to.equal('carried');
+        expect(t.result).to.equal(undefined);
+        // from before there were parts
+        const old = new PartsTally();
+        old.add('kueche', 'flur', 'kueche');
+        expect(old.result).to.deep.equal({ learned: 1, nearest: 0 });
+        expect(new PartsTally().result).to.equal(undefined);
+    });
+
+    it('verdict: passes only if both parts do', () => {
+        expect(verdictOf(parts(0, 1), 0, undefined)).to.equal('again');
+        expect(verdictOf(parts(1, 0), 0, undefined)).to.equal('again');
+        // good enough over the whole time
+        expect(verdictOf(parts(0.7, 1), 9, undefined)).to.equal('again');
+        expect(verdictOf(parts(0.8, 0.8), 0, undefined)).to.equal('pass');
+    });
+
+    it('verdict: inseparable if the same part fails with the same mistake again', () => {
+        const failed = parts(0, 1);
+        const verdict = (before: TestResult, change: Partial<RoomTest> = {}): string =>
+            verdictOf(failed, 3, test({ ...before, ...change }));
+        expect(verdict(parts(0.5, 1))).to.equal('inseparable');
+        expect(verdictOf(failed, 2, test(parts(0, 1)))).to.equal('again');
+        expect(verdict(parts(0, 1, 'wohnen'))).to.equal('again');
+        // the other part failed before
+        expect(verdict(parts(1, 0))).to.equal('again');
+        expect(verdict(parts(0, 0))).to.equal('inseparable');
+        expect(verdict(parts(0, 1), { verdict: 'pass' })).to.equal('again');
+        // before there were parts: the whole time counts
+        expect(verdict({ learned: 0.5, nearest: 0, confused: 'flur' })).to.equal('inseparable');
+        expect(verdict({ learned: 0.5, nearest: 0, confused: 'wohnen' })).to.equal('again');
+    });
+
+    it('evaluated again: new shares of the learned rooms, the nearest receiver stays', () => {
+        const before = test({ ...parts(0, 1), verdict: 'inseparable' });
+        const near = (result: TestResult, nearest: number): TestResult => {
+            for (const shares of [result, result.still!, result.carried!]) {
+                shares.nearest = nearest;
+            }
+            return result;
+        };
+        const again = sharesAgain(near(parts(1, 1), 1), before);
+        expect(again).to.deep.equal(near(parts(1, 1), 0));
+        expect(verdictAgain(again, 3, before)).to.equal('pass');
+        expect(verdictAgain(parts(0.1, 1), 3, before)).to.equal('inseparable');
+        expect(verdictAgain(parts(0.1, 1), 2, before)).to.equal('again');
+        expect(verdictAgain(parts(0.1, 1), 3, test(parts(0, 1)))).to.equal('again');
+        // without parts it stays without
+        const old = { learned: 0.4, nearest: 0.3, confused: 'flur' };
+        expect(sharesAgain({ learned: 0.9, nearest: 1 }, old)).to.deep.equal({ learned: 0.9, nearest: 0.3 });
+    });
+
+    it('stored and handed out with both parts or none', () => {
+        const stored = test({ ...parts(0, 1), record: 't1' });
+        expect(parseRoomTest(JSON.parse(JSON.stringify(stored)))).to.deep.equal(stored);
+        const { record: _, ...handedOut } = stored;
+        expect(withoutRecord(stored)).to.deep.equal(handedOut);
+        const old = test({ confused: 'flur' });
+        expect(parseRoomTest(old)).to.deep.equal(old);
+        expect(withoutRecord(old)).to.deep.equal(old);
+        const { still, carried, ...whole } = stored;
+        expect(parseRoomTest({ ...whole, still })).to.deep.equal(whole);
+        expect(parseRoomTest({ ...whole, still, carried: { ...carried, learned: 2 } })).to.deep.equal(whole);
+        expect(parseRoomTest({ ...stored, nearest: undefined })).to.equal(undefined);
+    });
+
+    it('a renamed room it was taken for', () => {
+        const stored = test({ ...parts(0, 1), confused: 'wohnen' });
+        expect(renameConfused(stored, 'bad', 'x')).to.equal(false);
+        expect(renameConfused(stored, 'flur', 'diele')).to.equal(true);
+        expect(stored.confused).to.equal('wohnen');
+        expect(stored.still!.confused).to.equal('diele');
+        expect(stored.carried).to.not.have.property('confused');
+        expect(renameConfused(test({ confused: 'flur' }), 'flur', 'diele')).to.equal(true);
     });
 
     it('state of a room: up to 10 % the learned room and the nearest receiver are equally good', () => {

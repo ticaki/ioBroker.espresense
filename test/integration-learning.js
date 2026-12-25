@@ -441,20 +441,29 @@ tests.integration(path.join(__dirname, '..'), {
                 });
 
                 it('final test without the admin page: learned room against the nearest receiver', async function () {
-                    this.timeout(150000);
+                    this.timeout(180000);
                     const before = await ctx.ids('');
                     expect((await ctx.send('testStart', { room: 'wohnen' })).error).to.equal('learnError_noRoom');
                     const { testing, setup, connected } = await ctx.send('testStart', { room: 'flur' });
                     expect(testing).to.include({ room: 'flur', device: 'phone_tim', phase: 'lead', total: 60 });
+                    expect(testing.remainingAll).to.be.within(149, 150);
                     expect(setup).to.deep.equal({ receivers: 4, online: 4, needed: 3, enough: true });
                     expect(connected).to.equal(true);
                     expect((await ctx.send('walkStart', { room: 'flur' })).error).to.equal('learnError_testRunning');
-                    await sleep(123000);
+                    await sleep(63000);
+                    expect((await ctx.send('learnGet')).testing).to.include({ phase: 'still', total: 45 });
+                    await sleep(45000);
+                    expect((await ctx.send('learnGet')).testing).to.include({ phase: 'carried', total: 45 });
+                    await sleep(45000);
                     const { tests: results, devices, enabled } = await ctx.send('learnGet');
                     expect(results).to.have.length(1);
                     // the nearest one is the bedroom
                     expect(results[0]).to.include({ room: 'flur', device: 'phone_tim', nearest: 0, verdict: 'pass' });
                     expect(results[0].learned).to.be.within(0.8, 1);
+                    for (const part of ['still', 'carried']) {
+                        expect(results[0][part].learned, part).to.be.within(0.8, 1);
+                        expect(results[0][part].nearest, part).to.equal(0);
+                    }
                     // one tested room changes nothing for an existing installation
                     expect(enabled).to.equal(true);
                     expect(devices.find(d => d.device === 'phone_tim')).to.include({ on: true, by: 'all', ready: false });
@@ -464,10 +473,11 @@ tests.integration(path.join(__dirname, '..'), {
                     // its raw values, to evaluate it again
                     expect(results[0].outdated).to.equal(false);
                     const { file } = await ctx.harness.objects.readFile(NS, `learning/tests/${stored[0].record}.json`, null);
-                    const { ticks, reports, receivers } = JSON.parse(file.toString());
+                    const { ticks, reports, receivers, stillUntil } = JSON.parse(file.toString());
+                    expect(stillUntil).to.equal(105000);
                     expect(receivers).to.have.members(NODES);
-                    expect(ticks.length).to.be.within(59, 61);
-                    expect(reports.length / 5).to.be.within(300, 500);
+                    expect(ticks.length).to.be.within(74, 76);
+                    expect(reports.length / 5).to.be.within(375, 625);
                     expect(await ctx.ids('')).to.deep.equal(before);
                 });
 

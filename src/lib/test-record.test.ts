@@ -131,6 +131,27 @@ describe('raw values of a final test', () => {
         expect(run.tally.heard).to.equal(1);
     });
 
+    it('counted in two parts if the record has them', () => {
+        const { record, live, tracker } = recorded();
+        expect(live.tally.result).to.not.have.any.keys('still', 'carried');
+        const evaluated = (stillUntil: number): TestRun => {
+            const stored = parseTestRecord(JSON.parse(JSON.stringify({ ...record, stillUntil })))!;
+            expect(stored.stillUntil).to.equal(stillUntil);
+            const run = new TestRun(stored, tracker, OPTIONS, model);
+            while (run.step()) {
+                // all of them
+            }
+            return run;
+        };
+        // it is in the bathroom from 80 s on
+        const { tally } = evaluated(80_000);
+        expect(tally.unheard).to.equal(undefined);
+        const { still, carried, ...whole } = tally.result!;
+        expect(whole).to.deep.equal(live.tally.result);
+        expect(still).to.deep.equal({ learned: 0, nearest: 0, confused: 'flur' });
+        expect(carried!.learned).to.be.greaterThan(whole.learned);
+    });
+
     it('receivers added, moved or on another floor', () => {
         const record = empty();
         const changed = (known: string[], places = {}): boolean => receiversChanged(record, known, places);
@@ -172,6 +193,8 @@ describe('raw values of a final test', () => {
             { room: '' },
             { device: 1 },
             { start: 'x' },
+            { stillUntil: 'x' },
+            { stillUntil: -1 },
             { receivers: ['bad'] },
             { receivers: undefined },
             { smoothed: [1] },

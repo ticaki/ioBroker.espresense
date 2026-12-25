@@ -5,7 +5,7 @@
 
 import type { FingerprintResult, Signals } from './fingerprint';
 import { LearnedRoom, type LearnedRoomOptions } from './learned-room';
-import { TEST_COUNT_MS, TEST_LEAD_MS, TestTally } from './room-test';
+import { PartsTally, TEST_CARRIED_MS, TEST_LEAD_MS, TEST_STILL_MS } from './room-test';
 import type { SignalTracker } from './signal-tracker';
 
 /** Ten receivers with more than ten reports a second each */
@@ -15,7 +15,7 @@ export const MOVED_M = 1;
 /** Numbers per report, see TestRecord.reports */
 const FIELDS = 5;
 /** A test is a little longer than planned, its last evaluation comes late */
-const MAX_MS = 2 * (TEST_LEAD_MS + TEST_COUNT_MS);
+const MAX_MS = 2 * (TEST_LEAD_MS + TEST_STILL_MS + TEST_CARRIED_MS);
 
 /** Where a receiver hangs */
 export type ReceiverSpot = { x: number; y: number; floor?: string };
@@ -29,6 +29,8 @@ export type TestRecord = {
     device: string;
     /** ms */
     start: number;
+    /** until then the device lies, afterwards it is carried around; missing: from before a test had two parts */
+    stillUntil?: number;
     /** all known receivers, working or not */
     receivers: string[];
     /** their places, as far as known */
@@ -113,7 +115,7 @@ export type TestModel = {
 
 /** Evaluates a record like the adapter does in operation, with smoothing and inertia of its own. */
 export class TestRun {
-    readonly tally = new TestTally();
+    readonly tally = new PartsTally();
     private readonly learned: LearnedRoom;
     private readonly tracker: SignalTracker;
     private readonly online = new Map<number, number | null>();
@@ -175,7 +177,9 @@ export class TestRun {
         const found = this.learned.update(nearest, this.model.match(tracker.signals(record.device)), this.clock);
         if (ms > TEST_LEAD_MS) {
             const { roomOf } = this.model;
-            this.tally.add(roomOf(found.room), roomOf(nearest), roomOf(record.room));
+            const { stillUntil } = record;
+            const part = stillUntil === undefined ? undefined : ms > stillUntil ? 'carried' : 'still';
+            this.tally.add(roomOf(found.room), roomOf(nearest), roomOf(record.room), part);
         }
         return true;
     }
@@ -247,8 +251,11 @@ export function parseTestRecord(raw: unknown): TestRecord | undefined {
     if (!isRecord(raw) || raw.version !== 1 || !isText(raw.room) || !isText(raw.device)) {
         return undefined;
     }
-    const { id, room, device, start, receivers, smoothed, reports, online, ticks } = raw;
+    const { id, room, device, start, stillUntil, receivers, smoothed, reports, online, ticks } = raw;
     if (typeof id !== 'string' || !/^t[0-9a-z]{1,20}$/.test(id) || typeof start !== 'number') {
+        return undefined;
+    }
+    if (stillUntil !== undefined && !isTime(stillUntil)) {
         return undefined;
     }
     if (![receivers, smoothed, reports, online, ticks].every(Array.isArray)) {
@@ -293,6 +300,7 @@ export function parseTestRecord(raw: unknown): TestRecord | undefined {
         room,
         device,
         start,
+        ...(stillUntil === undefined ? {} : { stillUntil }),
         receivers: ids,
         places: Object.fromEntries(places),
         smoothed: smoothed as string[],
