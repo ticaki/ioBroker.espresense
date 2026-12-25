@@ -307,7 +307,7 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await ctx.state('devices.phone_tim.room')).to.equal('schlafen');
             });
 
-            it('icon and colour of a device: at its object, chosen in the admin, a user icon stays', async function () {
+            it('icon and colour of a device: at its object, chosen in the admin', async function () {
                 this.timeout(30000);
                 const object = async () =>
                     (await ctx.harness.objects.getObjectAsync(`${NS}.devices.phone_tim`))?.common ?? {};
