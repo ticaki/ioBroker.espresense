@@ -110,14 +110,25 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
         const timer = setTimeout(() => setWaited(true), START_MS);
         return () => clearTimeout(timer);
     }, []);
-    const settled = !loading && (facts.connected ? !!learn : !configured || waited);
+    const ready = !!facts.connected && !!learn;
+    const settled = !loading && (facts.connected ? ready : !configured || waited);
+    /** opened without a connection that may still come, and nothing was touched since */
+    const waiting = React.useRef(false);
     React.useEffect(() => {
-        if (settled && open === undefined) {
+        if (settled && (open === undefined || (ready && waiting.current))) {
+            waiting.current = !ready && configured;
             setOpen(next ?? (states.test === 'locked' ? null : 'test'));
         }
-    }, [settled]);
+    }, [settled, ready]);
+    const touched = m.unsaved('MQTTUseServer', 'MQTTServerIp', 'MQTTServerPort', 'MQTTUsername', 'MQTTPassword');
+    React.useEffect(() => {
+        if (touched) {
+            waiting.current = false;
+        }
+    }, [touched]);
     const refs = React.useRef<Partial<Record<StepId, HTMLDivElement | null>>>({});
     const goTo = (step: StepId | null): void => {
+        waiting.current = false;
         setOpen(step);
         m.clearError();
         if (step) {

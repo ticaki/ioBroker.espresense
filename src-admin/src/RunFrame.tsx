@@ -1,4 +1,4 @@
-import type React from 'react';
+import React from 'react';
 import { Box, IconButton, LinearProgress, Typography } from '@mui/material';
 import Close from '@mui/icons-material/Close';
 import { LookIcon } from './parts';
@@ -15,12 +15,18 @@ export default function RunFrame(props: {
     state?: string;
     /** 0..100 */
     progress?: number;
+    /** the content begins at its top again when this changes, as with another title */
+    section?: number;
     /** missing while something runs */
     onClose?: () => void;
     children: React.ReactNode;
     footer: React.ReactNode;
 }): React.JSX.Element {
     const { model: m } = props;
+    const body = React.useRef<HTMLDivElement>(null);
+    React.useEffect(() => {
+        void body.current?.scrollTo({ top: 0 });
+    }, [props.title, props.section]);
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
             <Box sx={{ p: { xs: 1.5, sm: 2 }, pb: 1, borderBottom: '1px solid', borderColor: 'divider' }}>
@@ -88,7 +94,10 @@ export default function RunFrame(props: {
                     />
                 )}
             </Box>
-            <Box sx={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', p: { xs: 1.5, sm: 2 } }}>
+            <Box
+                ref={body}
+                sx={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', p: { xs: 1.5, sm: 2 } }}
+            >
                 {props.children}
             </Box>
             <Box

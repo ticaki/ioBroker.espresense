@@ -155,6 +155,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                           : t(open ? 'suRecordingOpen' : 'suRecording', { max: Math.round(walking.max / 60) })
                 }
                 progress={waiting ? 0 : (walking.elapsed / walking.max) * 100}
+                section={steps?.current}
                 footer={
                     <>
                         {m.error && <Alert severity="warning">{m.error}</Alert>}
