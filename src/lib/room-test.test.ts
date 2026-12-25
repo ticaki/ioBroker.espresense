@@ -181,6 +181,25 @@ describe('room test', () => {
         expect(state(0.9, 0.79)).to.equal('better');
     });
 
+    it('worse if one part is, even if the room is better on the whole', () => {
+        const of = (still: [number, number], carried: [number, number]): string => {
+            const shares = ([learned, nearest]: [number, number]): { learned: number; nearest: number } => ({
+                learned,
+                nearest,
+            });
+            const both: [number, number] = [(still[0] + carried[0]) / 2, (still[1] + carried[1]) / 2];
+            return roomState(true, { ...shares(both), still: shares(still), carried: shares(carried) }, false);
+        };
+        // lying it was right before, now it never is
+        expect(of([0, 0.6], [1, 0])).to.equal('worse');
+        expect(of([1, 0], [0.4, 0.8])).to.equal('worse');
+        // never right while lying, but it was not before either
+        expect(of([0, 0], [1, 0.5])).to.equal('better');
+        // one short mistake
+        expect(of([0.8, 1], [1, 0.3])).to.equal('better');
+        expect(of([0.79, 1], [1, 0.3])).to.equal('worse');
+    });
+
     it('ready only if every room was tested, none is worse and one is better', () => {
         expect(isReady([])).to.equal(false);
         expect(isReady(['same', 'same'])).to.equal(false);

@@ -268,12 +268,15 @@ export function verdictAgain(result: TestResult, walks: number, test: RoomTest):
 export type RoomState = 'record' | 'test' | 'retest' | 'worse' | 'same' | 'better';
 
 /**
+ * A device that lies in a room most of the time must not get worse because it is recognised well while it is carried, so
+ * a part can make the room worse, too. It has half of the counted time: the same short mistake is twice the share there.
+ *
  * @param recorded there is a point or walk in the room
  * @param test its last test
  * @param outdated something changed since this test
  * @returns state of the room
  */
-export function roomState(recorded: boolean, test: TestShares | undefined, outdated: boolean): RoomState {
+export function roomState(recorded: boolean, test: TestResult | undefined, outdated: boolean): RoomState {
     if (!recorded) {
         return 'record';
     }
@@ -283,8 +286,11 @@ export function roomState(recorded: boolean, test: TestShares | undefined, outda
     if (outdated) {
         return 'retest';
     }
-    const gain = Math.round((test.learned - test.nearest) * 100) / 100;
-    return gain < -EQUAL_SHARE ? 'worse' : gain > EQUAL_SHARE ? 'better' : 'same';
+    const gain = ({ learned, nearest }: TestShares): number => Math.round((learned - nearest) * 100) / 100;
+    if (gain(test) < -EQUAL_SHARE || PARTS.some(p => test[p] && gain(test[p]) < -2 * EQUAL_SHARE)) {
+        return 'worse';
+    }
+    return gain(test) > EQUAL_SHARE ? 'better' : 'same';
 }
 
 /**
