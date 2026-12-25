@@ -190,8 +190,11 @@ function roomState(recorded, test, outdated) {
   if (outdated) {
     return "retest";
   }
-  const gain = Math.round((test.learned - test.nearest) * 100) / 100;
-  return gain < -EQUAL_SHARE ? "worse" : gain > EQUAL_SHARE ? "better" : "same";
+  const gain = ({ learned, nearest }) => Math.round((learned - nearest) * 100) / 100;
+  if (gain(test) < -EQUAL_SHARE || PARTS.some((p) => test[p] && gain(test[p]) < -2 * EQUAL_SHARE)) {
+    return "worse";
+  }
+  return gain(test) > EQUAL_SHARE ? "better" : "same";
 }
 const isReady = (states) => states.every((s) => s === "same" || s === "better") && states.includes("better");
 // Annotate the CommonJS export names for ESM import in node:
