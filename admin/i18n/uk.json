@@ -716,7 +716,7 @@
     "suVerdictTest": "ще не перевірено",
     "suVerdictRetest": "потрібна ще одна коротка перевірка",
     "suVerdictPass": "підходить",
-    "suVerdictAgain": "може допомогти ще один обхід",
+    "suVerdictAgain": "поки ненадійно",
     "suVerdictWorse": "поки не краще, ніж без вивчення",
     "suVerdictInseparable": "так не розрізнити",
     "suShare": "Розпізнано правильно {share} часу.",

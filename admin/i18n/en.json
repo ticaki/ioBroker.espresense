@@ -716,7 +716,7 @@
     "suVerdictTest": "not tested yet",
     "suVerdictRetest": "please test briefly once more",
     "suVerdictPass": "fits",
-    "suVerdictAgain": "another walk may help",
+    "suVerdictAgain": "still unsure",
     "suVerdictWorse": "not better yet than without teaching",
     "suVerdictInseparable": "cannot be told apart like this",
     "suShare": "Recognised correctly {share} of the time.",

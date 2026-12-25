@@ -716,7 +716,7 @@
     "suVerdictTest": "尚未测试",
     "suVerdictRetest": "请再简短测试一次",
     "suVerdictPass": "正确",
-    "suVerdictAgain": "再走一次可能会有帮助",
+    "suVerdictAgain": "仍不确定",
     "suVerdictWorse": "尚未比不学习更好",
     "suVerdictInseparable": "这样无法区分",
     "suShare": "{share} 的时间识别正确。",

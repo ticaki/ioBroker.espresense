@@ -716,7 +716,7 @@
     "suVerdictTest": "ainda não testada",
     "suVerdictRetest": "testar brevemente mais uma vez",
     "suVerdictPass": "está certo",
-    "suVerdictAgain": "mais um percurso pode ajudar",
+    "suVerdictAgain": "ainda incerto",
     "suVerdictWorse": "ainda não é melhor do que sem aprender",
     "suVerdictInseparable": "assim não se distinguem",
     "suShare": "Bem reconhecida em {share} do tempo.",

@@ -29,12 +29,12 @@ function reasons(m: PresenceModel, d: Status): string[] {
     const stays =
         silent || d.markerLeft === undefined ? '' : ` ${t('prStaysIn', { n: Math.max(1, Math.round(d.markerLeft)) })}`;
     const byState = d.state?.value === d.home && d.reason.includes(d.state.id);
+    // set by hand, and the state says something else than what is shown
+    const ignored = d.overridden && typeof d.state?.value === 'boolean' && d.state.value !== d.home;
     const settled = d.home && d.own && !d.waiting;
     return [
-        (d.untilGone || d.overridden) &&
-            [t('prByHand'), d.untilGone && t('prUntilGone'), d.overridden && t('prOverridden')]
-                .filter(Boolean)
-                .join(' '),
+        (d.untilGone || ignored) &&
+            [t('prByHand'), d.untilGone && t('prUntilGone'), ignored && t('prOverridden')].filter(Boolean).join(' '),
         d.waiting && t(d.waiting === 'left' ? 'prWaitingLeft' : 'prWaitingArrived'),
         byState && t('prByState'),
         !d.home && !silent && !byState && !d.untilGone && !d.waiting && d.heard !== undefined && t('prArrives'),

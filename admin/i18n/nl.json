@@ -716,7 +716,7 @@
     "suVerdictTest": "nog niet getest",
     "suVerdictRetest": "nog een keer kort testen",
     "suVerdictPass": "klopt",
-    "suVerdictAgain": "nog een rondgang kan helpen",
+    "suVerdictAgain": "nog onzeker",
     "suVerdictWorse": "nog niet beter dan zonder inleren",
     "suVerdictInseparable": "zo niet te onderscheiden",
     "suShare": "{share} van de tijd goed herkend.",
