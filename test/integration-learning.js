@@ -389,6 +389,7 @@ tests.integration(path.join(__dirname, '..'), {
                     // as in 1.0: the nearest node and its distance
                     expect(NODES).to.include(await ctx.state('devices.phone_tim.room'));
                     expect(await ctx.state('devices.phone_tim.roomDistance')).to.be.a('number');
+                    expect((await ctx.ids('devices.')).filter(id => /set(Home|Away)$/.test(id))).to.deep.equal([]);
                     // the entry room was given by its name
                     expect(await ctx.state('devices.phone_tim.home')).to.equal(true);
                     expect(await ctx.state('devices.phone_tim.presenceEvent')).to.equal('arrived');
@@ -942,6 +943,52 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(await device(ctx, 'home')).to.equal(false);
                     await set(ctx, DOOR, true);
                     await ctx.until(async () => (await device(ctx, 'home')) === true, 'home', 8000);
+                });
+
+                it('buttons: away, out through the door and back', async function () {
+                    this.timeout(150000);
+                    await set(ctx, DOOR, false);
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'kueche', 'kitchen');
+                    const press = async (button, ack = false, val = true) => {
+                        await ctx.harness.states.setStateAsync(`${NS}.devices.phone_tim.${button}`, { val, ack });
+                    };
+                    const { common } = await ctx.harness.objects.getObjectAsync(`${NS}.devices.phone_tim.setAway`);
+                    expect(common).to.include({ type: 'boolean', role: 'button', read: false, write: true });
+                    const before = presence(ctx).length;
+                    await press('setAway', true);
+                    await press('setAway', false, false);
+                    await sleep(1500);
+                    expect(await device(ctx, 'home')).to.equal(true);
+
+                    await press('setAway');
+                    await ctx.until(async () => (await device(ctx, 'home')) === false, 'away', 3000);
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'not_home', 'no room', 3000);
+                    await ctx.until(async () => (await device(ctx, 'setAway')) === false, 'no value', 3000);
+                    expect(await device(ctx, 'presenceEvent')).to.equal('left');
+                    // out through the door, still received
+                    ctx.place = 'flur';
+                    await set(ctx, DOOR, true);
+                    await sleep(4000);
+                    await set(ctx, DOOR, false);
+                    expect(await device(ctx, 'home')).to.equal(false);
+                    expect((await ctx.send('presenceGet')).devices[0].untilGone).to.equal(true);
+                    ctx.place = undefined;
+                    await sleep(38000);
+                    // in the driveway
+                    ctx.place = 'kueche';
+                    await sleep(6000);
+                    expect(await device(ctx, 'home')).to.equal(false);
+                    await set(ctx, DOOR, true);
+                    await ctx.until(async () => (await device(ctx, 'home')) === true, 'home', 8000);
+                    const texts = presence(ctx).slice(before);
+                    expect(texts).to.have.length(2);
+                    expect(texts[0]).to.include('left (button setAway)');
+                    // both at once
+                    await press('setAway');
+                    await press('setHome');
+                    await ctx.until(async () => presence(ctx).length === before + 4, 'pressed twice', 5000);
+                    expect(await device(ctx, 'home')).to.equal(true);
                 });
             },
         );

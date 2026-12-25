@@ -47,6 +47,8 @@ export const genericStateObjects: {
     roomOccupancy: ioBroker.StateObject;
     home: ioBroker.StateObject;
     presenceEvent: ioBroker.StateObject;
+    setHome: ioBroker.StateObject;
+    setAway: ioBroker.StateObject;
     panels: ioBroker.FolderObject;
 } = {
     panels: {
@@ -250,6 +252,30 @@ export const genericStateObjects: {
             role: 'indicator',
             read: true,
             write: false,
+        },
+        native: { noReset: true },
+    },
+    setHome: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.setHome',
+            type: 'boolean',
+            role: 'button',
+            read: false,
+            write: true,
+        },
+        native: { noReset: true },
+    },
+    setAway: {
+        _id: '',
+        type: 'state',
+        common: {
+            name: 'device.setAway',
+            type: 'boolean',
+            role: 'button',
+            read: false,
+            write: true,
         },
         native: { noReset: true },
     },

@@ -20,6 +20,7 @@ import {
 } from './lib/room-assignment.js';
 import { defaultPresenceOptions, Presence } from './lib/presence.js';
 import {
+    homeButton,
     HomePresence,
     parseEntrances,
     parseHomeData,
@@ -150,6 +151,8 @@ export class Espresense extends utils.Adapter {
     /** who is at home, only if entrances are configured; presences are not used then */
     private homePresence: HomePresence | undefined;
     private homeFile: JsonFile;
+    /** devices that have their buttons since the start */
+    private readonly homeButtons = new Set<string>();
     /** the adapter was running until then */
     private lastRun = 0;
     /** Time of the last restart command sent by the adapter, per cleaned room id ('*' = all rooms). */
@@ -690,8 +693,13 @@ export class Espresense extends utils.Adapter {
     private async loadHome(): Promise<void> {
         const entrances = parseEntrances(this.config.entrances);
         if (!entrances.length) {
+            for (const id of Object.keys(this.library.getStates('^devices\\.[^.]+\\.set(Home|Away)$'))) {
+                await this.library.deleteTree(id);
+            }
             return;
         }
+        await this.subscribeStatesAsync('devices.*.setHome');
+        await this.subscribeStatesAsync('devices.*.setAway');
         const clean = (id: string): string => this.library.cleandp(id, false, true);
         const presence = new HomePresence(
             {
@@ -726,6 +734,7 @@ export class Espresense extends utils.Adapter {
                 },
                 save: data => this.homeFile.save(data),
                 roomDelayMs: () => Math.min(this.mqttHandleIntervalMs + 2 * ROOM_UPDATE_MS, 10_000),
+                staleMs: () => this.roomOptions.staleMs,
             },
             entrances,
             parseHomeStates(this.config.homeStates, clean),
@@ -754,11 +763,28 @@ export class Espresense extends utils.Adapter {
         }
         presence.load(data, values, this.lastRun);
         this.homePresence = presence;
+        for (const device of new Set([...selected, ...Object.keys(data?.devices ?? {})])) {
+            await this.createHomeButtons(device);
+        }
         for (const device of presence.present) {
             // before the first report: its room and the number of devices in it stay
             if (this.library.readdb(`devices.${device}.room`)) {
                 await this.updateRoom(device);
             }
+        }
+    }
+
+    /**
+     * Buttons for "is at home" and "is not at home". They never have a value.
+     *
+     * @param device cleaned device id
+     */
+    private async createHomeButtons(device: string): Promise<void> {
+        // a device that was never received has no objects
+        if (!this.homeButtons.has(device) && this.library.readdb(`devices.${device}.room`)) {
+            this.homeButtons.add(device);
+            await this.library.writedp(`devices.${device}.setHome`, undefined, genericStateObjects.setHome);
+            await this.library.writedp(`devices.${device}.setAway`, undefined, genericStateObjects.setAway);
         }
     }
 
@@ -2075,11 +2101,7 @@ export class Espresense extends utils.Adapter {
         // with entrances: a silent device at home keeps its room
         const home =
             this.homePresence && this.ownsDevice(device)
-                ? this.homePresence.update(
-                      device,
-                      room === NOT_HOME ? undefined : { room, node },
-                      this.roomOptions.staleMs,
-                  )
+                ? this.homePresence.update(device, room === NOT_HOME ? undefined : { room, node })
                 : undefined;
         if (home) {
             await this.library.writedp(`devices.${device}.home`, home.home, genericStateObjects.home);
@@ -2149,6 +2171,9 @@ export class Espresense extends utils.Adapter {
         await this.writeArea(device, room);
         await this.library.writedp(`devices.${device}.room`, node, genericStateObjects.room);
         await this.library.writedp(`devices.${device}.roomDistance`, writeDistance, genericStateObjects.roomDistance);
+        if (home) {
+            await this.createHomeButtons(device);
+        }
         if (statesBefore !== roomStates()) {
             // the position in the new room is written at once
             for (const key of ['position', 'positionHome3d', 'positionQuality']) {
@@ -2651,6 +2676,15 @@ export class Espresense extends utils.Adapter {
      */
     private async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
         if (this.homePresence?.state(id, state?.val)) {
+            return;
+        }
+        const button = this.homePresence && state && homeButton(id.replace(`${this.namespace}.`, ''), state);
+        if (button) {
+            if (button.home !== undefined && this.ownsDevice(button.device)) {
+                this.homePresence?.press(button.device, button.home);
+                // nothing that looks like a value stays
+                await this.setState(id, { val: false, ack: true });
+            }
             return;
         }
         if (state && this.config.doorSensorId && id === this.config.doorSensorId) {
