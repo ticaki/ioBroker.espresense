@@ -147,7 +147,7 @@ function countReports(samples) {
 }
 function walkInfo(walk) {
   var _a;
-  const { id, room, device, start, end, note, reports, marks, anchor } = walk;
+  const { id, room, device, start, end, note, reports, marks, anchor, places } = walk;
   return {
     id,
     room,
@@ -158,7 +158,8 @@ function walkInfo(walk) {
     reports,
     marks: (_a = marks == null ? void 0 : marks.length) != null ? _a : 0,
     anchored: !!anchor,
-    ...(anchor == null ? void 0 : anchor.height) === void 0 ? {} : { height: anchor.height }
+    ...(anchor == null ? void 0 : anchor.height) === void 0 ? {} : { height: anchor.height },
+    rounds: places.rounds.length
   };
 }
 const renameList = (list, from, to) => [
