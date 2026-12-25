@@ -419,6 +419,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
 - (ticaki) Internal MQTT server: retained messages (e.g. settings for the nodes) are no longer lost for connected clients when other messages arrive at the same time
+- (ticaki) Internal MQTT server: aedes 2.2.1 with current security fixes
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required
