@@ -39,17 +39,107 @@ describe('learned-room', () => {
         expect(room.update('flur', result({ bad: 1, flur: 0.5 }), T + 6000).room).to.equal('flur');
     });
 
-    it('does not flip between rooms that fit equally well, but does not hold the wrong one for ever', () => {
-        room.update('flur', result({ bad: 0.6, flur: 0.65 }), T);
-        for (let t = 1; t < 600; t++) {
-            const best = t % 20 < 10 ? { bad: 0.65, flur: 0.6 } : { bad: 0.6, flur: 0.65 };
-            expect(room.update('flur', result(best), T + t * 1000).room).to.equal('bad');
-        }
-        let t = 600;
-        while (room.update('flur', result({ bad: 0.65, flur: 0.6 }), T + t * 1000).room === 'bad') {
-            t++;
-        }
-        expect(t - 600).to.be.within(55, 65);
+    describe('rooms that fit almost equally well', () => {
+        const BAD = result({ bad: 0.6, flur: 0.65 });
+        const FLUR = result({ bad: 0.65, flur: 0.6 });
+
+        /**
+         * Evaluate every second.
+         *
+         * @param from first second
+         * @param to last second
+         * @param fits does the hallway fit best in this second?
+         * @returns the second the hallway is shown, undefined if it is not
+         */
+        const change = (from: number, to: number, fits: (s: number) => boolean): number | undefined => {
+            for (let s = from; s <= to; s++) {
+                if (room.update('flur', fits(s) ? FLUR : BAD, T + s * 1000).room === 'flur') {
+                    return s;
+                }
+            }
+            return undefined;
+        };
+
+        it('does not flip, but does not hold the wrong one for ever', () => {
+            expect(change(0, 600, s => s % 20 >= 10)).to.equal(undefined);
+            // half of the last minute counts already
+            expect(change(601, 700, () => true)).to.be.within(615, 645);
+        });
+
+        it('does not change by noise', () => {
+            let seed = 1;
+            const noise = (share: number) => (): boolean => (seed = (seed * 16807) % 2147483647) / 2147483647 < share;
+            change(0, 0, () => false);
+            expect(change(1, 3 * 3600, noise(0.5))).to.equal(undefined);
+        });
+
+        it('changes although the room before fits best again now and then', () => {
+            change(0, 100, () => false);
+            // 80 % of the time, never for longer than 8 s
+            expect(change(101, 300, s => s % 10 < 8)).to.be.within(150, 165);
+        });
+
+        it('not below three quarters of the time', () => {
+            change(0, 100, () => false);
+            expect(change(101, 1000, s => s % 10 < 7)).to.equal(undefined);
+        });
+
+        it('not before the room is a minute old', () => {
+            change(0, 0, () => false);
+            expect(change(1, 100, () => true)).to.equal(60);
+        });
+
+        it('counts the time, not the evaluations', () => {
+            change(0, 100, () => false);
+            // the hallway for 1 s, evaluated ten times, then the bathroom for 4 s, evaluated once
+            for (let s = 101; s < 400; s += 5) {
+                for (let i = 0; i < 10; i++) {
+                    expect(room.update('flur', FLUR, T + s * 1000 + i * 100).room).to.equal('bad');
+                }
+                expect(room.update('flur', BAD, T + (s + 1) * 1000).room).to.equal('bad');
+            }
+            // the other way round
+            let shown = 'bad';
+            for (let s = 401; s < 480 && shown === 'bad'; s += 5) {
+                for (let i = 0; i < 10; i++) {
+                    room.update('flur', BAD, T + s * 1000 + i * 50);
+                }
+                shown = room.update('flur', FLUR, T + s * 1000 + 500).room;
+            }
+            expect(shown).to.equal('flur');
+        });
+
+        it('a long time without evaluation says nothing', () => {
+            change(0, 100, () => false);
+            room.update('flur', FLUR, T + 101_000);
+            expect(room.update('flur', FLUR, T + 161_000).room).to.equal('bad');
+            // 10 s of the first one, then the time since the second one
+            expect(change(162, 300, () => true)).to.equal(206);
+        });
+
+        it('time in which nothing fits or nothing is received counts for no room', () => {
+            for (const nothing of [result({ bad: 3 }), undefined]) {
+                room.reset();
+                change(0, 100, () => false);
+                expect(change(101, 130, () => true)).to.equal(undefined);
+                for (let s = 131; s <= 145; s++) {
+                    expect(room.update('flur', nothing, T + s * 1000)).to.include({ room: 'bad', trust: 0 });
+                }
+                // 30 s before and 15 s after it
+                expect(change(146, 300, () => true)).to.equal(161);
+            }
+        });
+
+        it('starts again when the clock jumps backwards, a jump forwards does not change the room', () => {
+            change(0, 100, () => false);
+            expect(change(101, 140, () => true)).to.equal(undefined);
+            expect(change(-1000, -941, () => true)).to.equal(undefined);
+            expect(change(-940, -900, () => true)).to.equal(-940);
+            room.reset();
+            change(0, 100, () => false);
+            expect(change(101, 110, () => true)).to.equal(undefined);
+            expect(change(7000, 7030, () => true)).to.equal(undefined);
+        });
     });
 
     it('nothing fits: holds the room for a moment, then the room by distance', () => {
