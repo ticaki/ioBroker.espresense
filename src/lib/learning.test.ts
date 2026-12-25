@@ -1665,6 +1665,59 @@ describe('walks: learning without a floor plan', () => {
         expect(w.send('learnGet', { live: true }).live).to.not.have.any.keys('position', 'uncertainty');
     });
 
+    it('a room without place that is not on the map: the distances must not make up a position', () => {
+        const w = world();
+        w.send('learnUseWalks', { on: true });
+        w.send('learnEnable', { enabled: true });
+        w.stay('flur', 90);
+        const placed = (): boolean => w.learning.hasPlace(w.learning.decide('phone', w.byDistance)!);
+        // the map has no rooms: only the distances can tell the position, as ever
+        expect(placed()).to.equal(true);
+        const flagged = w.send('receiverOffMap', { id: 'flur', off: true });
+        expect(flagged.receivers.filter((r: any) => 'offMap' in r)).to.have.length(1);
+        expect(flagged.receivers.find((r: any) => r.id === 'flur').offMap).to.equal(true);
+        expect(placed()).to.equal(false);
+        // its receiver is on the map all the same
+        w.positions = { flur: [1, 3] };
+        expect(placed()).to.equal(true);
+        w.positions = {};
+        w.send('receiverOffMap', { id: 'flur', off: false });
+        expect(w.data.offMap).to.equal(undefined);
+        expect(placed()).to.equal(true);
+
+        // a drawn flat with a kitchen, a living room and a hallway
+        w.house = placeHouse(readHouse(testPlan(), 'main', 'eg'), { x: 0, y: 0, turns: 0 });
+        w.learning.houseChanged();
+        const state = { learned: true, noPlace: true, trust: 1 } as const;
+        expect(w.send('learnGet').planRooms.find((r: any) => r.name === 'Flur').room).to.equal('flur');
+        expect(w.learning.hasPlace({ ...state, room: 'flur' })).to.equal(true);
+        expect(w.learning.hasPlace({ ...state, room: 'schlafen' })).to.equal(false);
+        w.positions = { schlafen: [5, 5] };
+        expect(w.learning.hasPlace({ ...state, room: 'schlafen' })).to.equal(true);
+        // only held
+        expect(w.learning.hasPlace({ room: 'schlafen', learned: true, trust: 0 })).to.equal(false);
+    });
+
+    it('"not on this map" is kept with the receiver', () => {
+        const w = world();
+        const off = (): string[] | undefined => parseLearnData(JSON.parse(JSON.stringify(w.data)))!.offMap;
+        expect(w.send('receiverOffMap', { id: 'dach', off: true }).error).to.equal('learnError_invalid');
+        expect(w.send('receiverOffMap', { off: true }).error).to.equal('learnError_invalid');
+        expect(off()).to.equal(undefined);
+        w.send('receiverOffMap', { id: 'flur', off: true });
+        w.send('receiverOffMap', { id: 'flur', off: true });
+        w.send('receiverOffMap', { id: 'kueche', off: true });
+        expect(off()).to.deep.equal(['flur', 'kueche']);
+        w.learning.renameReceiver('flur', 'dach');
+        expect(off()).to.deep.equal(['dach', 'kueche']);
+        w.send('learnReset');
+        expect(off()).to.deep.equal(['dach', 'kueche']);
+        w.learning.receiverRemoved('kueche');
+        expect(off()).to.deep.equal(['dach']);
+        expect(parseLearnData({ ...w.data, offMap: [1, '', 'a', 'a'] })!.offMap).to.deep.equal(['a']);
+        expect(parseLearnData({ ...w.data, offMap: 'x' })).to.not.have.property('offMap');
+    });
+
     it('a point in one room gives a position there and leaves the other rooms without', () => {
         const w = world();
         w.send('learnUseWalks', { on: true });

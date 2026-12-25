@@ -1549,7 +1549,7 @@ export class Espresense extends utils.Adapter {
                 .catch(e => this.log.warn(`${obj.command}: ${e}`));
             return;
         }
-        if (/^(learn|walk|route|test)/.test(obj.command)) {
+        if (!obj.command.startsWith('calibrate')) {
             answer = {
                 ...this.learning.command(obj.command, msg),
                 panels: this.panels?.panelRooms ?? [],
@@ -2534,8 +2534,10 @@ export class Espresense extends utils.Adapter {
             if (this.debugEnabled) {
                 this.log.debug(maskIrk(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
             }
-            if (!learned.estimate && !learned.noPlace) {
-                return; // the room is only held, keep the last position in it
+            if (!this.learning.hasPlace(learned)) {
+                // the room is only held: keep the last position in it for a while. Or nothing tells the place: the last
+                // one is reset like that of a device that is not received any more
+                return;
             }
         }
         let filter = (this.positionFilters[device] ??= { filter: new PositionFilter(), room: '', floor });
@@ -2891,7 +2893,7 @@ export class Espresense extends utils.Adapter {
                 this.onLookMessage(obj).catch(e => this.log.warn(`${obj.command}: ${e}`));
                 return;
             }
-            if (/^(learn|walk|route|test|calibrate)[A-Z]/.test(obj.command)) {
+            if (/^((learn|walk|route|test|calibrate)[A-Z]|receiverOffMap$)/.test(obj.command)) {
                 try {
                     // not logged: the admin asks every second
                     this.onLearnMessage(obj);

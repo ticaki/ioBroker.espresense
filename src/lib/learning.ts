@@ -212,6 +212,8 @@ export type LearnData = {
     tests?: RoomTest[];
     /** a walk was started: weak readings are needed from then on, see node-range.ts */
     weak?: boolean;
+    /** receivers that are not on the map, as the user said, e.g. in an attic the plan does not have */
+    offMap?: string[];
 };
 
 /** Everything signals are compared with: the recordings one choice allows, prepared */
@@ -459,6 +461,10 @@ export function parseLearnData(raw: unknown): LearnData | undefined {
     }
     if (typeof raw.auto === 'boolean') {
         data.auto = raw.auto;
+    }
+    const offMap = (Array.isArray(raw.offMap) ? raw.offMap : []).map(text).filter(id => !!id);
+    if (offMap.length) {
+        data.offMap = [...new Set(offMap)];
     }
     for (const d of Array.isArray(raw.devices) ? (raw.devices as unknown[]) : []) {
         const device = isRecord(d) ? text(d.device) : '';
@@ -1104,6 +1110,7 @@ export class Learning {
                 test.stale = true;
             }
         }
+        this.setOffMap({ id, off: false });
         const room = data.rooms.find(r => r.id === id && r.receiver);
         const used =
             !!room &&
@@ -1140,6 +1147,10 @@ export class Learning {
         this.tracker.removeReceiver(from);
         const walked = this.renameInWalks(from, to);
         this.renameInTests(from, to);
+        if (this.data.offMap?.includes(from)) {
+            this.data.offMap = renameList(this.data.offMap, from, to);
+            this.store(false);
+        }
         const mistaken = (this.data.tests ?? []).filter(t => renameConfused(t, from, to)).length > 0;
         if (!rooms.some(r => r.id === from) && !points.some(p => p.signals[from]) && !mistaken) {
             if (walked) {
@@ -1344,6 +1355,8 @@ export class Learning {
             error = this.enableDevice(msg);
         } else if (command === 'learnUseWalks') {
             this.useWalks(msg.on === true);
+        } else if (command === 'receiverOffMap') {
+            error = this.tracker.receiverIds.includes(text(msg.id)) ? this.setOffMap(msg) : 'invalid';
         } else if (command !== 'learnGet') {
             error = 'invalid';
         }
@@ -1677,6 +1690,41 @@ export class Learning {
         // a receiver that does not stand for a learned room: the one it hangs in
         const receiver = this.host.receivers().find(r => r.id === id);
         return receiver?.position && this.roomNear(house, receiver.position, receiver.floor);
+    }
+
+    /**
+     * The user says that a receiver is not on the map, or that it is.
+     *
+     * @param msg receiver and whether it is off the map
+     * @returns no error
+     */
+    private setOffMap(msg: Record<string, unknown>): undefined {
+        const { offMap = [] } = this.data;
+        const id = text(msg.id);
+        if (offMap.includes(id) !== (msg.off === true)) {
+            const after = msg.off === true ? [...offMap, id] : offMap.filter(r => r !== id);
+            this.data.offMap = after.length ? after : undefined;
+            this.store(false);
+        }
+    }
+
+    /**
+     * Can the position of a device be told? A room that is recognised but was learned without any place leaves only the
+     * distances to the receivers. If the room is not on the map either, they would lead to some place on it.
+     *
+     * @param state the learned room of the device
+     * @returns false if there is no position: the room is only held, or is not on the map and has no learned place
+     */
+    hasPlace({ room, estimate, noPlace }: LearnedRoomState): boolean {
+        if (estimate || !noPlace) {
+            return !!estimate;
+        }
+        const same = this.belongsTo(room);
+        if (this.planRoomOf(room) || this.host.receivers().some(r => r.position && this.belongsTo(r.id) === same)) {
+            return true;
+        }
+        // without any drawn room nobody knows but the user
+        return !this.host.house()?.rooms.length && !this.data.offMap?.includes(room);
     }
 
     private roomNear(house: House, p: [number, number], floor: string | undefined): HouseRoom | undefined {
@@ -2162,6 +2210,7 @@ export class Learning {
                     state: !this.tracker.isOnline(id) ? 'offline' : !s ? 'waiting' : s.heard ? 'heard' : 'silent',
                     rssi: s?.heard ? Math.round(s.rssi) : undefined,
                     enumId: this.host.enumOf(id),
+                    ...(this.data.offMap?.includes(id) ? { offMap: true } : {}),
                 };
             }),
             live: device && msg.live === true ? this.live(device) : undefined,
