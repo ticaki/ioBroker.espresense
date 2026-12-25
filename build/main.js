@@ -261,8 +261,8 @@ class Espresense extends utils.Adapter {
     }
     this.namedDevices = {};
     let testIt = this.config.MQTTServerIp;
-    if ((testIt == "" || typeof testIt != "string") && !this.config.MQTTUseServer) {
-      this.log.error(`Invalid configuration mqtt server ip has unexpected value: ${testIt}`);
+    if ((typeof testIt != "string" || !testIt.trim()) && !this.config.MQTTUseServer) {
+      this.log.info("No MQTT broker is configured yet. Choose one in the settings of this instance.");
       return;
     }
     testIt = Number(this.config.MQTTServerPort);
