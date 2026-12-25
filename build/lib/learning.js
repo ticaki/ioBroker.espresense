@@ -96,6 +96,10 @@ function parseLearnData(raw) {
   if (typeof raw.auto === "boolean") {
     data.auto = raw.auto;
   }
+  const offMap = (Array.isArray(raw.offMap) ? raw.offMap : []).map(text).filter((id) => !!id);
+  if (offMap.length) {
+    data.offMap = [...new Set(offMap)];
+  }
   for (const d of Array.isArray(raw.devices) ? raw.devices : []) {
     const device = isRecord(d) ? text(d.device) : "";
     if (isRecord(d) && device && !((_a = data.devices) == null ? void 0 : _a.some((o) => o.device === device))) {
@@ -659,6 +663,7 @@ class Learning {
         test.stale = true;
       }
     }
+    this.setOffMap({ id, off: false });
     const room = data.rooms.find((r) => r.id === id && r.receiver);
     const used = !!room && [...data.points, ...this.storedWalks, data.pending, data.recording, this.recording, this.walking].some(
       (p) => (p == null ? void 0 : p.room) === id
@@ -688,12 +693,16 @@ class Learning {
    * @param to new id
    */
   renameReceiver(from, to) {
-    var _a;
+    var _a, _b;
     const { rooms, points, pending, recording, session } = this.data;
     this.tracker.removeReceiver(from);
     const walked = this.renameInWalks(from, to);
     this.renameInTests(from, to);
-    const mistaken = ((_a = this.data.tests) != null ? _a : []).filter((t) => (0, import_room_test.renameConfused)(t, from, to)).length > 0;
+    if ((_a = this.data.offMap) == null ? void 0 : _a.includes(from)) {
+      this.data.offMap = (0, import_walks.renameList)(this.data.offMap, from, to);
+      this.store(false);
+    }
+    const mistaken = ((_b = this.data.tests) != null ? _b : []).filter((t) => (0, import_room_test.renameConfused)(t, from, to)).length > 0;
     if (!rooms.some((r) => r.id === from) && !points.some((p) => p.signals[from]) && !mistaken) {
       if (walked) {
         this.walksChanged();
@@ -890,6 +899,8 @@ class Learning {
       error = this.enableDevice(msg);
     } else if (command === "learnUseWalks") {
       this.useWalks(msg.on === true);
+    } else if (command === "receiverOffMap") {
+      error = this.tracker.receiverIds.includes(text(msg.id)) ? this.setOffMap(msg) : "invalid";
     } else if (command !== "learnGet") {
       error = "invalid";
     }
@@ -1191,6 +1202,39 @@ class Learning {
     }
     const receiver = this.host.receivers().find((r) => r.id === id);
     return (receiver == null ? void 0 : receiver.position) && this.roomNear(house, receiver.position, receiver.floor);
+  }
+  /**
+   * The user says that a receiver is not on the map, or that it is.
+   *
+   * @param msg receiver and whether it is off the map
+   * @returns no error
+   */
+  setOffMap(msg) {
+    const { offMap = [] } = this.data;
+    const id = text(msg.id);
+    if (offMap.includes(id) !== (msg.off === true)) {
+      const after = msg.off === true ? [...offMap, id] : offMap.filter((r) => r !== id);
+      this.data.offMap = after.length ? after : void 0;
+      this.store(false);
+    }
+  }
+  /**
+   * Can the position of a device be told? A room that is recognised but was learned without any place leaves only the
+   * distances to the receivers. If the room is not on the map either, they would lead to some place on it.
+   *
+   * @param state the learned room of the device
+   * @returns false if there is no position: the room is only held, or is not on the map and has no learned place
+   */
+  hasPlace({ room, estimate, noPlace }) {
+    var _a, _b;
+    if (estimate || !noPlace) {
+      return !!estimate;
+    }
+    const same = this.belongsTo(room);
+    if (this.planRoomOf(room) || this.host.receivers().some((r) => r.position && this.belongsTo(r.id) === same)) {
+      return true;
+    }
+    return !((_a = this.host.house()) == null ? void 0 : _a.rooms.length) && !((_b = this.data.offMap) == null ? void 0 : _b.includes(room));
   }
   roomNear(house, p, floor) {
     const inside = (0, import_house_plan.roomAt)(house, p, floor);
@@ -1630,12 +1674,14 @@ class Learning {
         )
       },
       receivers: this.tracker.receiverIds.map((id) => {
+        var _a2;
         const s = signals[id];
         return {
           id,
           state: !this.tracker.isOnline(id) ? "offline" : !s ? "waiting" : s.heard ? "heard" : "silent",
           rssi: (s == null ? void 0 : s.heard) ? Math.round(s.rssi) : void 0,
-          enumId: this.host.enumOf(id)
+          enumId: this.host.enumOf(id),
+          ...((_a2 = this.data.offMap) == null ? void 0 : _a2.includes(id)) ? { offMap: true } : {}
         };
       }),
       live: device && msg.live === true ? this.live(device) : void 0,

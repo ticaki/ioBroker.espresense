@@ -42,6 +42,7 @@ module.exports = __toCommonJS(library_exports);
 var import_node_fs = __toESM(require("node:fs"));
 var import_definition = require("./definition");
 var import_ble_identify = require("./ble-identify");
+var import_state_names = require("./state-names");
 var import_write_throttle = require("./write-throttle");
 var _adapter, _prefix;
 class BaseClass {
@@ -296,7 +297,9 @@ class Library extends BaseClass {
         obj.common.desc = await this.getTranslationObj(obj.common.desc);
       }
       if (!del) {
-        await this.adapter.extendObject(dp, obj);
+        const { name: _name, ...common } = obj.common;
+        const change = (0, import_state_names.isRenamed)(dp) ? { ...obj, common } : obj;
+        await this.adapter.extendObject(dp, change);
       }
     }
     if (obj && obj.type !== "state") {
@@ -551,6 +554,7 @@ class Library extends BaseClass {
       const del = !this.isDirAllowed(dp);
       if (!del) {
         const obj = await this.adapter.getObjectAsync(dp);
+        await this.renew(dp, obj);
         this.setdb(
           dp,
           "state",
@@ -570,6 +574,28 @@ class Library extends BaseClass {
         await this.adapter.delObjectAsync(channel, { recursive: true });
         this.log.debug(`Delete channel with dp:${channel}`);
       }
+    }
+  }
+  /**
+   * Give a state from an earlier version its new name, unless the user named it.
+   *
+   * @param dp id of the state
+   * @param obj its object, is changed
+   */
+  async renew(dp, obj) {
+    const definition = import_definition.genericStateObjects[dp.slice(dp.lastIndexOf(".") + 1)];
+    if (!(obj == null ? void 0 : obj.common) || !definition || !(0, import_state_names.isRenamed)(dp)) {
+      return;
+    }
+    const current = definition.common.name;
+    const name = (0, import_state_names.newName)(
+      dp,
+      obj.common.name,
+      typeof current === "string" ? await this.getTranslationObj(current) : current
+    );
+    if (name) {
+      obj.common.name = name;
+      await this.adapter.extendObject(dp, { common: { name } });
     }
   }
   /**

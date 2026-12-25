@@ -27,6 +27,7 @@ __export(test_record_exports, {
   renameInRecord: () => renameInRecord
 });
 module.exports = __toCommonJS(test_record_exports);
+var import_fingerprint = require("./fingerprint");
 var import_learned_room = require("./learned-room");
 var import_room_test = require("./room-test");
 const MAX_REPORTS = 2e4;
@@ -85,6 +86,7 @@ class TestRun {
   learned;
   tracker;
   online = /* @__PURE__ */ new Map();
+  started = false;
   clock;
   ticks = 0;
   reports = 0;
@@ -120,9 +122,17 @@ class TestRun {
         tracker.setOnline(record.receivers[index], true, record.start + since);
       }
     }
-    const found = this.learned.update(nearest, this.model.match(tracker.signals(record.device)), this.clock);
+    const { roomOf } = this.model;
+    const result = this.model.match(tracker.signals(record.device));
+    if (!this.started && (result == null ? void 0 : result.rooms.length) && (0, import_fingerprint.trustOf)(result.rooms[0].deviation) > 0) {
+      this.started = true;
+      const other = result.rooms.find((r) => roomOf(r.room) !== roomOf(record.room));
+      if (other) {
+        this.learned.start(other.room);
+      }
+    }
+    const found = this.learned.update(nearest, result, this.clock);
     if (ms > import_room_test.TEST_LEAD_MS) {
-      const { roomOf } = this.model;
       const { stillUntil } = record;
       const part = stillUntil === void 0 ? void 0 : ms > stillUntil ? "carried" : "still";
       this.tally.add(roomOf(found.room), roomOf(nearest), roomOf(record.room), part);

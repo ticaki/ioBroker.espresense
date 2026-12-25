@@ -1445,7 +1445,7 @@ class Espresense extends utils.Adapter {
       }).catch((e) => this.log.warn(`${obj.command}: ${e}`));
       return;
     }
-    if (/^(learn|walk|route|test)/.test(obj.command)) {
+    if (!obj.command.startsWith("calibrate")) {
       answer = {
         ...this.learning.command(obj.command, msg),
         panels: (_b = (_a = this.panels) == null ? void 0 : _a.panelRooms) != null ? _b : [],
@@ -2340,7 +2340,7 @@ class Espresense extends utils.Adapter {
       if (this.debugEnabled) {
         this.log.debug((0, import_ble_identify.maskIrk)(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
       }
-      if (!learned.estimate && !learned.noPlace) {
+      if (!this.learning.hasPlace(learned)) {
         return;
       }
     }
@@ -2665,7 +2665,7 @@ class Espresense extends utils.Adapter {
         this.onLookMessage(obj).catch((e) => this.log.warn(`${obj.command}: ${e}`));
         return;
       }
-      if (/^(learn|walk|route|test|calibrate)[A-Z]/.test(obj.command)) {
+      if (/^((learn|walk|route|test|calibrate)[A-Z]|receiverOffMap$)/.test(obj.command)) {
         try {
           this.onLearnMessage(obj);
         } catch (e) {
@@ -2722,7 +2722,9 @@ class Espresense extends utils.Adapter {
             });
             if (obj.callback) {
               this.log.debug(result ? JSON.stringify(result) : "invalid result");
-              this.sendTo(obj.from, obj.command, result != null ? result : [], obj.callback);
+              const received = (id) => this.deviceList.isReceived(id, this.roomOptions.staleMs);
+              const list = (result != null ? result : []).map((d) => ({ ...d, received: received(d.value) }));
+              this.sendTo(obj.from, obj.command, list, obj.callback);
             }
           }
           break;

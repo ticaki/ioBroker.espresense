@@ -23,8 +23,10 @@ __export(learned_room_exports, {
 module.exports = __toCommonJS(learned_room_exports);
 var import_fingerprint = require("./fingerprint");
 var import_room_assignment = require("./room-assignment");
+const SLOW_SHARE = 0.75;
 const SLOW_FACTOR = 12;
 const SLOW_MIN_MS = 6e4;
+const MAX_GAP_MS = 1e4;
 const HOLD_POOR_MS = 2e4;
 const HOLD_OUTAGE_MS = 6e4;
 class LearnedRoom {
@@ -32,15 +34,30 @@ class LearnedRoom {
     this.options = options;
   }
   current = null;
+  /** the room is that old */
+  since = 0;
   candidate = null;
-  candidateSince = 0;
   clearSince = null;
   lastGood = 0;
+  lastUpdate = 0;
+  /** the room that fitted best from then on, null = none; only changes, no older than the slow way needs them */
+  best = [];
   /** Forget the room, e.g. because it was deleted. */
   reset() {
     this.current = null;
     this.candidate = null;
     this.clearSince = null;
+    this.best = [];
+  }
+  /**
+   * Begin with a room, as if the device had been there for long.
+   *
+   * @param room the room
+   */
+  start(room) {
+    this.reset();
+    this.current = room;
+    this.since = -Infinity;
   }
   /**
    * Evaluate the current comparison.
@@ -56,7 +73,9 @@ class LearnedRoom {
       return { room: import_room_assignment.NOT_HOME, learned: false, trust: 0 };
     }
     const best = result == null ? void 0 : result.rooms[0];
-    if (!result || !best || (0, import_fingerprint.trustOf)(best.deviation) === 0) {
+    const usable = !!best && (0, import_fingerprint.trustOf)(best.deviation) > 0;
+    this.note(usable ? best.room : null, now);
+    if (!result || !usable) {
       this.candidate = null;
       this.clearSince = null;
       const hold = result ? HOLD_POOR_MS : HOLD_OUTAGE_MS;
@@ -70,6 +89,7 @@ class LearnedRoom {
     if (this.current === null || this.mayChange(best.room, best.deviation, result, now)) {
       this.reset();
       this.current = best.room;
+      this.since = now;
     }
     const estimate = result.estimate(this.current);
     const own = estimate ? void 0 : result.rooms.find((r) => r.room === this.current);
@@ -83,6 +103,55 @@ class LearnedRoom {
       trust: estimate ? (0, import_fingerprint.trustOf)(estimate.deviation) : 0
     };
   }
+  /** Time the slow way looks back (ms). */
+  get slowMs() {
+    return Math.max(SLOW_FACTOR * this.options.minDwellMs, SLOW_MIN_MS);
+  }
+  /**
+   * Remember which room fits best.
+   *
+   * @param room the room, null if none does
+   * @param now current time in ms
+   */
+  note(room, now) {
+    var _a, _b;
+    const { best } = this;
+    if (now < this.lastUpdate) {
+      best.length = 0;
+      this.since = now;
+      this.clearSince = null;
+    } else if (best.length && now - this.lastUpdate > MAX_GAP_MS) {
+      best.push({ room: null, from: this.lastUpdate + MAX_GAP_MS });
+    }
+    this.lastUpdate = now;
+    if (((_a = best.at(-1)) == null ? void 0 : _a.room) !== room) {
+      best.push({ room, from: now });
+    }
+    while (((_b = best[1]) == null ? void 0 : _b.from) <= now - this.slowMs) {
+      best.shift();
+    }
+  }
+  /**
+   * Did a room fit best most of the time? Counted is the time, evaluations come irregularly.
+   *
+   * @param room the room
+   * @param now current time in ms
+   * @returns true if it did
+   */
+  fittedMostly(room, now) {
+    const start = now - this.slowMs;
+    if (this.since > start) {
+      return false;
+    }
+    const time = this.best.reduce(
+      (sum, b, i) => {
+        var _a, _b;
+        return b.room === room ? sum + ((_b = (_a = this.best[i + 1]) == null ? void 0 : _a.from) != null ? _b : now) - Math.max(b.from, start) : sum;
+      },
+      0
+    );
+    return time >= SLOW_SHARE * this.slowMs;
+  }
   mayChange(room, deviation, result, now) {
     var _a;
     if (room === this.current) {
@@ -90,9 +159,8 @@ class LearnedRoom {
       this.clearSince = null;
       return false;
     }
-    if (this.candidate !== room || now < this.candidateSince) {
+    if (this.candidate !== room) {
       this.candidate = room;
-      this.candidateSince = now;
       this.clearSince = null;
     }
     const before = result.rooms.find((r) => r.room === this.current);
@@ -101,8 +169,7 @@ class LearnedRoom {
     } else {
       this.clearSince = null;
     }
-    const { minDwellMs } = this.options;
-    return this.clearSince !== null && now - this.clearSince >= minDwellMs || now - this.candidateSince >= Math.max(SLOW_FACTOR * minDwellMs, SLOW_MIN_MS);
+    return this.clearSince !== null && now - this.clearSince >= this.options.minDwellMs || this.fittedMostly(room, now);
   }
 }
 // Annotate the CommonJS export names for ESM import in node:

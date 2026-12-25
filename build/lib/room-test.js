@@ -38,7 +38,7 @@ __export(room_test_exports, {
 });
 module.exports = __toCommonJS(room_test_exports);
 var import_room_assignment = require("./room-assignment");
-const TEST_LEAD_MS = 6e4;
+const TEST_LEAD_MS = 8e4;
 const TEST_STILL_MS = 45e3;
 const TEST_CARRIED_MS = 45e3;
 const TEST_TICK_MS = 2e3;
