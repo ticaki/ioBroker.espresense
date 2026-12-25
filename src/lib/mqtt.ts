@@ -7,6 +7,7 @@ import aedesPersistencelevel from 'aedes-persistence-level';
 
 import type { AdapterClassDefinition } from './library';
 import { BaseClass } from './library';
+import { storeRetainedInBackground } from './retained-queue';
 
 import { Aedes } from 'aedes';
 import type { Client } from 'aedes';
@@ -87,6 +88,9 @@ export class MQTTServerClass extends BaseClass {
         super(adapter, 'mqttServer');
         this.port = port;
         const persistence = aedesPersistencelevel(new Level(path));
+        storeRetainedInBackground(persistence, (topic, e) =>
+            this.log.warn(`Cannot store retained message ${topic}: ${String(e)}`),
+        );
         // maxSubscriptions: limit per client (aedes advisory GHSA-7rcr-g932-x8pv); a node needs only a few
         this.aedes = new Aedes({ persistence: persistence, maxSubscriptions: 100 });
         this.server = createServer(this.aedes.handle);

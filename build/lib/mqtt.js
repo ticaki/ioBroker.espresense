@@ -36,6 +36,7 @@ var import_mqtt = __toESM(require("mqtt"));
 var import_level = require("level");
 var import_aedes_persistence_level = __toESM(require("aedes-persistence-level"));
 var import_library = require("./library");
+var import_retained_queue = require("./retained-queue");
 var import_aedes = require("aedes");
 var import_node_net = require("node:net");
 class MQTTClientClass extends import_library.BaseClass {
@@ -109,6 +110,10 @@ class MQTTServerClass extends import_library.BaseClass {
     super(adapter, "mqttServer");
     this.port = port;
     const persistence = (0, import_aedes_persistence_level.default)(new import_level.Level(path));
+    (0, import_retained_queue.storeRetainedInBackground)(
+      persistence,
+      (topic, e) => this.log.warn(`Cannot store retained message ${topic}: ${String(e)}`)
+    );
     this.aedes = new import_aedes.Aedes({ persistence, maxSubscriptions: 100 });
     this.server = (0, import_node_net.createServer)(this.aedes.handle);
     this.aedes.authenticate = (client, un, pw, callback) => {
