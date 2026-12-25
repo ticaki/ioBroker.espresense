@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { walkHead } from './walk-places';
 import {
     parseWalk,
     renameWalkReceiver,
@@ -53,7 +54,7 @@ const walk = (): Walk => ({
 describe('walks', () => {
     it('a stored walk is read as it is, the summary has no raw values', () => {
         expect(parseWalk(JSON.parse(JSON.stringify(walk())))).to.deep.equal(walk());
-        expect(walkInfo(walk())).to.deep.equal({
+        expect(walkInfo(walkHead(walk()))).to.deep.equal({
             id: 'wabc',
             room: 'kueche',
             device: 'phone',
@@ -132,7 +133,7 @@ describe('walks', () => {
             samples: { a: list, b: list, c: list },
             decisions: Array.from({ length: WALK_MAX_DECISIONS + 5 }, () => [1, 'flur', 0]),
         });
-        expect(walkInfo(parsed!).reports).to.deep.equal({ a: WALK_MAX_SAMPLES - 1, b: 1 });
+        expect(walkInfo(walkHead(parsed!)).reports).to.deep.equal({ a: WALK_MAX_SAMPLES - 1, b: 1 });
         expect(parsed?.decisions).to.have.length(WALK_MAX_DECISIONS);
     });
 

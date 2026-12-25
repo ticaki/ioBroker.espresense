@@ -1,6 +1,16 @@
 import { expect } from 'chai';
-import { thinOut, WALK_MAX_PLACES, WALK_PLACE_MS, walkPlaces } from './walk-places';
-import { WALK_MAX_MS, type Walk, type WalkSample } from './walks';
+import {
+    chooseWindows,
+    placesOf,
+    renameHead,
+    thinOut,
+    walkHead,
+    walkPlaces,
+    WALK_MAX_PLACES,
+    WALK_PLACE_MS,
+    type WalkHead,
+} from './walk-places';
+import { renameWalkReceiver, WALK_MAX_MS, type Walk, type WalkSample } from './walks';
 
 const FALLBACK = { x: 7, y: 7 };
 
@@ -199,5 +209,117 @@ describe('walk places', () => {
         expect(thinOut(list, 10)).to.equal(list);
         expect(thinOut(list, 5)).to.deep.equal([0, 2, 4, 6, 8]);
         expect(thinOut(list, 7)).to.have.length(7);
+    });
+
+    it('what stays in memory has no reports and decisions', () => {
+        const stored = walk(30, { decisions: [0, 5, 9].map(s => [s * 1000, s === 5 ? 'flur' : 'kueche', 1]) });
+        const head = walkHead(stored);
+        expect(head).to.not.have.any.keys('samples', 'decisions');
+        expect(head).to.deep.include({ reports: { k: 30, f: 30 }, decided: ['kueche', 'flur'], working: ['k', 'f'] });
+        expect(placesOf(head, FALLBACK)).to.deep.equal(walkPlaces(stored, FALLBACK));
+        expect(placesOf(head, FALLBACK, [1, 4]).map(p => p.id)).to.deep.equal(['w1:1', 'w1:4']);
+    });
+
+    it('a renamed receiver: the same as with the renamed reports', () => {
+        const change = {
+            smoothed: ['f'],
+            floors: { f: -85, k: -90 },
+            decisions: [[0, 'f', 0]] as Walk['decisions'],
+            working: ['k', 'f', 'q'],
+        };
+        const [head, stored] = [walkHead(walk(20, change)), walk(20, change)];
+        expect(renameHead(head, 'x', 'y')).to.equal(false);
+        expect(renameHead(head, 'f', 'f')).to.equal(false);
+        expect(renameHead(head, 'f', 'flur')).to.equal(true);
+        renameWalkReceiver(stored, 'f', 'flur');
+        const { places: _, ...rest } = head;
+        const { places: __, ...expected } = walkHead(stored);
+        expect(rest).to.deep.equal(expected);
+        expect(placesOf(head, FALLBACK)).to.deep.equal(walkPlaces(stored, FALLBACK));
+        // two become one: the stronger one until the file was read again
+        expect(renameHead(head, 'q', 'k')).to.equal(true);
+        expect(placesOf(head, FALLBACK)[0].signals.k).to.deep.include({ heard: true, rssi: -60 });
+        expect(renameHead(head, 'flur', 'k')).to.equal(true);
+        expect(head).to.deep.include({ working: ['k'], reports: { k: 40 }, floors: { k: -85 } });
+        const [{ signals }] = placesOf(head, FALLBACK);
+        expect(signals).to.deep.equal({ k: { heard: true, rssi: -60, sd: 2, n: 5, floor: -85 } });
+        // only decided
+        expect(renameHead(walkHead(walk(20, { decisions: [[0, 'bad', 1]] })), 'bad', 'wc')).to.equal(true);
+    });
+});
+
+describe('walk places: too many', () => {
+    // a walk with one level of the receiver k per window, the others stay the same
+    const levels = (k: (number | undefined)[], change: Partial<Walk> = {}): WalkHead =>
+        walkHead(
+            walk(k.length * 5, {
+                samples: {
+                    k: k.flatMap((rssi, i) => (rssi === undefined ? [] : [[i * 5000, rssi, 1] as WalkSample])),
+                    f: steady(k.length * 5, -70),
+                    g: steady(k.length * 5, -70),
+                },
+                ...change,
+            }),
+        );
+    const choose = (walks: WalkHead[], max = 1): number[][] | undefined =>
+        chooseWindows(walks, w => `${w.room} ${w.device}`, max);
+
+    it('up to the limit all of them take part', () => {
+        const walks = [levels([-60, -60, -60]), levels([-60, -60])];
+        expect(choose(walks, 5)).to.equal(undefined);
+        expect(choose(walks, 4)).to.deep.equal([[0], []]);
+    });
+
+    it('similar windows go: 3 dB over all receivers, only of the same room and device', () => {
+        // one of three receivers: 3 dB on average are 5.2 dB there
+        const own = [-60, -65, -66, -60, -54];
+        const other = [levels([-60, -66], { room: 'flur' }), levels([-60], { device: 'watch' }), levels([-60, -72])];
+        expect(choose([levels(own), ...other], 9)).to.deep.equal([[0, 2, 4], [0, 1], [0], [1]]);
+    });
+
+    it('a receiver that says nothing about a window, or does not hear it', () => {
+        const silent = [undefined, undefined, undefined, undefined, undefined];
+        const unknown = { working: ['f', 'g'] };
+        // the later one knows more: both stay
+        expect(choose([levels(silent, unknown), levels([-96, -96])])).to.deep.equal([[0], []]);
+        expect(choose([levels(silent, unknown), levels([-96, -96])], 3)).to.deep.equal([[0], [0]]);
+        // it knows less
+        expect(choose([levels([-60]), levels(silent, unknown)], 3)).to.deep.equal([[0], []]);
+        // not heard is as good as very weak
+        const deaf = levels(silent, { working: ['k', 'f', 'g'] });
+        expect(choose([levels([-96]), deaf], 3)).to.deep.equal([[0], []]);
+        expect(choose([levels([-85]), deaf], 3)).to.deep.equal([[0], [0]]);
+    });
+
+    it('a known place is only given up for one close to it', () => {
+        const at = (x: number, k = [-60]): WalkHead => levels(k, { marks: [[2000, x, 1]] });
+        const free = levels([-60]);
+        // the walk without a place comes first: it does not know what the others know
+        expect(choose([free, at(1), at(1.4), at(1.6)], 3)).to.deep.equal([[0], [0], [], [0]]);
+        // the other way round only the room is known, that is the same
+        expect(choose([at(1), free], 1)).to.deep.equal([[0], []]);
+    });
+
+    it('still too many: evenly fewer', () => {
+        const k = [-50, -60, -70, -80];
+        expect(choose([levels(k), levels(k), levels([-90])], 5)).to.deep.equal([[0, 1, 2, 3], [], [0]]);
+        expect(choose([levels(k), levels(k), levels([-90])], 2)).to.deep.equal([[0, 2], [], []]);
+    });
+
+    it('many long walks do not block the adapter for long', function () {
+        this.timeout(20_000);
+        let seed = 5;
+        const random = (): number => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+        const receivers = Array.from({ length: 10 }, (_, i) => `r${i}`);
+        const head = levels([-60]);
+        const windows = Array.from({ length: 360 }, (_, i): [number, number] => [i, i * 5000]);
+        const walks = Array.from({ length: 200 }, (): WalkHead => {
+            const cells = windows.flatMap(() => receivers.flatMap(() => [5, -700 + Math.round(random() * 200), 20]));
+            return { ...head, places: { ...head.places, receivers, windows, levels: Int16Array.from(cells) } };
+        });
+        const start = Date.now();
+        expect(choose(walks, 5000)!.flat()).to.have.length(5000);
+        // about 1 s here, without a limit it would be 6 s
+        expect(Date.now() - start).to.be.lessThan(5000);
     });
 });

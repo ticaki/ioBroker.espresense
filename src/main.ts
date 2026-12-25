@@ -29,6 +29,7 @@ import { nodeNames, receiverTopics } from './lib/receiver-remove';
 import { Calibrations, type CalibrationError } from './lib/calibration.js';
 import { Learning, parseLearnData, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
 import type { LearnedRoomState } from './lib/learned-room.js';
+import { walkHead } from './lib/walk-places.js';
 import { parseWalk } from './lib/walks.js';
 import { nodeFloor, SignalTracker } from './lib/signal-tracker.js';
 import { parseTestRecord } from './lib/test-record.js';
@@ -676,6 +677,7 @@ export class Espresense extends utils.Adapter {
                 },
                 save: data => this.learnFile.save(data),
                 saveWalk: walk => this.walkFiles.save(walk),
+                changeWalk: (id, change, done) => this.walkFiles.change(id, parseWalk, change, done),
                 deleteWalk: id => this.walkFiles.remove(id),
                 saveTest: record => this.testFiles.save(record),
                 deleteTest: id => this.testFiles.remove(id),
@@ -727,7 +729,11 @@ export class Espresense extends utils.Adapter {
             this.log.error(`Loading the learned points failed, learning is not available: ${e?.message || e}`);
             return;
         }
-        const walks = await this.walkFiles.load(parseWalk);
+        // one after the other, only what is needed for comparing stays in memory
+        const walks = await this.walkFiles.load(raw => {
+            const walk = parseWalk(raw);
+            return walk && walkHead(walk);
+        });
         this.learning.loadWalks(walks);
         this.learning.loadTests(await this.testFiles.load(parseTestRecord));
         this.learning.load(data);

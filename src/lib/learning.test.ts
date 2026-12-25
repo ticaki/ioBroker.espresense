@@ -6,6 +6,7 @@ import type { HouseOptions } from './house-source';
 import { roomId } from './panel-bridge';
 import { SignalTracker } from './signal-tracker';
 import { parseTestRecord } from './test-record';
+import { walkHead } from './walk-places';
 import { parseWalk, WALK_MAX_MS, type Walk } from './walks';
 
 /** Reception per place: receivers in kueche, flur, schlafen, wohnen; null = not heard */
@@ -77,6 +78,12 @@ class World {
                 later: (run, ms) => this.timers.push({ at: this.time + ms, run }),
                 save: data => (this.saved = JSON.stringify(data)),
                 saveWalk: walk => (this.files[walk.id] = JSON.stringify(walk)),
+                changeWalk: (id, change, done) => {
+                    const walk = parseWalk(JSON.parse(this.files[id]))!;
+                    change(walk);
+                    this.files[id] = JSON.stringify(walk);
+                    this.timers.push({ at: this.time, run: () => done(walk) });
+                },
                 deleteWalk: id => delete this.files[id],
                 saveTest: record => (this.tests[record.id] = JSON.stringify(record)),
                 deleteTest: id => delete this.tests[id],
@@ -109,7 +116,7 @@ class World {
             { relativeMargin: 0.2, minDwellMs: 5000 },
         );
         if (load) {
-            this.learning.loadWalks(Object.values(this.files).map(f => parseWalk(JSON.parse(f))!));
+            this.learning.loadWalks(Object.values(this.files).map(f => walkHead(parseWalk(JSON.parse(f))!)));
             this.learning.loadTests(Object.values(this.tests).map(f => parseTestRecord(JSON.parse(f))!));
             this.learning.load(this.saved ? parseLearnData(JSON.parse(this.saved)) : undefined);
         }
@@ -1037,7 +1044,7 @@ describe('walks', () => {
         expect(file.end - file.start).to.equal(WALK_MAX_MS);
         // nothing of the 30 minutes is missing
         expect(file.samples.kueche).to.have.length(WALK_MAX_MS / 1000);
-        w.learning.loadWalks(Array.from({ length: 200 }, (_v, i) => ({ ...file, id: `w${i}` })));
+        w.learning.loadWalks(Array.from({ length: 200 }, (_v, i) => walkHead({ ...file, id: `w${i}` })));
         expect(w.send('walkStart', { room: 'kueche' }).error).to.equal('learnError_tooMany');
     });
 
@@ -1118,6 +1125,53 @@ describe('walks', () => {
         w.send('learnReset');
         expect(w.files).to.deep.equal({});
         expect(w.learning.walks).to.deep.equal([]);
+    });
+
+    it('only the windows stay in memory, the files keep every report through all changes', () => {
+        const w = world();
+        walk(w);
+        walk(w, 'flur');
+        const reports = (): unknown[][] => stored(w).map(x => Object.values(x.samples));
+        const before = reports();
+        expect(before.flat(2).length).to.be.greaterThan(200);
+        for (const head of w.learning.walks) {
+            expect(head).to.not.have.any.keys('samples', 'decisions');
+        }
+        const places = (): unknown =>
+            (w.learning as any).all.walkPoints.map((p: any) => [p.room, p.signals[p.room]?.rssi]);
+        const compared = places();
+        w.learning.renameReceiver('kueche', 'kitchen');
+        w.learning.followPlan({
+            follow: ([x, y]: [number, number], floor?: string) => ({ point: [x + 3, y], floor }),
+        } as any);
+        // at once, after the files were read, and after a restart
+        const renamed = JSON.parse(JSON.stringify(compared).replace(/kueche/g, 'kitchen'));
+        for (const later of [() => {}, () => w.stay('flur', 1), () => w.restart()]) {
+            later();
+            expect(places()).to.deep.equal(renamed);
+            expect(w.send('learnGet').walks[0]).to.deep.include({ room: 'kitchen' });
+            expect(w.send('learnGet').walks[0].reports).to.have.property('kitchen');
+        }
+        // the renamed receiver is the last one now
+        expect(reports().map(list => new Set(list.map(l => JSON.stringify(l))))).to.deep.equal(
+            before.map(list => new Set(list.map(l => JSON.stringify(l)))),
+        );
+    });
+
+    it('two receivers become one: taken from the reports again', () => {
+        const w = world();
+        walk(w);
+        const at = (): any => (w.learning as any).all.walkPoints[0].signals;
+        const [before] = stored(w);
+        w.learning.renameReceiver('wohnen', 'schlafen');
+        expect(at()).to.not.have.property('wohnen');
+        w.stay('flur', 1);
+        const [merged] = stored(w);
+        expect(merged.samples.schlafen).to.have.length(before.samples.schlafen.length + before.samples.wohnen.length);
+        expect(at().schlafen.n).to.equal(at().kueche.n * 2);
+        const read = JSON.stringify(at());
+        w.restart();
+        expect(JSON.stringify(at())).to.equal(read);
     });
 
     it('a renamed receiver: room, raw values, decisions and files follow, also during a walk', () => {

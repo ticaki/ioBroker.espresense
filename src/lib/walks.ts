@@ -282,8 +282,8 @@ export function countReports(samples: Iterable<[string, WalkSample[]]>): { [rece
  * @param walk the walk
  * @returns what the admin shows
  */
-export function walkInfo(walk: Walk): WalkInfo {
-    const { id, room, device, start, end, note, samples, marks, anchor } = walk;
+export function walkInfo(walk: Omit<Walk, 'samples' | 'decisions'> & Pick<WalkInfo, 'reports'>): WalkInfo {
+    const { id, room, device, start, end, note, reports, marks, anchor } = walk;
     return {
         id,
         room,
@@ -291,12 +291,24 @@ export function walkInfo(walk: Walk): WalkInfo {
         start,
         seconds: Math.round((end - start) / 1000),
         ...(note ? { note } : {}),
-        reports: countReports(Object.entries(samples)),
+        reports,
         marks: marks?.length ?? 0,
         anchored: !!anchor,
         ...(anchor?.height === undefined ? {} : { height: anchor.height }),
     };
 }
+
+/**
+ * An id changed.
+ *
+ * @param list ids
+ * @param from old id
+ * @param to new id
+ * @returns the list with the new id, once
+ */
+export const renameList = (list: string[], from: string, to: string): string[] => [
+    ...new Set(list.map(id => (id === from ? to : id))),
+];
 
 /**
  * A room got another id.
@@ -333,9 +345,8 @@ export function renameWalkReceiver(walk: Walk, from: string, to: string): boolea
     if (!walk.samples[from] && !walk.working.includes(from) && !walk.smoothed.includes(from)) {
         return decided;
     }
-    const rename = (list: string[]): string[] => [...new Set(list.map(r => (r === from ? to : r)))];
-    walk.working = rename(walk.working);
-    walk.smoothed = rename(walk.smoothed);
+    walk.working = renameList(walk.working, from, to);
+    walk.smoothed = renameList(walk.smoothed, from, to);
     if (walk.samples[from]) {
         walk.samples[to] = [...(walk.samples[to] ?? []), ...walk.samples[from]].sort((a, b) => a[0] - b[0]);
         delete walk.samples[from];

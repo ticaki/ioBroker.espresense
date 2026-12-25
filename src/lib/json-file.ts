@@ -123,8 +123,7 @@ export class WalkFiles extends BaseClass {
         const result: T[] = [];
         for (const file of files) {
             try {
-                const content = await this.adapter.readFileAsync(namespace, `${this.path}/${file}`);
-                const data = parse(JSON.parse(content?.file?.toString() ?? ''));
+                const data = parse(await this.read(`${this.path}/${file}`));
                 // the name belongs to the id, otherwise another file would be changed later
                 if (data && `${data.id}.json` === file) {
                     result.push(data);
@@ -147,6 +146,39 @@ export class WalkFiles extends BaseClass {
         const file = `${this.path}/${data.id}.json`;
         const content = JSON.stringify(data);
         this.enqueue(`Storing ${file}`, () => this.adapter.writeFileAsync(this.adapter.namespace, file, content));
+    }
+
+    /**
+     * Change a stored entry that is not in memory.
+     *
+     * @param id its id
+     * @param parse see load()
+     * @param change the change
+     * @param done gets the entry as it is stored now, undefined if it could not be changed
+     */
+    change<T extends Entry>(
+        id: string,
+        parse: (raw: unknown) => T | undefined,
+        change: (data: T) => void,
+        done: (data: T | undefined) => void,
+    ): void {
+        const file = `${this.path}/${id}.json`;
+        let stored: T | undefined;
+        this.enqueue(`Changing ${file}`, async () => {
+            const data = parse(await this.read(file));
+            if (!data) {
+                throw new Error('it cannot be used');
+            }
+            change(data);
+            await this.adapter.writeFileAsync(this.adapter.namespace, file, JSON.stringify(data));
+            stored = data;
+        });
+        this.enqueue(`After changing ${file}`, () => Promise.resolve(done(stored)));
+    }
+
+    private async read(file: string): Promise<unknown> {
+        const content = await this.adapter.readFileAsync(this.adapter.namespace, file);
+        return JSON.parse(content?.file?.toString() ?? '');
     }
 
     /**

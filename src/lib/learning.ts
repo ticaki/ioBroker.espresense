@@ -40,6 +40,7 @@ import {
     countReports,
     MAX_WALKS,
     renameDecisions,
+    renameList,
     renameWalkReceiver,
     routePoints,
     WALK_MAX_DECISIONS,
@@ -83,7 +84,7 @@ import {
     type TestRecord,
 } from './test-record';
 import { groupMarks, sameMark } from './same-mark';
-import { thinOut, walkPlaces } from './walk-places';
+import { chooseWindows, placesOf, renameHead, walkHead, type WalkHead } from './walk-places';
 import {
     CHECK_WALK_PLACES,
     neighboursOf,
@@ -269,6 +270,11 @@ export type LearningHost = {
     save(data: LearnData): void;
     /** every walk has its own file */
     saveWalk(walk: Walk): void;
+    /**
+     * Read a stored walk, change it and store it again, after everything that was asked for before: its reports are not
+     * kept in memory. done gets the changed walk, undefined if that failed; never before this returns.
+     */
+    changeWalk(id: string, change: (walk: Walk) => void, done: (walk: Walk | undefined) => void): void;
     deleteWalk(id: string): void;
     /** every final test has its own file too */
     saveTest(record: TestRecord): void;
@@ -645,7 +651,11 @@ export class Learning {
     /** evaluating the stored tests again, see calibration */
     private recalculation: 'idle' | 'due' | 'running' | 'again' = 'idle';
     private stopped = false;
-    private storedWalks: Walk[] = [];
+    private storedWalks: WalkHead[] = [];
+    /** walks whose windows are taken from their reports again */
+    private rereading = 0;
+    /** see chooseWindows; that takes a moment with many walks, so it is only done again if one of them changed */
+    private readonly chosenWindows = new Map<string, { from: unknown[]; windows: number[][] | undefined }>();
     /** factor of the uncertainty, see calibrate() */
     private uncertaintyScale = 1;
     /** how well the rooms are found again, see calibrate(); empty until that ran */
@@ -717,7 +727,7 @@ export class Learning {
      *
      * @param walks all readable ones
      */
-    loadWalks(walks: Walk[]): void {
+    loadWalks(walks: WalkHead[]): void {
         this.storedWalks = [...walks].sort((a, b) => a.start - b.start);
         this.revision++;
         if (walks.length) {
@@ -725,7 +735,7 @@ export class Learning {
         }
     }
 
-    get walks(): readonly Walk[] {
+    get walks(): readonly WalkHead[] {
         return this.storedWalks;
     }
 
@@ -937,7 +947,7 @@ export class Learning {
         if (this.outside === undefined) {
             const walks = this.storedWalks.filter(w => w.room === NOT_HOME);
             const { enough: known, points } = walks.length ? this.all : { enough: false, points: [] };
-            const places = known ? thinOut(walks.flatMap(w => this.placesIn(w, NOT_HOME, undefined))) : [];
+            const places = known ? this.comparedPlaces(walks, () => ({ room: NOT_HOME })) : [];
             this.outside = places.length ? { points: [...points, ...places], models: new Map() } : null;
         }
         return this.outside ?? undefined;
@@ -1133,9 +1143,9 @@ export class Learning {
      * @returns true if a stored walk knew the receiver
      */
     private renameInWalks(from: string, to: string): boolean {
-        const changed = this.storedWalks.filter(w => renameWalkReceiver(w, from, to));
+        const changed = this.storedWalks.filter(w => renameHead(w, from, to));
         for (const walk of changed) {
-            this.host.saveWalk(walk);
+            this.changeWalk(walk, w => renameWalkReceiver(w, from, to), true);
         }
         if (changed.length) {
             this.revision++;
@@ -1167,13 +1177,16 @@ export class Learning {
      */
     private moveWalks(from: string, to: string): void {
         for (const walk of this.storedWalks) {
-            const decided = renameDecisions(walk.decisions ?? [], from, to);
-            if (walk.room === from) {
-                walk.room = to;
-            } else if (!decided) {
+            if (walk.room !== from && !walk.decided.includes(from)) {
                 continue;
             }
-            this.host.saveWalk(walk);
+            const room = walk.room === from ? to : walk.room;
+            walk.room = room;
+            walk.decided = renameList(walk.decided, from, to);
+            this.changeWalk(walk, w => {
+                w.room = room;
+                renameDecisions(w.decisions ?? [], from, to);
+            });
         }
         if (this.walking) {
             renameDecisions(this.walking.decisions, from, to);
@@ -1181,6 +1194,28 @@ export class Learning {
                 this.walking.room = to;
             }
         }
+    }
+
+    /**
+     * Change the file of a walk like the walk in memory.
+     *
+     * @param walk the walk, changed already
+     * @param change the same change for its file
+     * @param windows its windows depend on it
+     */
+    private changeWalk(walk: WalkHead, change: (walk: Walk) => void, windows = false): void {
+        this.rereading += windows ? 1 : 0;
+        this.host.changeWalk(walk.id, change, changed => {
+            if (!windows) {
+                return;
+            }
+            if (changed) {
+                walk.places = walkHead(changed).places;
+            }
+            if (!--this.rereading && !this.stopped) {
+                this.walksChanged();
+            }
+        });
     }
 
     // ---------------------------------------------------------------- admin
@@ -1362,10 +1397,8 @@ export class Learning {
 
     private placesOfWalks(): StoredPoint[] {
         const points = this.groupedPoints;
-        const places = this.storedWalks.flatMap(walk => {
-            if (!this.data.rooms.some(r => r.id === walk.room)) {
-                return [];
-            }
+        const walks = this.storedWalks.filter(w => this.data.rooms.some(r => r.id === w.room));
+        return this.comparedPlaces(walks, walk => {
             const room = this.canonical(walk.room);
             const own = points.filter(p => p.room === room);
             const mean = (value: (p: StoredPoint) => number): number =>
@@ -1381,18 +1414,39 @@ export class Learning {
                 // the mean of points of a room that is not convex can lie outside of it
                 at = clampIntoRoom(at, outline);
             }
-            return this.placesIn(walk, room, at && { x: at[0], y: at[1] });
+            return { room, ...(at ? { at: { x: at[0], y: at[1] } } : {}) };
         });
-        return thinOut(places);
     }
 
-    private placesIn(walk: Walk, room: string, at: { x: number; y: number } | undefined): StoredPoint[] {
-        return walkPlaces(walk, at).map((p): StoredPoint => ({
-            ...this.onFloor({ ...p, room }),
-            device: walk.device,
-            time: walk.start,
-            quality: 'good',
-        }));
+    /**
+     * Places of walks to compare with.
+     *
+     * @param walks the walks
+     * @param inRoom room the places of a walk belong to, and a place inside it if one is known
+     * @returns the places
+     */
+    private comparedPlaces(
+        walks: WalkHead[],
+        inRoom: (walk: WalkHead) => { room: string; at?: { x: number; y: number } },
+    ): StoredPoint[] {
+        const rooms = walks.map(inRoom);
+        const from = walks.flatMap((w, i) => [w.places, w.marks, w.anchor, w.device, rooms[i].room]);
+        const kind = rooms[0]?.room === NOT_HOME ? NOT_HOME : '';
+        let chosen = this.chosenWindows.get(kind);
+        if (chosen?.from.length !== from.length || !from.every((v, i) => v === chosen!.from[i])) {
+            const groups = new Map(walks.map((w, i) => [w, `${rooms[i].room} ${w.device}`]));
+            chosen = { from, windows: chooseWindows(walks, w => groups.get(w)!) };
+            this.chosenWindows.set(kind, chosen);
+        }
+        const { windows } = chosen;
+        return walks.flatMap((walk, i) =>
+            placesOf(walk, rooms[i].at, windows?.[i]).map((p): StoredPoint => ({
+                ...this.onFloor({ ...p, room: rooms[i].room }),
+                device: walk.device,
+                time: walk.start,
+                quality: 'good',
+            })),
+        );
     }
 
     /**
@@ -1754,7 +1808,9 @@ export class Learning {
         for (const walk of this.storedWalks) {
             if (walk.marks || walk.anchor) {
                 follow(walk);
-                this.host.saveWalk(walk);
+                const { marks, anchor } = walk;
+                const moved = { ...(marks ? { marks } : {}), ...(anchor ? { anchor } : {}) };
+                this.changeWalk(walk, w => Object.assign(w, moved), true);
             }
         }
         if (this.walking) {
@@ -2939,7 +2995,7 @@ export class Learning {
             ...(anchor ? { anchor } : {}),
             ...(steps.length ? { steps } : {}),
         };
-        this.storedWalks.push(walk);
+        this.storedWalks.push(walkHead(walk));
         this.host.saveWalk(walk);
         this.walksChanged(room);
         this.host.log.debug(
@@ -2960,7 +3016,7 @@ export class Learning {
         return undefined;
     }
 
-    private deleteWalks(which: (walk: Walk) => boolean): void {
+    private deleteWalks(which: (walk: WalkHead) => boolean): void {
         const gone = this.storedWalks.filter(which);
         if (!gone.length) {
             return;

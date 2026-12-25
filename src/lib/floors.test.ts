@@ -122,6 +122,7 @@ export function learningOf(
             later: () => {},
             save: () => {},
             saveWalk: () => {},
+            changeWalk: () => {},
             deleteWalk: () => {},
             saveTest: () => {},
             deleteTest: () => {},

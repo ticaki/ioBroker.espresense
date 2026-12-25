@@ -58,6 +58,23 @@ const ENUMS = {
 const setEnum = (ctx, id, name, members = []) =>
     ctx.harness.objects.setObjectAsync(id, { type: 'enum', common: { name, members }, native: {} });
 
+/** A recorded walk as it is stored: one report a second of two receivers */
+const WALK = {
+    version: 1,
+    id: 'w1',
+    room: 'flur',
+    device: 'phone_tim',
+    start: 1000,
+    end: 61000,
+    working: ['flur', 'kueche'],
+    smoothed: [],
+    samples: Object.fromEntries(
+        ['flur', 'kueche'].map((r, k) => [r, Array.from({ length: 60 }, (_, i) => [i * 1000 + k, -60 - 9 * k - (i % 3) / 2, 2])]),
+    ),
+    decisions: [[0, 'flur', 0]],
+    anchor: { x: 3.5, y: 4, floor: 'og' },
+};
+
 /**
  * Learned points as they are stored, without the one minute per point.
  *
@@ -188,6 +205,9 @@ function learnSuite(suite, name, options, defineTests) {
             await ctx.harness.states.setStateAsync(`${NS}.nodeRangeDone`, { val: '[]', ack: true });
             for (const id of Object.keys(ENUMS)) {
                 await ctx.harness.objects.delObjectAsync(id).catch(() => {});
+            }
+            for (const { file } of await ctx.harness.objects.readDirAsync(NS, 'learning/walks').catch(() => [])) {
+                await ctx.harness.objects.unlinkAsync(NS, `learning/walks/${file}`);
             }
             await options.prepare?.(ctx);
             if (options.data) {
@@ -545,6 +565,8 @@ tests.integration(path.join(__dirname, '..'), {
                     await db.setObjectAsync('system.adapter.home3d.0', { type: 'instance', common: { name: 'home3d' }, native: {} });
                     await db.setObjectAsync('home3d.0', { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
                     await db.writeFileAsync('home3d.0', 'default/data.json', JSON.stringify(two));
+                    await db.setObjectAsync(NS, { type: 'meta', common: { name: '', type: 'meta.user' }, native: {} });
+                    await db.writeFileAsync(NS, 'learning/walks/w1.json', JSON.stringify(WALK));
                 },
             },
             ctx => {
@@ -591,6 +613,39 @@ tests.integration(path.join(__dirname, '..'), {
                     await ctx.send('housePlace', { x: 0, y: 0, turns: 0 });
                     await sleep(1500);
                     expect(await home3d()).to.deep.equal(before);
+                });
+
+                it('a stored walk: only its file has the reports, a corrected plan moves its places there', async function () {
+                    this.timeout(60000);
+                    const db = ctx.harness.objects;
+                    const walks = async () => (await ctx.send('learnGet')).walks;
+                    expect(await walks()).to.deep.equal([
+                        {
+                            id: 'w1',
+                            room: 'flur',
+                            device: 'phone_tim',
+                            start: 1000,
+                            seconds: 60,
+                            reports: { flur: 60, kueche: 60 },
+                            marks: 0,
+                            anchored: true,
+                        },
+                    ]);
+                    const stored = async () => JSON.parse((await db.readFile(NS, 'learning/walks/w1.json', null)).file.toString());
+                    expect(await stored()).to.deep.equal(WALK);
+                    // the wall next to it is 1 m further
+                    const { file } = await db.readFile('home3d.0', 'default/data.json', null);
+                    const corrected = JSON.parse(file.toString());
+                    for (const { points } of corrected.plans.main.building.floors.flatMap(f => f.rooms)) {
+                        points.forEach(p => (p[0] = p[0] === 4 ? 5 : p[0]));
+                    }
+                    await db.writeFileAsync('home3d.0', 'default/data.json', JSON.stringify(corrected));
+                    await ctx.until(async () => (await stored()).anchor.x > 3.6, 'the walk follows', 20000);
+                    const { anchor, ...rest } = await stored();
+                    const { anchor: _, ...before } = WALK;
+                    expect(rest).to.deep.equal(before);
+                    expect(anchor.x).to.be.within(3.6, 4.6);
+                    expect(await walks()).to.have.length(1);
                 });
             },
         );
