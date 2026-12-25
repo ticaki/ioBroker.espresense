@@ -21,8 +21,8 @@ __export(node_range_exports, {
   nodeRangeAction: () => nodeRangeAction
 });
 module.exports = __toCommonJS(node_range_exports);
-function nodeRangeAction(node, value, enabled, isPanel, done) {
-  if (!enabled || done || isPanel || node === "*" || !Number.isFinite(value)) {
+function nodeRangeAction(node, value, wanted, isPanel, done) {
+  if (!wanted || done || isPanel || node === "*" || !Number.isFinite(value)) {
     return "none";
   }
   return value === 0 ? "remember" : "set";

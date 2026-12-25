@@ -72,6 +72,10 @@ class LearnedRoom {
       this.current = best.room;
     }
     const estimate = result.estimate(this.current);
+    const own = estimate ? void 0 : result.rooms.find((r) => r.room === this.current);
+    if (own) {
+      return { room: this.current, learned: true, noPlace: true, trust: (0, import_fingerprint.trustOf)(own.deviation) };
+    }
     return {
       room: this.current,
       learned: true,

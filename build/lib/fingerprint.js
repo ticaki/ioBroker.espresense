@@ -110,13 +110,15 @@ class FingerprintModel {
       }) } : {},
       ...p.walk ? { dense: true } : {},
       ...p.vague ? { vague: true } : {},
+      ...p.placeless ? { placeless: true } : {},
       parts: [[p, 1]]
     }));
     this.references.push(...single, ...places.map((p) => this.fromPlace(p)));
-    for (let i = 0; i < single.length; i++) {
-      for (let j = i + 1; j < single.length; j++) {
-        const [a, b] = [single[i], single[j]];
-        if (!a.dense && !b.dense && a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
+    const apart = single.filter((r) => !r.dense);
+    for (let i = 0; i < apart.length; i++) {
+      for (let j = i + 1; j < apart.length; j++) {
+        const [a, b] = [apart[i], apart[j]];
+        if (a.room === b.room && Math.hypot(a.x - b.x, a.y - b.y) <= MAX_SPAN) {
           this.references.push(...STEPS.map((share) => this.between(a, b, share)));
         }
       }
@@ -500,7 +502,7 @@ class FingerprintModel {
    * @returns position and expected deviation
    */
   estimate(all, room, receivers) {
-    const candidates = all.filter((a) => a.reference.room === room);
+    const candidates = all.filter((a) => a.reference.room === room && !a.reference.placeless);
     if (!candidates.length) {
       return void 0;
     }
@@ -515,6 +517,9 @@ class FingerprintModel {
     let spread = 0;
     let sum = 0;
     for (const { reference, deviation } of all) {
+      if (reference.placeless) {
+        continue;
+      }
       const weight = Math.exp(-evidence * (deviation ** 2 - best ** 2) / 2);
       spread += weight * ((reference.x - x) ** 2 + (reference.y - y) ** 2);
       sum += weight;

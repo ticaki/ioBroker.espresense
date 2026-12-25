@@ -136,10 +136,13 @@ class SignalTracker {
     device.last = now;
     let entry = device.receivers.get(receiver);
     if (!entry || report.t - entry.last > this.staleMs) {
-      entry = { filter: new import_rssi_filter.RssiFilter(smoothed ? this.windowMs / 3 : this.windowMs), last: report.t };
+      entry = { filter: new import_rssi_filter.RssiFilter(smoothed ? this.windowMs / 3 : this.windowMs), last: report.t, raw: 0 };
       device.receivers.set(receiver, entry);
     }
     entry.filter.add(report);
+    if (report.t >= entry.last) {
+      entry.raw = report.rssi;
+    }
     entry.last = Math.max(entry.last, report.t);
   }
   /**
@@ -147,15 +150,16 @@ class SignalTracker {
    * hear the device, are missing.
    *
    * @param deviceId cleaned device id
+   * @param rawMs only the last report of each receiver counts, as it came and not older than this; missing: smoothed
    * @returns the signals
    */
-  signals(deviceId) {
+  signals(deviceId, rawMs) {
     const result = {};
     const device = this.devices.get(deviceId);
     if (!device) {
       return result;
     }
-    const limit = this.now() - this.staleMs;
+    const limit = this.now() - Math.min(rawMs != null ? rawMs : this.staleMs, this.staleMs);
     for (const receiver of this.receivers.keys()) {
       if (!this.isOnline(receiver)) {
         continue;
@@ -163,7 +167,8 @@ class SignalTracker {
       const entry = device.receivers.get(receiver);
       const floor = this.floor(deviceId, receiver);
       if (entry && entry.last >= limit) {
-        result[receiver] = { heard: true, rssi: entry.filter.value, sd: 0, n: 1 };
+        const rssi = rawMs === void 0 ? entry.filter.value : entry.raw;
+        result[receiver] = { heard: true, rssi, sd: 0, n: 1 };
       } else if (this.onlineSince(receiver, limit) && device.since <= limit) {
         result[receiver] = { heard: false };
       }

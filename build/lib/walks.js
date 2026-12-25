@@ -19,6 +19,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var walks_exports = {};
 __export(walks_exports, {
   MAX_WALKS: () => MAX_WALKS,
+  WALK_DELAYS_S: () => WALK_DELAYS_S,
   WALK_MAX_DECISIONS: () => WALK_MAX_DECISIONS,
   WALK_MAX_MARKS: () => WALK_MAX_MARKS,
   WALK_MAX_MS: () => WALK_MAX_MS,
@@ -34,15 +35,17 @@ __export(walks_exports, {
   renameWalkReceiver: () => renameWalkReceiver,
   routePoints: () => routePoints,
   walkInfo: () => walkInfo,
-  walkNote: () => walkNote
+  walkNote: () => walkNote,
+  walkTimes: () => walkTimes
 });
 module.exports = __toCommonJS(walks_exports);
 var import_route = require("./route");
 const WALK_MIN_MS = 2e4;
-const WALK_MAX_MS = 6e5;
-const WALK_MAX_SAMPLES = 4e4;
+const WALK_MAX_MS = 30 * 6e4;
+const WALK_DELAYS_S = [0, 20, 60];
+const WALK_MAX_SAMPLES = 12e4;
 const WALK_MAX_DECISIONS = 5e3;
-const MAX_WALKS = 60;
+const MAX_WALKS = 200;
 const WALK_MAX_MARKS = 500;
 const WALK_MAX_STEPS = 50;
 const WALK_STEP_KINDS = ["round", "lying", "free"];
@@ -73,14 +76,26 @@ function parseAnchor(v) {
   const [point, floor] = [text(v.point), text(v.floor)];
   const [x, y] = [coordinate(v.x), coordinate(v.y)];
   const [route, height] = [routePoints(v.route), carryHeight(v.height)];
-  return point && x !== void 0 && y !== void 0 ? {
-    point,
+  return (point || v.point === void 0) && x !== void 0 && y !== void 0 ? {
+    ...point ? { point } : {},
     x,
     y,
     ...floor ? { floor } : {},
     ...route ? { route } : {},
     ...height === void 0 ? {} : { height }
   } : void 0;
+}
+function walkTimes(msg, now) {
+  const { delay = 0, duration = WALK_MAX_MS / 1e3 } = msg;
+  if (typeof delay !== "number" || !WALK_DELAYS_S.includes(delay)) {
+    return void 0;
+  }
+  const length = typeof duration === "number" ? Math.round(duration * 1e3) : NaN;
+  if (!(length >= WALK_MIN_MS && length <= WALK_MAX_MS)) {
+    return void 0;
+  }
+  const start = now + delay * 1e3;
+  return { start, end: start + length };
 }
 const walkNote = (value) => text(value);
 function parseWalk(raw) {
@@ -180,6 +195,7 @@ function renameWalkReceiver(walk, from, to) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   MAX_WALKS,
+  WALK_DELAYS_S,
   WALK_MAX_DECISIONS,
   WALK_MAX_MARKS,
   WALK_MAX_MS,
@@ -195,6 +211,7 @@ function renameWalkReceiver(walk, from, to) {
   renameWalkReceiver,
   routePoints,
   walkInfo,
-  walkNote
+  walkNote,
+  walkTimes
 });
 //# sourceMappingURL=walks.js.map

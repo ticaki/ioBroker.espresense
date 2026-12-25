@@ -18,13 +18,16 @@ var __copyProps = (to, from, except, desc) => {
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var walk_places_exports = {};
 __export(walk_places_exports, {
+  MAX_COMPARED_PLACES: () => MAX_COMPARED_PLACES,
   WALK_MAX_PLACES: () => WALK_MAX_PLACES,
   WALK_PLACE_MS: () => WALK_PLACE_MS,
+  thinOut: () => thinOut,
   walkPlaces: () => walkPlaces
 });
 module.exports = __toCommonJS(walk_places_exports);
 const WALK_PLACE_MS = 5e3;
-const WALK_MAX_PLACES = 150;
+const WALK_MAX_PLACES = 360;
+const MAX_COMPARED_PLACES = 1e4;
 const AROUND_MS = 1e4;
 const MIN_SD = 2;
 const MIN_SD_AROUND = 4;
@@ -36,10 +39,25 @@ const LYING_DB = 3;
 const LYING_CLEAR_DB = 4.5;
 const LYING_WINDOW_MS = 5e3;
 const LYING_RECEIVERS = 3;
+function between(list, from, to) {
+  const first = (ms) => {
+    let [low, high] = [0, list.length];
+    while (low < high) {
+      const mid = low + high >> 1;
+      if (list[mid][0] < ms) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
+  };
+  return list.slice(first(from), first(to));
+}
 function profileOf(walk, from, to) {
   const profile = {};
   for (const [receiver, list] of Object.entries(walk.samples)) {
-    const own = list.filter(([ms]) => ms >= from && ms < to);
+    const own = between(list, from, to);
     if (own.length >= 2) {
       profile[receiver] = own.reduce((sum, [, rssi]) => sum + rssi, 0) / own.length;
     }
@@ -130,7 +148,7 @@ function signalsOf(walk, from, to) {
   const signals = {};
   for (const receiver of /* @__PURE__ */ new Set([...Object.keys(walk.samples), ...walk.working])) {
     const list = (_a = walk.samples[receiver]) != null ? _a : [];
-    const within = (margin) => list.filter(([ms]) => ms >= from - margin && ms < to + margin);
+    const within = (margin) => between(list, from - margin, to + margin);
     const own = within(0);
     const around = own.length ? [] : within(AROUND_MS);
     if (own.length) {
@@ -182,13 +200,21 @@ function walkPlaces(walk, fallback) {
       return { ...place, x: anchor.x, y: anchor.y, ...anchor.floor ? { floor: anchor.floor } : {} };
     }
     const [mark] = marks.filter(([ms]) => Math.abs(ms - middle) <= MARK_MS).sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle));
-    return mark ? { ...place, x: mark[1], y: mark[2] } : { ...place, x: fallback.x, y: fallback.y, vague: true };
+    if (mark) {
+      return { ...place, x: mark[1], y: mark[2] };
+    }
+    return fallback ? { ...place, x: fallback.x, y: fallback.y, vague: true } : { ...place, x: 0, y: 0, vague: true, placeless: true };
   }).filter((p) => p !== void 0);
+}
+function thinOut(places, max = MAX_COMPARED_PLACES) {
+  return places.length <= max ? places : Array.from({ length: max }, (_, i) => places[Math.floor(i * places.length / max)]);
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  MAX_COMPARED_PLACES,
   WALK_MAX_PLACES,
   WALK_PLACE_MS,
+  thinOut,
   walkPlaces
 });
 //# sourceMappingURL=walk-places.js.map
