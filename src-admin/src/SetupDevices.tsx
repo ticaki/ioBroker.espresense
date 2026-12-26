@@ -93,10 +93,18 @@ export default function SetupDevices(props: { model: SetupModel }): React.JSX.El
     const own = m.known.filter(d => m.looks?.looks.some(l => l.device === cleanId(d.id)));
     const chosen: SelectedDevice[] = proposal ? own.map(d => ({ id: d.id, name: d.name })) : m.selected;
     const others = m.known.filter(d => !chosen.some(c => c.id === d.id));
-    const shown = all || others.length <= OTHERS_SHOWN ? others : !chosen.length ? others.slice(0, 8) : [];
+    /** unticked on this page: it stays in sight */
+    const [unticked, setUnticked] = React.useState<string[]>([]);
+    const shown =
+        all || others.length <= OTHERS_SHOWN
+            ? others
+            : !chosen.length
+              ? others.slice(0, 8)
+              : others.filter(d => unticked.includes(d.id));
     const toggle = (device: KnownDevice): void => {
         const rest = chosen.filter(d => d.id !== device.id);
         setTouched(true);
+        setUnticked([...unticked, device.id]);
         void m.select(rest.length < chosen.length ? rest : [...chosen, { id: device.id, name: device.name }]);
     };
     const save = async (): Promise<void> => {
@@ -115,6 +123,7 @@ export default function SetupDevices(props: { model: SetupModel }): React.JSX.El
     const row = (device: KnownDevice, checked: boolean): React.JSX.Element => {
         const id = cleanId(device.id);
         const place = m.whereIs(id);
+        const received = m.known.find(d => d.id === device.id)?.received;
         return (
             <Box
                 key={device.id}
@@ -145,7 +154,11 @@ export default function SetupDevices(props: { model: SetupModel }): React.JSX.El
                         size={34}
                     />
                 </Button>
-                <Box sx={{ flex: 1, minWidth: 0, ml: 0.5 }}>
+                <Box
+                    sx={{ flex: 1, minWidth: 0, ml: 0.5, ...(!checked && { cursor: 'pointer', py: 0.5 }) }}
+                    // the name is a bigger target than the box; for the keyboard the box is enough
+                    onClick={checked ? undefined : () => toggle(device)}
+                >
                     {checked ? (
                         <TextField
                             fullWidth
@@ -174,7 +187,11 @@ export default function SetupDevices(props: { model: SetupModel }): React.JSX.El
                         color="text.secondary"
                         data-testid={`setup-place-${id}`}
                     >
-                        {place ? t('suNowAt', { room: place }) : t('suNowhere')}
+                        {place
+                            ? t('suNowAt', { room: place })
+                            : received
+                              ? t('suReceived')
+                              : (checked || received === false) && t('suNowhere')}
                     </Typography>
                 </Box>
             </Box>
@@ -202,14 +219,16 @@ export default function SetupDevices(props: { model: SetupModel }): React.JSX.El
             )}
             {shown.map(d => row(d, false))}
             {shown.length < others.length && (
-                <Link
-                    component="button"
-                    sx={{ py: 1.5 }}
-                    onClick={() => setAll(true)}
-                    data-testid="setup-all-devices"
-                >
-                    {t('suShowAll')}
-                </Link>
+                <Box>
+                    <Link
+                        component="button"
+                        sx={{ py: 1.5 }}
+                        onClick={() => setAll(true)}
+                        data-testid="setup-all-devices"
+                    >
+                        {t('suShowAll')}
+                    </Link>
+                </Box>
             )}
             {(m.unsaved('selectedDevices') || (proposal && chosen.length > 0)) && (
                 <Alert

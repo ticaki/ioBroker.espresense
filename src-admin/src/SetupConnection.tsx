@@ -41,7 +41,7 @@ export default function SetupConnection(props: { model: SetupModel }): React.JSX
                         free && now.current.mayProposePort(typed.current) && now.current.change('MQTTServerPort', free),
                 );
         }
-    }, [kind, own]);
+    };
     const field = (
         name: SettingName,
         label: string,
@@ -151,7 +151,8 @@ export default function SetupConnection(props: { model: SetupModel }): React.JSX
                     })}
                 </Alert>
             ) : (
-                kind &&
+                // without an address there is nothing to connect to
+                (kind === 'own' || (kind === 'other' && !!address)) &&
                 !unsaved && (
                     <Alert
                         severity={facts.connected ? 'info' : 'warning'}
