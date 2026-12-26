@@ -1,7 +1,8 @@
 /**
  * Who is at home, with one or several entrances. A device leaves when it is not received any more after it was in a room
  * with a door to the outside, and arrives when it is received after a door was opened. A device that only falls silent
- * inside stays at home.
+ * inside stays at home. With a door sensor, a device that was received regularly until the door was opened and falls silent
+ * within a minute after it was closed left as well, in whatever room it was seen last.
  *
  * Works with single measurements: somebody who leaves may be in the hallway for a moment only. Replaces presence.ts as
  * soon as entrances are configured. Pure logic without adapter dependencies.
@@ -76,6 +77,9 @@ export type HomeHost = {
 export const DOOR_MS = 60_000;
 /** Opening a door also counts for the last measurement if it is not older */
 export const BEFORE_DOOR_MS = 10_000;
+/** Received regularly: at least one report in each of so many sections */
+const SECTION_MS = 10_000;
+const SECTIONS = 3;
 /** The majority of so many measurements tells whether the device is inside */
 const WINDOW = 5;
 const MAJORITY = 3;
@@ -243,6 +247,8 @@ export type HomeStatus = {
         overridden?: true;
         /** set away by button: it cannot arrive before it was silent once */
         untilGone?: true;
+        /** it was here until a door was opened: if it is silent from now on, or is already, it went out there */
+        atDoor?: true;
         /** seconds since the last report; missing: none since the start */
         heard?: number;
         /** the last single measurement */
@@ -271,6 +277,10 @@ type Device = StoredHome & {
     clearedAt?: number;
     /** last report; undefined: none since the start */
     heard?: number;
+    /** times without a report that were longer than a section, of the last minutes only */
+    breaks?: { from: number; to: number }[];
+    /** the last door that was closed after the device was received regularly until it was opened (since) */
+    door?: { name: string; since: number; closed: number };
     measured: number;
     last?: { place: Place; at: number };
     room?: { room: string; at: number };
@@ -391,6 +401,7 @@ export class HomePresence {
             return true;
         }
         const doors = this.entrances.filter(e => e.sensors.includes(id));
+        const wereOpen = doors.filter(e => this.isOpen(e));
         if (doors.length) {
             const { onAt, offAt } = this.sensors.get(id) ?? { onAt: 0, offAt: 0 };
             this.sensors.set(id, { on, onAt: on ? now : onAt, offAt: on ? offAt : now });
@@ -400,6 +411,7 @@ export class HomePresence {
                 // the first value of a closed door: it was not closed just now
                 this.sensors.set(id, { on, onAt, offAt });
             }
+            wereOpen.filter(e => !this.isOpen(e)).forEach(e => this.closed(e, now));
         }
         for (const { device } of this.homeStates.filter(s => s.state === id)) {
             const pressed = this.devices.get(device);
@@ -502,6 +514,44 @@ export class HomePresence {
         }
     }
 
+    /**
+     * A door was closed: whoever was received regularly until it was opened may have gone out there. A door that was open
+     * for long says nothing about a device that was silent long before it was closed.
+     *
+     * @param e entrance, all its doors are closed now
+     * @param now current time
+     */
+    private closed(e: Entrance, now: number): void {
+        const since = Math.max(this.openedAt(e), now - DOOR_MS);
+        for (const d of this.devices.values()) {
+            // others keep the door before: somebody else may go out just after them
+            if (d.home && since > d.at && this.regular(d, since)) {
+                d.door = { name: e.name, since, closed: now };
+            }
+        }
+    }
+
+    /**
+     * @param d the device
+     * @param until time
+     * @returns true if there was a report in each of the sections before
+     */
+    private regular(d: Device, until: number): boolean {
+        const breaks = [...(d.breaks ?? []), { from: d.heard ?? -Infinity, to: Infinity }];
+        return Array.from({ length: SECTIONS }, (_, i) => until - (i + 1) * SECTION_MS).every(
+            start => !breaks.some(b => b.from < start && b.to >= start + SECTION_MS),
+        );
+    }
+
+    /**
+     * @param d the device
+     * @returns the door through which it went if it is silent from now on, or is already
+     */
+    private doorOf(d: Device): Device['door'] {
+        const { door, heard = Infinity } = d;
+        return door && door.since > d.at && heard <= door.closed + DOOR_MS ? door : undefined;
+    }
+
     // ---------------------------------------------------------------- measurements
 
     /**
@@ -521,6 +571,11 @@ export class HomePresence {
             this.host.changed(device);
         }
         this.noteGone(d, now);
+        const { heard = -Infinity } = d;
+        if (now - heard > SECTION_MS) {
+            const old = now - DOOR_MS - SECTIONS * SECTION_MS;
+            d.breaks = [...(d.breaks ?? []).filter(b => b.to > old), { from: heard, to: now }];
+        }
         d.heard = now;
         if (d.timer) {
             return;
@@ -910,14 +965,18 @@ export class HomePresence {
         const running = marker && marker.inside === undefined;
         const before = d.at <= this.started;
         const missed = before && d.heard === undefined && this.doorMeanwhile && now - this.started >= RESTART_MS;
-        if ((!running && !missed) || this.waits(device, d, 'left')) {
+        const door = this.doorOf(d);
+        if ((!running && !door && !missed) || this.waits(device, d, 'left')) {
             return;
         }
+        const ago = (at: number): number => Math.round((now - at) / 1000);
         d.home = false;
         d.at = now;
         d.reason = running
-            ? `not received any more, ${Math.round((now - marker.at) / 1000)} s ago at the entrance ${marker.rooms.join(', ')}`.trim()
-            : 'not received since the start, a door was opened before it';
+            ? `not received any more, ${ago(marker.at)} s ago at the entrance ${marker.rooms.join(', ')}`.trim()
+            : door
+              ? `not received for ${ago(d.heard ?? now)} s, the door ${door.name} was closed ${ago(door.closed)} s ago`
+              : 'not received since the start, a door was opened before it';
         d.marker = undefined;
         this.store(true);
     }
@@ -996,6 +1055,7 @@ export class HomePresence {
                     ...(d.waiting ? { waiting: d.waiting } : {}),
                     ...(d.pressed ? { overridden: true as const } : {}),
                     ...(d.untilGone ? { untilGone: true as const } : {}),
+                    ...(d.home && this.doorOf(d) ? { atDoor: true as const } : {}),
                     ...(d.heard === undefined ? {} : { heard: ago(d.heard) }),
                     ...(d.last ? { place: typeof d.last.place === 'object' ? 'room' : d.last.place } : {}),
                     ...(d.room ? { room: d.room.room, roomAge: ago(d.room.at) } : {}),
