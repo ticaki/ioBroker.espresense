@@ -785,7 +785,7 @@ the final test show the values of yours.
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.0.0 (2026-12-26)
 - (ticaki) **BREAKING** for scripts: the single values per receiver below `devices.<id>.<receiver>` (`distance`, `distanceConverted`, `rssi`, `rawRssi`, `rssiVar`, `var`, `int`) are only written every 10 minutes now. To get distances and signal levels on change again (at most every 4 seconds), choose *Current* under *Write the single values per receiver* in the tab *Advanced*. Room, position and presence do not depend on them
 - (ticaki) New tab *Setup*: leads step by step from the connection over the devices to learned rooms and a final test, on a phone or a computer. A map is optional: none, a picture or the plan of the adapter home3d (3D Home)
 - (ticaki) Learned rooms: walk through every room once, then the adapter recognises it by the pattern of all receivers, also rooms without a receiver. A final test shows for every room whether that works better than the nearest receiver; if it does, the learned rooms are switched on for the device by themselves. With a map the position gets better too
@@ -837,12 +837,6 @@ the final test show the values of yours.
 
 ### 0.6.0 (2025-02-05)
 * (ticaki) Position determination with permitted massive deviation added.
-
-### 0.5.0 (2025-01-28)
-* (ticaki) Simple room detection integrated
-* (ticaki) Friendly room name added to devices
-* (ticaki) global commands now work.
-* (ticaki) Data point var added.
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

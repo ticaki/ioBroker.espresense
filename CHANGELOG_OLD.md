@@ -1,4 +1,10 @@
 # Older changes
+## 0.5.0 (2025-01-28)
+* (ticaki) Simple room detection integrated
+* (ticaki) Friendly room name added to devices
+* (ticaki) global commands now work.
+* (ticaki) Data point var added.
+
 ## 0.4.8 (2025-01-18)
 * (ticaki) Devices can be renamed in the configuration.
 * (ticaki) Removing devices works now!.

@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "espresense",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "news": {
       "2.0.0": {
         "en": "BREAKING: the single values per receiver (distance, rssi ... below devices.<id>.<receiver>) are only written every 10 minutes now. Scripts that use them: choose “Current” in the tab “Advanced”\nNew tab “Setup”: step by step from the connection to learned rooms and a final test, with or without a map\nNew: learned rooms, one walk through every room is enough, also for rooms without a receiver\nNew tab “Presence”: entrances with rooms and door sensors tell who came home and who left\nNew: NSPanels as receivers, rooms of ioBroker, floor plan with several floors\nNew: rooms.<receiver>.unreach tells that a receiver has failed\nFixed: a node restart switched the room of devices; the internal MQTT server lost stored messages",
@@ -93,19 +93,6 @@
         "pl": "W konfiguracji można zmienić nazwę urządzeń.\nUsuwanie urządzeń działa teraz!.",
         "uk": "Пристрої можуть бути перейменовані в конфігурації.\nЗнімання пристроїв працює зараз.",
         "zh-cn": "设备可以在配置中重新命名.\n拆除设备现在起作用了."
-      },
-      "0.4.7": {
-        "en": "Removing devices now works.",
-        "de": "Das Entfernen von Geräten funktioniert jetzt.",
-        "ru": "Удаление устройств теперь работает.",
-        "pt": "A remoção de dispositivos funciona agora.",
-        "nl": "Het verwijderen van apparaten werkt nu.",
-        "fr": "L'enlèvement des appareils fonctionne maintenant.",
-        "it": "Rimuovere i dispositivi ora funziona.",
-        "es": "Los dispositivos de eliminación ahora funcionan.",
-        "pl": "Usuwanie urządzeń teraz działa.",
-        "uk": "Зняття пристроїв тепер працює.",
-        "zh-cn": "正在删除设备 ."
       }
     },
     "titleLang": {
