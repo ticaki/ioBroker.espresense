@@ -491,7 +491,7 @@
     "flWalkStep5": "Poi muovilo liberamente nella stanza, anche negli angoli e a diverse altezze: pavimento, altezza della seduta, altezza del tavolo, in mano. Ogni tanto appoggialo dove si trova di solito. Infine Ferma.",
     "flWalkRound": "Inizia il giro",
     "flWalkLying": "Di nuovo al punto",
-    "flWalkFree": "Muoversi liberamente",
+    "flWalkFree": "Giri finiti",
     "flWalkCountdown": "Appoggialo e lascialo fermo: {n} s",
     "flWalkGuided": "guidato",
     "flHeight": "Altezza dal pavimento (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "{n} stanze imparate su {total}, per tutti i dispositivi",
     "suSeePosition": "Nella scheda «Planimetria/calibrazione» vedi dove sono i tuoi dispositivi sulla pianta.",
     "suToPlan": "Vedi la posizione",
+    "suButtonsAway": "Non puoi premere qui mentre cammini? Fai comunque tutto il percorso: per le stanze basta. Mancheranno solo i giri per la posizione.",
+    "suBetterPhone": "Meglio iniziare dal telefono: lungo il percorso premi dei pulsanti, e solo così l’adattatore riconosce i tuoi giri e impara la posizione. Per le stanze funziona anche senza.",
+    "suWalkNoRounds": "{n} ricevitori hanno sentito il dispositivo. Per le stanze è sufficiente. Per la posizione mancano i giri: inizia dal telefono e premi i pulsanti lungo il percorso. È facoltativo, questa registrazione resta.",
     "suGuidedNoRounds": "guidato, senza giri",
     "prStillOutside": "È fuori, ma viene ancora ricevuto. Appena smette, vale come fuori casa.",
     "suOffMap": "Non è su questa pianta",
-    "suIsOffMap": "non è su questa pianta"
+    "suIsOffMap": "non è su questa pianta",
+    "suNotDrawn": "Questa stanza non è sulla pianta, quindi qui l’adattatore impara solo la stanza.",
+    "suPress": "Premi «{button}».",
+    "suPressBack": "Quando sei di nuovo al punto, premi «{button}».",
+    "suSpoiled": "Da questo percorso il test non va più bene qui: {rooms}. Di solito aiuta fare un altro percorso anche lì."
 }

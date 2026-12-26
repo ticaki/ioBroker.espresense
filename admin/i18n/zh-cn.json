@@ -491,7 +491,7 @@
     "flWalkStep5": "之后在房间里自由移动，角落也要走到，并有意变换高度：地面、座位高度、桌面高度、手持。中途放在平时放置的地方。最后按停止。",
     "flWalkRound": "开始绕圈",
     "flWalkLying": "回到该点",
-    "flWalkFree": "自由移动",
+    "flWalkFree": "绕圈完成",
     "flWalkCountdown": "放下并保持不动：{n} 秒",
     "flWalkGuided": "引导",
     "flHeight": "离地高度（米）",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "已学习 {n} / {total} 个房间，适用于所有设备",
     "suSeePosition": "在“平面图/校准”选项卡中可以看到您的设备在地图上的位置。",
     "suToPlan": "查看位置",
+    "suButtonsAway": "走动时无法在这里按按钮？仍请走完全程：对房间来说足够了，只是缺少用于位置的绕圈。",
+    "suBetterPhone": "最好在手机上开始：途中您需要按按钮，适配器只有借此才能识别您的绕圈并学习位置。只学习房间则不需要按。",
+    "suWalkNoRounds": "{n} 个接收器听到了设备。对房间来说足够了。位置还缺少绕圈：请在手机上开始，并在途中按按钮。这是自愿的，本次记录会保留。",
     "suGuidedNoRounds": "引导，无绕圈",
     "prStillOutside": "在室外，但仍能接收到。一旦接收不到，就视为外出。",
     "suOffMap": "不在此地图上",
-    "suIsOffMap": "不在此地图上"
+    "suIsOffMap": "不在此地图上",
+    "suNotDrawn": "此房间不在地图上，因此适配器在这里只学习房间。",
+    "suPress": "按“{button}”。",
+    "suPressBack": "回到该点后，按“{button}”。",
+    "suSpoiled": "这次走动之后，以下房间的测试不再正确：{rooms}。通常在那里也再走动一次就能解决。"
 }

@@ -491,7 +491,7 @@
     "flWalkStep5": "Ensuite, déplacez-le librement dans la pièce, aussi dans les coins et à différentes hauteurs : sol, hauteur d’assise, hauteur de table, à la main. Posez-le de temps en temps là où il se trouve d’habitude. Pour finir, Arrêter.",
     "flWalkRound": "Le tour commence",
     "flWalkLying": "De retour au point",
-    "flWalkFree": "Se déplacer librement",
+    "flWalkFree": "Tours terminés",
     "flWalkCountdown": "Posez-le et ne le touchez pas : {n} s",
     "flWalkGuided": "guidé",
     "flHeight": "Hauteur au-dessus du sol (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "{n} pièces apprises sur {total}, pour tous les appareils",
     "suSeePosition": "L’onglet « Plan d'étage / Calibrage » montre où se trouvent vos appareils sur le plan.",
     "suToPlan": "Voir la position",
+    "suButtonsAway": "Vous ne pouvez pas appuyer ici en marchant ? Faites quand même tout le parcours : cela suffit pour les pièces. Il ne manquera que les tours pour la position.",
+    "suBetterPhone": "Commencez de préférence sur le téléphone : en chemin, vous appuyez sur des boutons, et c’est seulement ainsi que l’adaptateur reconnaît vos tours et apprend la position. Pour les pièces, cela marche aussi sans.",
+    "suWalkNoRounds": "{n} récepteurs ont capté l’appareil. Cela suffit pour les pièces. Pour la position, il manque les tours : commencez sur le téléphone et appuyez sur les boutons en chemin. C’est facultatif, cet enregistrement est conservé.",
     "suGuidedNoRounds": "guidé, sans tours",
     "prStillOutside": "Est dehors, mais encore capté. Dès que cela cesse, il compte comme absent.",
     "suOffMap": "Pas sur ce plan",
-    "suIsOffMap": "pas sur ce plan"
+    "suIsOffMap": "pas sur ce plan",
+    "suNotDrawn": "Cette pièce n’est pas sur le plan, l’adaptateur n’apprend donc ici que la pièce.",
+    "suPress": "Appuyez sur « {button} ».",
+    "suPressBack": "De retour au point, appuyez sur « {button} ».",
+    "suSpoiled": "Depuis ce parcours, le test ne convient plus ici : {rooms}. En général, il suffit d’y refaire aussi un parcours."
 }

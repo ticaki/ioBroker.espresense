@@ -491,7 +491,7 @@
     "flWalkStep5": "Potem poruszaj nim swobodnie po pomieszczeniu, także po kątach i na różnych wysokościach: podłoga, wysokość siedziska, wysokość stołu, w ręce. Co jakiś czas odłóż je tam, gdzie zwykle leży. Na koniec Zatrzymaj.",
     "flWalkRound": "Początek rundy",
     "flWalkLying": "Z powrotem na punkcie",
-    "flWalkFree": "Swobodny ruch",
+    "flWalkFree": "Rundy gotowe",
     "flWalkCountdown": "Odłóż i zostaw: {n} s",
     "flWalkGuided": "prowadzony",
     "flHeight": "Wysokość nad podłogą (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "nauczone pomieszczenia: {n} z {total}, dla wszystkich urządzeń",
     "suSeePosition": "Gdzie na planie są twoje urządzenia, zobaczysz w zakładce „Plan piętra / kalibracja”.",
     "suToPlan": "Zobacz pozycję",
+    "suButtonsAway": "Nie możesz tu naciskać po drodze? Mimo to przejdź całość: do pomieszczeń to wystarczy. Zabraknie tylko rund do pozycji.",
+    "suBetterPhone": "Najlepiej zacznij na telefonie: po drodze naciskasz przyciski i tylko po nich adapter rozpoznaje twoje rundy i uczy się pozycji. Do pomieszczeń wystarczy też bez nich.",
+    "suWalkNoRounds": "Liczba odbiorników, które usłyszały urządzenie: {n}. Do pomieszczeń to wystarczy. Do pozycji brakuje rund: zacznij na telefonie i po drodze naciskaj przyciski. To dobrowolne, to nagranie zostaje.",
     "suGuidedNoRounds": "prowadzony, bez rund",
     "prStillOutside": "Jest na zewnątrz, ale jest jeszcze odbierane. Gdy to ustanie, będzie uznane za nieobecne.",
     "suOffMap": "Nie ma go na tym planie",
-    "suIsOffMap": "nie ma go na tym planie"
+    "suIsOffMap": "nie ma go na tym planie",
+    "suNotDrawn": "Tego pomieszczenia nie ma na planie, dlatego adapter uczy się tu tylko pomieszczenia.",
+    "suPress": "Naciśnij „{button}”.",
+    "suPressBack": "Gdy wrócisz do punktu, naciśnij „{button}”.",
+    "suSpoiled": "Od tego obchodu test już tu nie pasuje: {rooms}. Zwykle pomaga jeszcze jeden obchód także tam."
 }

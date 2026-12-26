@@ -491,7 +491,7 @@
     "flWalkStep5": "Beweg es danach frei durch den Raum, auch in die Ecken und bewusst in verschiedenen Höhen: Boden, Sitzhöhe, Tischhöhe, getragen. Leg es zwischendurch dort ab, wo es sonst liegt. Zum Schluss Stopp.",
     "flWalkRound": "Runde beginnt",
     "flWalkLying": "Wieder am Punkt",
-    "flWalkFree": "Frei bewegen",
+    "flWalkFree": "Runden fertig",
     "flWalkCountdown": "Hinlegen und liegen lassen: {n} s",
     "flWalkGuided": "geführt",
     "flHeight": "Höhe über dem Boden (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "{n} von {total} Räumen eingelernt, für alle Geräte",
     "suSeePosition": "Wo deine Geräte auf der Karte sind, siehst du im Reiter „Grundriss / Kalibrierung“.",
     "suToPlan": "Position ansehen",
+    "suButtonsAway": "Kannst du hier unterwegs nicht drücken? Geh trotzdem alles ab: Für die Räume reicht das. Nur für die Position fehlen dann die Runden.",
+    "suBetterPhone": "Starte am besten am Handy: Unterwegs drückst du Knöpfe, und nur daran erkennt der Adapter deine Runden und lernt die Position. Für die Räume geht es auch ohne.",
+    "suWalkNoRounds": "{n} Empfänger haben das Gerät gehört. Für die Räume reicht das. Für die Position fehlen die Runden: Starte dafür am Handy und drück unterwegs die Knöpfe. Das ist freiwillig, diese Aufnahme bleibt erhalten.",
     "suGuidedNoRounds": "geführt, ohne Runden",
     "prStillOutside": "Ist draußen, wird aber noch empfangen. Sobald das aufhört, gilt es als abwesend.",
     "suOffMap": "Nicht auf dieser Karte",
-    "suIsOffMap": "nicht auf dieser Karte"
+    "suIsOffMap": "nicht auf dieser Karte",
+    "suNotDrawn": "Dieser Raum ist nicht auf der Karte, deshalb lernt der Adapter hier nur den Raum.",
+    "suPress": "Drück „{button}“.",
+    "suPressBack": "Bist du zurück am Punkt, drück „{button}“.",
+    "suSpoiled": "Seit diesem Rundgang passt der Test hier nicht mehr: {rooms}. Meistens hilft es, auch dort noch einmal herumzugehen."
 }

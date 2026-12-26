@@ -3,6 +3,7 @@ import {
     Alert,
     Box,
     Button,
+    CircularProgress,
     Collapse,
     Link,
     TextField,
@@ -16,7 +17,8 @@ import { formatNumber, type WalkInfo } from './learn';
 import { BIG, ConfirmButton, DeviceChips, minutes, ReceiverChips } from './parts';
 import RunFrame from './RunFrame';
 import type { RunProps } from './SetupRun';
-import { guide, STEP_BUTTONS, WALK_STEP_TEXTS } from './walk-guide';
+import { fittingTests, onMap, spoiledRooms } from './setup-state';
+import { guide, STEP_BUTTONS, stepText, WALK_STEP_TEXTS } from './walk-guide';
 import WalkRoute, { storedRoute, type RouteDraft } from './WalkRoute';
 
 /** Choices in seconds, 0 = until it is stopped */
@@ -76,15 +78,17 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
     const name = outside ? t('prNotHome') : m.roomName(room);
     const hint = t(outside ? 'prNotHomeHint' : 'suWalkHint');
     const storedWalks = outside ? learn.notHome : learn.walks;
-    const hasPlan = !outside && (m.facts.map === 'house' || m.facts.map === 'image') && m.nodes.some(n => n.pos);
+    const drawn = outside ? 'no' : onMap(m.facts, room);
+    const hasPlan = drawn !== 'no' && m.nodes.some(n => n.pos);
     const floor = walking?.anchor?.floor ?? learn.rooms.find(r => r.id === room)?.floor;
     React.useEffect(() => m.showFloor(floor), [floor]);
 
     // ---- what is chosen before the start
-    const [guided, setGuided] = React.useState(hasPlan);
+    const [guided, setGuided] = React.useState(hasPlan && drawn === 'yes');
     const [duration, setDuration] = React.useState(hasPlan || (plan?.area ?? 0) > LARGE_M2 ? 300 : 180);
     // whoever holds the phone in the hand can start at once, at a computer the way to the room takes time
-    const [delay, setDelay] = React.useState(() => (window.matchMedia('(pointer: coarse)').matches ? 0 : 20));
+    const [handy] = React.useState(() => window.matchMedia('(pointer: coarse)').matches);
+    const [delay, setDelay] = React.useState(handy ? 0 : 20);
     const [route, setRoute] = React.useState<RouteDraft>(() => storedRoute(learn, room));
     const [note, setNote] = React.useState('');
     const [more, setMore] = React.useState(false);
@@ -96,10 +100,13 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
 
     // ---- what came out of it
     const known = React.useRef<Set<string> | undefined>(undefined);
+    /** tests that fitted before this walk: it may make another room worse */
+    const fitted = React.useRef<ReturnType<typeof fittingTests>>([]);
     const [stored, setStored] = React.useState<WalkInfo | undefined>();
     React.useEffect(() => {
         if (walking) {
             known.current ??= new Set(storedWalks.map(w => w.id));
+            fitted.current = fittingTests(learn, m.facts.devices);
         } else if (known.current) {
             const before = known.current;
             known.current = undefined;
@@ -208,10 +215,20 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                         data-testid="walk-current-step"
                     >
                         <b>{t('flStep', { n: steps.current, total: WALK_STEP_TEXTS.length })}:</b>{' '}
-                        {t(WALK_STEP_TEXTS[steps.current - 1])}
+                        {stepText(steps.current, t, steps.countdown ? 'none' : (step ?? 'none'))}
                     </Typography>
                 ) : (
                     <Typography sx={{ mb: 1 }}>{waiting && walking.anchor ? t('flWalkStep1') : hint}</Typography>
+                )}
+                {step && !handy && (
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{ mb: 1 }}
+                        data-testid="walk-no-buttons"
+                    >
+                        {t('suButtonsAway')}
+                    </Typography>
                 )}
                 {hasPlan && (
                     <>
@@ -277,6 +294,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
 
     if (stored) {
         const next = outside ? undefined : m.facts.rooms.find(r => r.missing && r.key !== room);
+        const spoiled = outside || learn.recalculating ? [] : spoiledRooms(learn, fitted.current);
         const heard = Object.values(stored.reports).filter(n => n > 0).length;
         return (
             <RunFrame
@@ -342,8 +360,48 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                     <Alert severity="success">{t('prNotHomeStored')}</Alert>
                 ) : heard < learn.needed.receivers ? (
                     <Alert severity="warning">{t('suWalkFew', { n: heard })}</Alert>
+                ) : hasPlan && stored.anchored && stored.rounds === 0 ? (
+                    // recognised only by means of the buttons
+                    <Alert
+                        severity="info"
+                        data-testid="walk-no-rounds"
+                    >
+                        {t('suWalkNoRounds', { n: heard })}
+                    </Alert>
                 ) : (
                     <Alert severity="success">{t('suWalkGood', { n: heard })}</Alert>
+                )}
+                {!outside && learn.recalculating && (
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 2 }}>
+                        <CircularProgress size={18} />
+                        <Typography variant="body2">{t('suRecalculating')}</Typography>
+                    </Box>
+                )}
+                {spoiled.length > 0 && (
+                    <Alert
+                        severity="warning"
+                        sx={{ mt: 2 }}
+                        data-testid="walk-spoiled"
+                    >
+                        {t('suSpoiled', { rooms: spoiled.map(m.roomName).join(', ') })}
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mt: 1 }}>
+                            {spoiled.map(id => (
+                                <Button
+                                    key={id}
+                                    variant="outlined"
+                                    color="inherit"
+                                    sx={{ minHeight: 44, textTransform: 'none' }}
+                                    disabled={m.busy}
+                                    onClick={() =>
+                                        id === room ? setStored(undefined) : onRun({ kind: 'walk', room: id })
+                                    }
+                                    data-testid={`walk-spoiled-${id}`}
+                                >
+                                    {t('suWalkInAgain', { room: m.roomName(id) })}
+                                </Button>
+                            ))}
+                        </Box>
+                    </Alert>
                 )}
                 {next && (
                     <Typography sx={{ mt: 2 }}>
@@ -451,6 +509,15 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                     >
                         {t('suGuidedText')}
                     </Typography>
+                    {!handy && (
+                        <Alert
+                            severity="info"
+                            sx={{ mb: 1 }}
+                            data-testid="walk-better-phone"
+                        >
+                            {t('suBetterPhone')}
+                        </Alert>
+                    )}
                     <WalkRoute
                         model={m}
                         room={room}
@@ -466,6 +533,7 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                     data-testid="walk-hint"
                 >
                     {hasPlan && `${t('suFreeText')} `}
+                    {drawn === 'no' && !outside && m.facts.map !== 'none' && `${t('suNotDrawn')} `}
                     {hint}
                 </Typography>
             )}
@@ -489,9 +557,9 @@ export default function WalkRun(props: RunProps): React.JSX.Element {
                 <>
                     <Typography variant="subtitle2">{t('suGuidedSteps')}</Typography>
                     <ol style={{ margin: '4px 0 12px', paddingLeft: 22 }}>
-                        {WALK_STEP_TEXTS.map(key => (
+                        {WALK_STEP_TEXTS.map((key, i) => (
                             <li key={key}>
-                                <Typography variant="body2">{t(key)}</Typography>
+                                <Typography variant="body2">{stepText(i + 1, t)}</Typography>
                             </li>
                         ))}
                     </ol>

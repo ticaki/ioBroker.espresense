@@ -491,7 +491,7 @@
     "flWalkStep5": "Then move it freely through the room, also into the corners and deliberately at different heights: floor, seat height, table height, carried. Now and then put it down where it usually lies. Finally press Stop.",
     "flWalkRound": "Round begins",
     "flWalkLying": "Back at the point",
-    "flWalkFree": "Move freely",
+    "flWalkFree": "Rounds done",
     "flWalkCountdown": "Put it down and leave it lying: {n} s",
     "flWalkGuided": "guided",
     "flHeight": "Height above the floor (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "{n} of {total} rooms taught, for all devices",
     "suSeePosition": "You see where your devices are on the map on the “Floorplan / Calibration” tab.",
     "suToPlan": "See the position",
+    "suButtonsAway": "Can’t you press here while you walk? Walk it all anyway: that is enough for the rooms. Only the rounds for the position are missing then.",
+    "suBetterPhone": "Best start on your phone: you press buttons on the way, and only by them does the adapter recognise your rounds and learn the position. For the rooms it works without them, too.",
+    "suWalkNoRounds": "{n} receivers heard the device. That is enough for the rooms. For the position the rounds are missing: start on your phone for that and press the buttons on the way. It is up to you, this recording is kept.",
     "suGuidedNoRounds": "guided, no rounds",
     "prStillOutside": "Is outside, but still received. As soon as that ends it counts as away.",
     "suOffMap": "Not on this map",
-    "suIsOffMap": "not on this map"
+    "suIsOffMap": "not on this map",
+    "suNotDrawn": "This room is not on the map, so the adapter only learns the room here.",
+    "suPress": "Press “{button}”.",
+    "suPressBack": "When you are back at the point, press “{button}”.",
+    "suSpoiled": "Since this walk the test does not fit here any more: {rooms}. Usually it helps to walk around there once more, too."
 }

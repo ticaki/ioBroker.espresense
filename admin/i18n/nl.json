@@ -491,7 +491,7 @@
     "flWalkStep5": "Beweeg het daarna vrij door de kamer, ook in de hoeken en bewust op verschillende hoogtes: vloer, zithoogte, tafelhoogte, in de hand. Leg het tussendoor neer waar het normaal ligt. Tot slot Stoppen.",
     "flWalkRound": "Ronde begint",
     "flWalkLying": "Weer bij het punt",
-    "flWalkFree": "Vrij bewegen",
+    "flWalkFree": "Rondes klaar",
     "flWalkCountdown": "Neerleggen en laten liggen: {n} s",
     "flWalkGuided": "begeleid",
     "flHeight": "Hoogte boven de vloer (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "{n} van {total} ruimtes ingeleerd, voor alle apparaten",
     "suSeePosition": "Waar je apparaten op de plattegrond zijn, zie je op het tabblad ‘Plattegrond / Kalibratie’.",
     "suToPlan": "Positie bekijken",
+    "suButtonsAway": "Kun je hier onderweg niet drukken? Loop toch alles af: voor de ruimtes is dat genoeg. Alleen voor de positie ontbreken dan de rondes.",
+    "suBetterPhone": "Start het liefst op je telefoon: onderweg druk je op knoppen, en alleen daaraan herkent de adapter je rondes en leert hij de positie. Voor de ruimtes gaat het ook zonder.",
+    "suWalkNoRounds": "{n} ontvangers hebben het apparaat gehoord. Voor de ruimtes is dat genoeg. Voor de positie ontbreken de rondes: start daarvoor op je telefoon en druk onderweg op de knoppen. Dat is vrijwillig, deze opname blijft bewaard.",
     "suGuidedNoRounds": "begeleid, zonder rondes",
     "prStillOutside": "Is buiten, maar wordt nog ontvangen. Zodra dat ophoudt, geldt het als afwezig.",
     "suOffMap": "Niet op deze plattegrond",
-    "suIsOffMap": "niet op deze plattegrond"
+    "suIsOffMap": "niet op deze plattegrond",
+    "suNotDrawn": "Deze ruimte staat niet op de plattegrond, daarom leert de adapter hier alleen de ruimte.",
+    "suPress": "Druk op ‘{button}’.",
+    "suPressBack": "Ben je terug bij het punt, druk dan op ‘{button}’.",
+    "suSpoiled": "Sinds deze rondgang klopt de test hier niet meer: {rooms}. Meestal helpt het om ook daar nog eens rond te lopen."
 }

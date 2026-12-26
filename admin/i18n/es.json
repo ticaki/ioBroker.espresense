@@ -491,7 +491,7 @@
     "flWalkStep5": "Después muévelo libremente por la habitación, también por las esquinas y a distintas alturas: suelo, altura de asiento, altura de mesa, en la mano. De vez en cuando déjalo donde suele estar. Al final pulsa Detener.",
     "flWalkRound": "Empieza la vuelta",
     "flWalkLying": "De nuevo en el punto",
-    "flWalkFree": "Moverse libremente",
+    "flWalkFree": "Rondas terminadas",
     "flWalkCountdown": "Déjalo quieto: {n} s",
     "flWalkGuided": "guiado",
     "flHeight": "Altura sobre el suelo (m)",
@@ -846,8 +846,15 @@
     "suRoomsDoneAll": "{n} de {total} habitaciones aprendidas, para todos los dispositivos",
     "suSeePosition": "En la pestaña «Plano de planta / Calibración» ves dónde están tus dispositivos en el plano.",
     "suToPlan": "Ver la posición",
+    "suButtonsAway": "¿No puedes pulsar aquí mientras caminas? Haz el recorrido igualmente: para las habitaciones basta. Solo faltarán las rondas para la posición.",
+    "suBetterPhone": "Es mejor empezar en el móvil: por el camino pulsas botones, y solo con ellos el adaptador reconoce tus rondas y aprende la posición. Para las habitaciones también funciona sin ellos.",
+    "suWalkNoRounds": "{n} receptores han oído el dispositivo. Para las habitaciones es suficiente. Para la posición faltan las rondas: empieza en el móvil y pulsa los botones por el camino. Es opcional, esta grabación se conserva.",
     "suGuidedNoRounds": "guiado, sin rondas",
     "prStillOutside": "Está fuera, pero todavía se recibe. En cuanto deje de recibirse, cuenta como ausente.",
     "suOffMap": "No está en este plano",
-    "suIsOffMap": "no está en este plano"
+    "suIsOffMap": "no está en este plano",
+    "suNotDrawn": "Esta habitación no está en el plano, por eso el adaptador aquí solo aprende la habitación.",
+    "suPress": "Pulsa «{button}».",
+    "suPressBack": "Cuando vuelvas al punto, pulsa «{button}».",
+    "suSpoiled": "Desde este recorrido la prueba ya no encaja aquí: {rooms}. Casi siempre ayuda recorrer también esa habitación una vez más."
 }

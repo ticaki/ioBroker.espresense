@@ -1,4 +1,4 @@
-import type { WalkStepKind } from './learn';
+import type { Translate, WalkStepKind } from './learn';
 
 /** The device lies this long after the start and after every return to the point (s): 10 s and some time to get there */
 const LIE_S = 12;
@@ -39,4 +39,23 @@ export function guide(
     return lying < 2
         ? { current: countdown ? 3 : 4, next: 'round', countdown }
         : { current: countdown ? 4 : 5, next: 'free', countdown };
+}
+
+/**
+ * A step in words, with the buttons that begin and end it: the rounds are only recognised by them.
+ *
+ * @param step number of the step, from 1 on
+ * @param t translation
+ * @param next button that is waited for, without it the step is only explained
+ */
+export function stepText(step: number, t: Translate, next?: WalkStepKind | 'none'): string {
+    const begins = step === 2 || step === 4 ? 'round' : step === WALK_STEP_TEXTS.length ? 'free' : undefined;
+    const walks = begins === 'round';
+    return [
+        begins && (!next || next === begins) && t('suPress', { button: t(STEP_BUTTONS[begins]) }),
+        t(WALK_STEP_TEXTS[step - 1]),
+        walks && (!next || next === 'lying') && t('suPressBack', { button: t(STEP_BUTTONS.lying) }),
+    ]
+        .filter(Boolean)
+        .join(' ');
 }

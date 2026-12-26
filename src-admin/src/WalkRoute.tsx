@@ -69,7 +69,7 @@ export default function WalkRoute(props: {
                 fixedHeight: true,
                 plain: true,
                 height: props.height,
-                focusRoom: plan ? room : undefined,
+                focusRoom: room,
                 points: [],
                 walkMarks: [],
                 anchor: from,
