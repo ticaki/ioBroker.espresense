@@ -424,6 +424,7 @@
     "room.skip_distance": "移动后立即报告（m）",
     "room.skip_ms": "报告之间的最短时间（ms）",
     "room.status": "ESPresense 状态",
+    "room.unreach": "接收器无法访问",
     "room.switch": "开关",
     "room.switch_1_timeout": "开关 1 超时（以秒为单位）",
     "room.switch_2_timeout": "开关 2 超时（以秒为单位）",

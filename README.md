@@ -596,6 +596,7 @@ adapter itself always calculates with every report. Tab *Advanced*, *Write the s
 | State | Type | Unit | Writable | Description |
 |---|---|---|---|---|
 | `status` | string | | – | Node status (`online` / `offline`) |
+| `unreach` | boolean | | – | The receiver cannot be reached: it is reported as offline, or nothing was heard of it for 5 minutes. ESPresense nodes and NSPanels; also shown at the receiver in the object list |
 | `restart` | boolean (button) | | yes | Restart the node |
 | `positionsArray` | array (JSON) | m | yes | Node coordinates `[x,y,z]` for the position calculation (adapter only) |
 | `max_distance_ioBroker` | number | m | yes | Range limit inside the adapter for room assignment and `presense`; `-1` = off (adapter only) |
@@ -785,44 +786,24 @@ the final test show the values of yours.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
-- (ticaki) New tab *Setup*: guided from the connection over the devices and an optional map to learned rooms and a final test, on a phone or a computer. No floor plan is needed any more: without a map, with a picture or with a plan of home3d
-- (ticaki) Learn rooms: one walk through every room is enough. Room and position then come from the pattern of all receivers instead of the distances, also in rooms without a receiver. With a map a guided walk or single points also give a better position
-- (ticaki) Learning: the final test checks in every room whether the device is found, lying and carried, and compares with the nearest receiver. The learned rooms are switched on per device by themselves once all rooms were tested and are better
-- (ticaki) Learning: a room that fitted best for most of the last minute is taken over, the device no longer stays in the room next door
-- (ticaki) New tab *Presence*: several entrances with rooms and door sensors. A device counts as away when it falls silent after being in the room of an entrance or right after a door was closed; falling silent elsewhere keeps it at home. The entry room settings stay in effect until an entrance is set up
-- (ticaki) Presence: an own state per device (e.g. from Apple Home) can decide or be a condition, new buttons `devices.<id>.setHome` and `devices.<id>.setAway`, and a walk outside tells that a device is not inside any more
-- (ticaki) Devices can have an icon and a colour, also shown at their object in ioBroker
-- (ticaki) Floorplan: a receiver can be marked as *Not on this map*
-- (ticaki) The state `presense` is now called "Currently received", as that is what it says; names changed by the user stay
-- (ticaki) **BREAKING** for scripts that use single values per receiver: `distance`, `distanceConverted`, `rssi`, `rawRssi`, `rssiVar`, `var` and `int` below `devices.<id>.<receiver>` are only written every 10 minutes now. Choose *Current* under *Write the single values per receiver* (tab *Advanced*) to get distances and signal levels on change, at most every 4 seconds. Room, position and presence do not depend on them. `position` and `positionQuality` are only written after a relevant change, `deviceDB` only for a new device or name and every 10 minutes
-- (ticaki) Floorplan: an ESPresense node that does not exist any more (offline, e.g. after a rename) can be removed, together with the messages the MQTT broker stores for it
-- (ticaki) Floorplan: learned rooms are coloured by how well they are found again, learned points that are taken for another room without themselves are marked
-- (ticaki) With the first walk or when learned rooms are switched on, the adapter sets `max_distance` of each ESPresense node to 0 once, so that the nodes report weak devices too; it can be limited again
-- (ticaki) Learned points and walks remember below which signal level a node did not report the device (`max_distance`): silence below it no longer counts against a place
-- (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
-- (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
-- (ticaki) NSPanels with BLE image can be used as receivers: optional second MQTT connection, access from the NSPanel adapter, device search, one room per panel
-- (ticaki) NSPanels can send a BLE signal themselves and report the nodes they hear, so all receivers measure each other: new states `devices.node_<sender>.<receiver>.rssiHour` and `rssiHourCount` per link
-- (ticaki) The tuning profile now covers nodes, NSPanels and the collecting interval of the adapter (with a profile the setting for the collecting interval is only used for "Custom"); new instances start with "Balanced"
-- (ticaki) Profiles *Balanced* and *Fast* keep the proportions of the firmware values: three reports per smoothing window, the adapter calculates after every second report (3 s / 9 s / 6 s and 2 s / 6 s / 4 s)
-- (ticaki) Identity resolving keys (IRK) are no longer written to the log
-- (ticaki) The adapter reads its objects and the texts for their names only once at the start, and prepares the learned points and walks once instead of three times: it is ready sooner and needs less memory. Checking how well the rooms are recognised takes much less memory too
-- (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
-- (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
-- (ticaki) Floorplan: zoom with two fingers, buttons or Ctrl + mouse wheel, the height of the plan can be dragged
-- (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, walls and good places for learning come from it; rooms that were not learned are found as well
-- (ticaki) Floor plan: walls, doors and furniture can be considered, and the plan can be used without learned points (both optional, off by default)
-- (ticaki) Receivers can be assigned to rooms of ioBroker (`rooms.<receiver>.roomEnum`, also in the admin); new states `devices.<id>.roomId` and `devices.<id>.roomName`, devices per room below `areas.*`; several receivers in one room count as one room. `devices.<id>.room` stays the nearest node
-- (ticaki) New state `devices.<id>.positionHome3d`: position in the coordinates of the adapter home3d and the plan they belong to
-- (ticaki) Floor plan: several floors. Receivers and learned points belong to a floor, every view of the plan shows one of them, rooms and heights are determined for the floor the device is on
-- (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a shared point), the other points of that device are converted with the mean difference for the new one until it recorded them itself
-- (ticaki) Learning: a learned point can have a height above the floor, preset on furniture of the floor plan; it is used for the height in `position` and `positionHome3d`
-- (ticaki) Floorplan: on a phone one finger scrolls the page, two fingers move and zoom the plan; the receiver table shows every value on small screens too, absorption, RX offset and maximum distance are explained under *Fine tuning*; the browser remembers the switches of the view; with learned rooms the lines between receivers are only shown for the receiver tapped on
-- (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases)
-- (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls
-- (ticaki) Floorplan: the distances measured between the nodes were missing as soon as devices were selected in the settings
-- (ticaki) Internal MQTT server: retained messages (e.g. settings for the nodes) are no longer lost for connected clients when other messages arrive at the same time
-- (ticaki) Internal MQTT server: aedes 2.2.1 with current security fixes
+- (ticaki) **BREAKING** for scripts: the single values per receiver below `devices.<id>.<receiver>` (`distance`, `distanceConverted`, `rssi`, `rawRssi`, `rssiVar`, `var`, `int`) are only written every 10 minutes now. To get distances and signal levels on change again (at most every 4 seconds), choose *Current* under *Write the single values per receiver* in the tab *Advanced*. Room, position and presence do not depend on them
+- (ticaki) New tab *Setup*: leads step by step from the connection over the devices to learned rooms and a final test, on a phone or a computer. A map is optional: none, a picture or the plan of the adapter home3d (3D Home)
+- (ticaki) Learned rooms: walk through every room once, then the adapter recognises it by the pattern of all receivers, also rooms without a receiver. A final test shows for every room whether that works better than the nearest receiver; if it does, the learned rooms are switched on for the device by themselves. With a map the position gets better too
+- (ticaki) With the first walk, or when learned rooms are switched on, `max_distance` of every ESPresense node is set to 0 once, so that the nodes report weak signals too; it can be limited again afterwards
+- (ticaki) New tab *Presence*: entrances with their rooms and door sensors tell who came home and who left, a phone that only falls silent inside stays at home. An own state per device (e.g. from Apple Home) and the new buttons `devices.<id>.setHome` and `setAway` can decide too. The previous entry room settings stay in effect until an entrance is set up
+- (ticaki) Rooms of ioBroker: every receiver can be assigned to one, several receivers in a room count as one. New states `devices.<id>.roomId`, `devices.<id>.roomName` and `areas.*` with the devices per room; `devices.<id>.room` stays the nearest node
+- (ticaki) Floorplan: a picture as background or the plan of home3d with rooms, walls and several floors, zoom and use on a phone, position for home3d in `devices.<id>.positionHome3d`
+- (ticaki) Floorplan: nodes that do not exist any more can be removed together with their messages stored on the MQTT broker; "Calibrate 2 m" shows countdown and result
+- (ticaki) NSPanels with BLE image can be used as receivers. They can also send a BLE signal themselves, so that the receivers measure each other
+- (ticaki) New state `rooms.<receiver>.unreach` tells that a receiver has failed, also shown in the object list (fixed #230)
+- (ticaki) Devices can have an icon and a colour
+- (ticaki) The tuning profiles also cover NSPanels and the collecting interval of the adapter, which has its own setting only with "Custom"; new instances start with "Balanced"
+- (ticaki) Less load: objects and texts are read only once at the start, which saves time and memory, and `position` and `positionQuality` are only written after a relevant change
+- (ticaki) Fixed: restarting a node via the adapter switched the room of devices or reset their values
+- (ticaki) Fixed: the distances measured between the nodes were missing in the floorplan as soon as devices were selected in the settings
+- (ticaki) Fixed: the internal MQTT server lost stored messages (e.g. settings for the nodes) when other messages arrived at the same time; aedes 2.2.1 with current security fixes
+- (ticaki) Fixed: identity resolving keys (IRK) were written to the log
+- (ticaki) Repository checker issues fixed (fixed #241)
 
 ### 1.0.0 (2026-12-18)
 - (ticaki) **BREAKING**: Node.js >= 22.19 and admin >= 7.6.20 are required

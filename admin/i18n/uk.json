@@ -424,6 +424,7 @@
     "room.skip_distance": "Повідомляти одразу після руху (m)",
     "room.skip_ms": "Хв. час між звітами (ms)",
     "room.status": "Статус ESPresense",
+    "room.unreach": "Приймач недоступний",
     "room.switch": "Перемикач",
     "room.switch_1_timeout": "Тайм-аут перемикача 1 (у секундах)",
     "room.switch_2_timeout": "Тайм-аут перемикача 2 (у секундах)",

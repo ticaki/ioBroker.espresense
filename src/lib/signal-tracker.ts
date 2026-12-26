@@ -5,6 +5,7 @@
  */
 
 import type { Signals } from './fingerprint';
+import { RECEIVER_TIMEOUT_MS } from './reachability';
 import { RssiFilter } from './rssi-filter';
 
 /** A single report of a receiver */
@@ -45,9 +46,6 @@ export function nodeFloor(
     }
     return Math.round((rssi1m - 10 * absorption * Math.log10(maxDistance) - rxOffset) * 10) / 10;
 }
-
-/** A receiver without any message for this long does not work, even if nobody reported it as offline. */
-const RECEIVER_TIMEOUT_MS = 5 * 60_000;
 
 type Receiver = { online: boolean; since: number; last: number };
 type Device = {

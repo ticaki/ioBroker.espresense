@@ -438,6 +438,18 @@ export const statesObjects: statesObjectsType = {
             },
             native: {},
         },
+        unreach: {
+            _id: '',
+            type: 'state',
+            common: {
+                name: 'room.unreach',
+                type: 'boolean',
+                role: 'indicator.maintenance.unreach',
+                read: true,
+                write: false,
+            },
+            native: {},
+        },
         max_distance: {
             _id: '',
             type: 'state',

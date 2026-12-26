@@ -268,6 +268,7 @@ tests.integration(path.join(__dirname, '..'), {
                     const names = ids.map(i => i.split('.').slice(2).join('.'));
                     expect(names).to.include.members([
                         'status',
+                        'unreach',
                         'absorption',
                         'rx_offset_rssi',
                         'max_distance',

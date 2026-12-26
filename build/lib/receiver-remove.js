@@ -22,7 +22,15 @@ __export(receiver_remove_exports, {
   receiverTopics: () => receiverTopics
 });
 module.exports = __toCommonJS(receiver_remove_exports);
-const OWN_STATES = ["devices", "max_distance_ioBroker", "occupancy", "positionsArray", "restart", "roomEnum"];
+const OWN_STATES = [
+  "devices",
+  "max_distance_ioBroker",
+  "occupancy",
+  "positionsArray",
+  "restart",
+  "roomEnum",
+  "unreach"
+];
 function nodeNames(id, seen) {
   const names = new Set([...seen].map((topic) => topic.split("/")[2]));
   return names.size ? [...names] : [id];

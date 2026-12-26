@@ -767,8 +767,12 @@ tests.integration(path.join(__dirname, '..'), {
                 expect(await ctx.send('receiverRemove', { id: 'nothing' })).to.deep.equal({
                     error: 'receiverError_unknown',
                 });
+                await ctx.until(async () => (await ctx.state('rooms.Old_Node.unreach')) === false, 'reachable');
+                const object = await ctx.harness.objects.getObjectAsync(`${NS}.rooms.Old_Node`);
+                expect(object.common.statusStates).to.deep.equal({ offlineId: 'unreach' });
                 await ctx.node.publishAsync(`${stored}/status`, 'offline', { retain: true });
                 await ctx.until(async () => (await ctx.state('rooms.Old_Node.status')) === 'offline', 'offline');
+                await ctx.until(async () => (await ctx.state('rooms.Old_Node.unreach')) === true, 'not reachable');
 
                 const cleared = [];
                 const listener = (topic, payload) => !payload.length && cleared.push(topic);

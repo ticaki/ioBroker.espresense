@@ -5,7 +5,15 @@
  */
 
 /** states below rooms.<id> the adapter creates itself, the node has no topic for them */
-const OWN_STATES = ['devices', 'max_distance_ioBroker', 'occupancy', 'positionsArray', 'restart', 'roomEnum'];
+const OWN_STATES = [
+    'devices',
+    'max_distance_ioBroker',
+    'occupancy',
+    'positionsArray',
+    'restart',
+    'roomEnum',
+    'unreach',
+];
 
 /**
  * Names under which the node reports, without a received message its cleaned id.

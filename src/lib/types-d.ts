@@ -1,5 +1,6 @@
 export type room = {
     status: string;
+    unreach: boolean;
     restart: boolean;
     max_distance: number;
     max_distance_ioBroker: number;

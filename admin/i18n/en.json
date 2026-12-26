@@ -424,6 +424,7 @@
     "room.skip_distance": "Report early after moving (m)",
     "room.skip_ms": "Min. time between reports (ms)",
     "room.status": "ESPresense status",
+    "room.unreach": "Receiver not reachable",
     "room.switch": "Switch",
     "room.switch_1_timeout": "Switch One timeout (in seconds)",
     "room.switch_2_timeout": "Switch Two timeout (in seconds)",

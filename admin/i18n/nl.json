@@ -424,6 +424,7 @@
     "room.skip_distance": "Direct melden na beweging (m)",
     "room.skip_ms": "Min. tijd tussen rapporten (ms)",
     "room.status": "ESPresense-status",
+    "room.unreach": "Ontvanger niet bereikbaar",
     "room.switch": "Schakelaar",
     "room.switch_1_timeout": "Time-out schakelaar één (in seconden)",
     "room.switch_2_timeout": "Time-out van schakelaar twee (in seconden)",

@@ -424,6 +424,7 @@
     "room.skip_distance": "Zgłoś natychmiast po ruchu (m)",
     "room.skip_ms": "Min. czas pomiędzy raportami (ms)",
     "room.status": "Stan ESPresense",
+    "room.unreach": "Odbiornik nieosiągalny",
     "room.switch": "Przełącznik",
     "room.switch_1_timeout": "Limit czasu przełącznika 1 (w sekundach)",
     "room.switch_2_timeout": "Limit czasu przełącznika 2 (w sekundach)",

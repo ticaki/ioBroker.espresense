@@ -47,6 +47,7 @@ var import_panel_bridge = require("./lib/panel-bridge.js");
 var import_panel_manager = require("./lib/panel-manager.js");
 var import_link_stats = require("./lib/link-stats.js");
 var import_node_range = require("./lib/node-range.js");
+var import_reachability = require("./lib/reachability");
 var import_receiver_remove = require("./lib/receiver-remove");
 var import_calibration = require("./lib/calibration.js");
 var import_learning = require("./lib/learning.js");
@@ -106,6 +107,9 @@ class Espresense extends utils.Adapter {
   /** Learned rooms and positions; replaced as soon as the configuration is known. */
   learning;
   signalTracker;
+  reachability = new import_reachability.Reachability();
+  /** receivers whose object shows in ioBroker whether they can be reached */
+  reachabilityShown = /* @__PURE__ */ new Set();
   /** Last decision of the learned points per cleaned device id, only while they are used. */
   learnedStates = /* @__PURE__ */ Object.create(null);
   /** Rooms of ioBroker and the receivers hanging in them */
@@ -342,6 +346,9 @@ class Espresense extends utils.Adapter {
       if (removed) {
         this.log.info(`${removed} states with single values per receiver removed, they are switched off`);
       }
+    }
+    for (const id of Object.keys(this.library.getStates("^rooms\\.[^.]+\\.status$"))) {
+      this.reachability.expect(id.split(".")[1]);
     }
     const rooms = this.library.getStates("rooms.*.positionsArray");
     for (const id in rooms) {
@@ -1218,6 +1225,8 @@ class Espresense extends utils.Adapter {
       }
     }
     this.signalTracker.removeReceiver(id);
+    this.reachability.forget(id);
+    this.reachabilityShown.delete(id);
     this.linkStats.remove(id);
     this.calibrations.forget(id);
     this.house.removeReceiver(id);
@@ -1319,8 +1328,10 @@ class Espresense extends utils.Adapter {
       const room2 = this.library.cleandp(key, false, true);
       if (sub === "status") {
         this.signalTracker.setOnline(room2, message === "online");
+        this.reachability.status(room2, message === "online");
       } else {
         this.signalTracker.seen(room2);
+        this.reachability.seen(room2);
       }
       appeared(room2);
       if (sub === "max_distance") {
@@ -1333,6 +1344,7 @@ class Espresense extends utils.Adapter {
     }
     const room = this.library.cleandp(sub, false, true);
     this.signalTracker.setOnline(room, true);
+    this.reachability.status(room, true);
     appeared(room);
     const { rssi, rawRssi } = message;
     if (fromPanel || typeof rssi !== "number") {
@@ -1415,6 +1427,24 @@ class Espresense extends utils.Adapter {
   applyNodeRanges() {
     for (const [node, value] of this.nodeRanges) {
       this.applyNodeRange(node, value);
+    }
+  }
+  /** `rooms.<receiver>.unreach` of all receivers, also those that did not report since the start. */
+  async writeReachability() {
+    for (const room of this.reachability.receiverIds) {
+      const value = this.reachability.unreachable(room);
+      if (value === void 0 || !this.library.readdb(`rooms.${room}.status`)) {
+        continue;
+      }
+      await this.library.writedp(
+        `rooms.${room}.unreach`,
+        value,
+        this.library.cloneGenericObject(import_definition.statesObjects.rooms.unreach)
+      );
+      if (!this.reachabilityShown.has(room)) {
+        this.reachabilityShown.add(room);
+        await this.extendObjectAsync(`rooms.${room}`, { common: { statusStates: { offlineId: "unreach" } } });
+      }
     }
   }
   /** Without a connection nothing is known about the nodes. They are online again with their next message. */
@@ -1504,6 +1534,7 @@ class Espresense extends utils.Adapter {
           })
         );
       });
+      await this.writeReachability().catch((e) => this.log.warn(`Writing unreach failed: ${e}`));
       await this.library.writeDue().catch((e) => this.log.warn(`Writing states failed: ${e}`));
       this.doDelayedMessage();
     }, this.mqttHandleIntervalMs);

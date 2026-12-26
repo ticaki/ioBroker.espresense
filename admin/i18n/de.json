@@ -424,6 +424,7 @@
     "room.skip_distance": "Sofort melden nach Bewegung (m)",
     "room.skip_ms": "Min. Zeit zwischen Meldungen (ms)",
     "room.status": "ESPresense-Status",
+    "room.unreach": "Empfänger nicht erreichbar",
     "room.switch": "Schalten",
     "room.switch_1_timeout": "Switch One-Timeout (in Sekunden)",
     "room.switch_2_timeout": "Timeout für Switch Two (in Sekunden)",

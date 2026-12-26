@@ -15,6 +15,7 @@ describe('receiver-remove', () => {
             'devices',
             'occupancy',
             'restart',
+            'unreach',
         ].map(s => `rooms.bath.${s}`);
         expect(receiverTopics('bath', [...states, 'rooms.bathroom.absorption'])).to.deep.equal(
             ['led_1', 'max_distance', 'status', 'telemetry'].map(s => `espresense/rooms/bath/${s}`),

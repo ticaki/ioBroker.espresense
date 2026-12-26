@@ -22,6 +22,7 @@ __export(signal_tracker_exports, {
   nodeFloor: () => nodeFloor
 });
 module.exports = __toCommonJS(signal_tracker_exports);
+var import_reachability = require("./reachability");
 var import_rssi_filter = require("./rssi-filter");
 function nodeFloor(rssi1m, absorption, maxDistance, rxOffset = 0) {
   if (rssi1m === void 0 || absorption === void 0 || maxDistance === void 0 || ![rssi1m, absorption, maxDistance, rxOffset].every(Number.isFinite) || maxDistance <= 0 || absorption <= 0) {
@@ -29,7 +30,6 @@ function nodeFloor(rssi1m, absorption, maxDistance, rxOffset = 0) {
   }
   return Math.round((rssi1m - 10 * absorption * Math.log10(maxDistance) - rxOffset) * 10) / 10;
 }
-const RECEIVER_TIMEOUT_MS = 5 * 6e4;
 class SignalTracker {
   /**
    * @param staleMs a receiver without a report for this long does not hear the device
@@ -72,7 +72,7 @@ class SignalTracker {
       this.receivers.set(receiver, { online, since: since != null ? since : now, last: now });
       return;
     }
-    if (entry.online !== online || now - entry.last > RECEIVER_TIMEOUT_MS) {
+    if (entry.online !== online || now - entry.last > import_reachability.RECEIVER_TIMEOUT_MS) {
       entry.online = online;
       entry.since = since != null ? since : now;
     }
@@ -102,7 +102,7 @@ class SignalTracker {
   }
   isOnline(receiver) {
     const entry = this.receivers.get(receiver);
-    return !!(entry == null ? void 0 : entry.online) && this.now() - entry.last <= RECEIVER_TIMEOUT_MS && this.works(receiver);
+    return !!(entry == null ? void 0 : entry.online) && this.now() - entry.last <= import_reachability.RECEIVER_TIMEOUT_MS && this.works(receiver);
   }
   /**
    * @param receiver room id

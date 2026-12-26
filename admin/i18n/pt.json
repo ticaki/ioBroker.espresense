@@ -424,6 +424,7 @@
     "room.skip_distance": "Reportar logo após movimento (m)",
     "room.skip_ms": "Tempo mín. entre relatórios (ms)",
     "room.status": "Status do ESPresense",
+    "room.unreach": "Recetor inacessível",
     "room.switch": "Interruptor",
     "room.switch_1_timeout": "Tempo limite do interruptor um (em segundos)",
     "room.switch_2_timeout": "Tempo limite do interruptor dois (em segundos)",

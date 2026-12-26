@@ -36,6 +36,7 @@ import { PanelBridge, roomId } from './lib/panel-bridge.js';
 import { panelBeaconKey, panelBeaconS, type PanelValue } from './lib/panel-manager.js';
 import { LinkStats, type LinkHour } from './lib/link-stats.js';
 import { nodeRangeAction } from './lib/node-range.js';
+import { Reachability } from './lib/reachability';
 import { nodeNames, receiverTopics } from './lib/receiver-remove';
 import { Calibrations, type CalibrationError } from './lib/calibration.js';
 import { Learning, parseLearnData, RAW_MS, type LearnData, type LearnRoom, type ReceiverInfo } from './lib/learning.js';
@@ -113,6 +114,9 @@ export class Espresense extends utils.Adapter {
     /** Learned rooms and positions; replaced as soon as the configuration is known. */
     learning: Learning;
     private signalTracker: SignalTracker;
+    private readonly reachability = new Reachability();
+    /** receivers whose object shows in ioBroker whether they can be reached */
+    private readonly reachabilityShown = new Set<string>();
     /** Last decision of the learned points per cleaned device id, only while they are used. */
     private learnedStates: { [device: string]: LearnedRoomState } = Object.create(null);
     /** Rooms of ioBroker and the receivers hanging in them */
@@ -374,6 +378,9 @@ export class Espresense extends utils.Adapter {
             }
         }
 
+        for (const id of Object.keys(this.library.getStates('^rooms\\.[^.]+\\.status$'))) {
+            this.reachability.expect(id.split('.')[1]);
+        }
         const rooms = this.library.getStates('rooms.*.positionsArray');
         for (const id in rooms) {
             const data = rooms[id];
@@ -1310,6 +1317,8 @@ export class Espresense extends utils.Adapter {
             }
         }
         this.signalTracker.removeReceiver(id);
+        this.reachability.forget(id);
+        this.reachabilityShown.delete(id);
         this.linkStats.remove(id);
         this.calibrations.forget(id);
         this.house.removeReceiver(id);
@@ -1414,8 +1423,10 @@ export class Espresense extends utils.Adapter {
             const room = this.library.cleandp(key, false, true);
             if (sub === 'status') {
                 this.signalTracker.setOnline(room, message === 'online');
+                this.reachability.status(room, message === 'online');
             } else {
                 this.signalTracker.seen(room);
+                this.reachability.seen(room);
             }
             appeared(room);
             if (sub === 'max_distance') {
@@ -1428,6 +1439,7 @@ export class Espresense extends utils.Adapter {
         }
         const room = this.library.cleandp(sub, false, true);
         this.signalTracker.setOnline(room, true);
+        this.reachability.status(room, true);
         appeared(room);
         const { rssi, rawRssi } = message;
         if (fromPanel || typeof rssi !== 'number') {
@@ -1516,6 +1528,25 @@ export class Espresense extends utils.Adapter {
     private applyNodeRanges(): void {
         for (const [node, value] of this.nodeRanges) {
             this.applyNodeRange(node, value);
+        }
+    }
+
+    /** `rooms.<receiver>.unreach` of all receivers, also those that did not report since the start. */
+    private async writeReachability(): Promise<void> {
+        for (const room of this.reachability.receiverIds) {
+            const value = this.reachability.unreachable(room);
+            if (value === undefined || !this.library.readdb(`rooms.${room}.status`)) {
+                continue;
+            }
+            await this.library.writedp(
+                `rooms.${room}.unreach`,
+                value,
+                this.library.cloneGenericObject(statesObjects.rooms.unreach) as ioBroker.StateObject,
+            );
+            if (!this.reachabilityShown.has(room)) {
+                this.reachabilityShown.add(room);
+                await this.extendObjectAsync(`rooms.${room}`, { common: { statusStates: { offlineId: 'unreach' } } });
+            }
         }
     }
 
@@ -1610,6 +1641,7 @@ export class Espresense extends utils.Adapter {
                     ...rooms.map(r => this.panels?.holdBonus(r, ts, this.unseenTimeMs) ?? 0),
                 );
             });
+            await this.writeReachability().catch(e => this.log.warn(`Writing unreach failed: ${e}`));
             await this.library.writeDue().catch(e => this.log.warn(`Writing states failed: ${e}`));
             this.doDelayedMessage();
         }, this.mqttHandleIntervalMs);

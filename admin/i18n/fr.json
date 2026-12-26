@@ -424,6 +424,7 @@
     "room.skip_distance": "Signaler immédiatement après un déplacement (m)",
     "room.skip_ms": "Min. temps entre les rapports (ms)",
     "room.status": "Statut ESPresense",
+    "room.unreach": "Récepteur injoignable",
     "room.switch": "Interrupteur",
     "room.switch_1_timeout": "Délai d'expiration de l'interrupteur 1 (en secondes)",
     "room.switch_2_timeout": "Délai d'expiration de l'interrupteur 2 (en secondes)",
