@@ -806,6 +806,7 @@ the final test show the values of yours.
 - (ticaki) The tuning profile now covers nodes, NSPanels and the collecting interval of the adapter (with a profile the setting for the collecting interval is only used for "Custom"); new instances start with "Balanced"
 - (ticaki) Profiles *Balanced* and *Fast* keep the proportions of the firmware values: three reports per smoothing window, the adapter calculates after every second report (3 s / 9 s / 6 s and 2 s / 6 s / 4 s)
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
+- (ticaki) The adapter reads its objects only once at the start, it needs less memory then
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
 - (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
 - (ticaki) Floorplan: zoom with two fingers, buttons or Ctrl + mouse wheel, the height of the plan can be dragged

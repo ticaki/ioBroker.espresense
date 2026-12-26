@@ -131,3 +131,32 @@ describe('library: a state got a new name', () => {
         expect(objects['devices.phone.room'].common.name).to.equal('x');
     });
 });
+
+describe('library: states are loaded twice at the start', () => {
+    it('the objects are read once, the values are up to date, what was removed or written meanwhile is not kept', async () => {
+        const { library } = setup();
+        const read: string[] = [];
+        const adapter = (library as unknown as { adapter: Record<string, unknown> }).adapter;
+        adapter.getObjectAsync = (id: string) => {
+            read.push(id);
+            return Promise.resolve(id.endsWith('missing') ? null : number());
+        };
+        const load = (values: Record<string, number>): Promise<void> =>
+            library.initStates(
+                Object.fromEntries(
+                    Object.entries(values).map(([id, val]) => [`espresense.0.${id}`, { val, ts: 1, ack: true }]),
+                ),
+            );
+        await load({ 'rooms.a.x': 1, 'rooms.b.x': 2, 'rooms.c.x': 3, 'rooms.d.missing': 4 });
+        expect(read).to.deep.equal(['rooms.a.x', 'rooms.b.x', 'rooms.c.x', 'rooms.d.missing']);
+        await library.writedp('rooms.b.x', 5, number());
+        read.length = 0;
+        // changed by the user while the adapter was starting, one removed, one new
+        await load({ 'rooms.a.x': 7, 'rooms.b.x': 5, 'rooms.d.missing': 4, 'rooms.e.x': 9 });
+        expect(read).to.deep.equal(['rooms.b.x', 'rooms.d.missing', 'rooms.e.x']);
+        expect(library.readdb('rooms.a.x')).to.include({ val: 7, init: true, stateTyp: 'number' });
+        expect(library.readdb('rooms.a.x')?.obj?.common.name).to.equal(number().common.name);
+        expect(library.readdb('rooms.c.x')).to.equal(undefined);
+        expect(library.readdb('rooms.e.x')?.val).to.equal(9);
+    });
+});

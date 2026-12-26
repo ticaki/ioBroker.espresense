@@ -537,15 +537,18 @@ class Library extends BaseClass {
     return false;
   }
   /**
-   * Initialise the database with the states to prevent unnecessary creation and writing.
+   * Initialise the database with the states to prevent unnecessary creation and writing. Called again it takes over the
+   * new values, but does not read the objects a second time: with some thousand states that is what costs memory.
    *
    * @param states States that are to be read into the database during initialisation.
    * @returns void
    */
   async initStates(states) {
+    var _a;
     if (!states) {
       return;
     }
+    const loaded = this.stateDataBase;
     this.stateDataBase = {};
     this.throttle.clear();
     const removedChannels = [];
@@ -553,8 +556,11 @@ class Library extends BaseClass {
       const dp = state.replace(`${this.adapter.name}.${this.adapter.instance}.`, "");
       const del = !this.isDirAllowed(dp);
       if (!del) {
-        const obj = await this.adapter.getObjectAsync(dp);
-        await this.renew(dp, obj);
+        let obj = ((_a = loaded[dp]) == null ? void 0 : _a.init) ? loaded[dp].obj : void 0;
+        if (!obj) {
+          obj = await this.adapter.getObjectAsync(dp);
+          await this.renew(dp, obj);
+        }
         this.setdb(
           dp,
           "state",

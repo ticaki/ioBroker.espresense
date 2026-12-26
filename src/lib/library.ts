@@ -598,7 +598,8 @@ export class Library extends BaseClass {
     }
 
     /**
-     * Initialise the database with the states to prevent unnecessary creation and writing.
+     * Initialise the database with the states to prevent unnecessary creation and writing. Called again it takes over the
+     * new values, but does not read the objects a second time: with some thousand states that is what costs memory.
      *
      * @param states States that are to be read into the database during initialisation.
      * @returns void
@@ -607,6 +608,7 @@ export class Library extends BaseClass {
         if (!states) {
             return;
         }
+        const loaded = this.stateDataBase;
         this.stateDataBase = {};
         this.throttle.clear();
         const removedChannels: string[] = [];
@@ -614,8 +616,12 @@ export class Library extends BaseClass {
             const dp = state.replace(`${this.adapter.name}.${this.adapter.instance}.`, '');
             const del = !this.isDirAllowed(dp);
             if (!del) {
-                const obj = await this.adapter.getObjectAsync(dp);
-                await this.renew(dp, obj);
+                // init: nothing was written since it was read
+                let obj: ioBroker.Object | null | undefined = loaded[dp]?.init ? loaded[dp].obj : undefined;
+                if (!obj) {
+                    obj = await this.adapter.getObjectAsync(dp);
+                    await this.renew(dp, obj);
+                }
                 this.setdb(
                     dp,
                     'state',
