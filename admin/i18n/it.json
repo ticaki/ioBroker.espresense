@@ -831,5 +831,6 @@
     "prArrives": "È di nuovo a casa solo quando arriva da un ingresso.",
     "prByHand": "Impostato a mano.",
     "prSaveFirst": "Salva l’ingresso. Poi vedrai qui chi è a casa.",
-    "prNotHomeAdvice": "Registra anche come viene ricevuto il dispositivo fuori dalla porta. Altrimenti resta spesso «a casa» se dopo essere uscito rimani nelle vicinanze."
+    "prNotHomeAdvice": "Registra anche come viene ricevuto il dispositivo fuori dalla porta. Altrimenti resta spesso «a casa» se dopo essere uscito rimani nelle vicinanze.",
+    "prStillOutside": "È fuori, ma viene ancora ricevuto. Appena smette, vale come fuori casa."
 }

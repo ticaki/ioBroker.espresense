@@ -831,5 +831,6 @@
     "prArrives": "Il n’est de nouveau à la maison que lorsqu’il arrive par une entrée.",
     "prByHand": "Réglé à la main.",
     "prSaveFirst": "Enregistrez l’entrée. Vous verrez alors ici qui est à la maison.",
-    "prNotHomeAdvice": "Enregistrez aussi comment l’appareil est capté dehors, devant la porte. Sinon, il reste souvent « à la maison » si vous restez à proximité après être sorti."
+    "prNotHomeAdvice": "Enregistrez aussi comment l’appareil est capté dehors, devant la porte. Sinon, il reste souvent « à la maison » si vous restez à proximité après être sorti.",
+    "prStillOutside": "Est dehors, mais encore capté. Dès que cela cesse, il compte comme absent."
 }

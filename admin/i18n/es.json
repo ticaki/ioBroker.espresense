@@ -831,5 +831,6 @@
     "prArrives": "Solo vuelve a estar en casa cuando llega por una entrada.",
     "prByHand": "Fijado a mano.",
     "prSaveFirst": "Guarda la entrada. Después verás aquí quién está en casa.",
-    "prNotHomeAdvice": "Graba también cómo se recibe el dispositivo fuera, delante de la puerta. Si no, a menudo sigue «en casa» cuando te quedas cerca después de salir."
+    "prNotHomeAdvice": "Graba también cómo se recibe el dispositivo fuera, delante de la puerta. Si no, a menudo sigue «en casa» cuando te quedas cerca después de salir.",
+    "prStillOutside": "Está fuera, pero todavía se recibe. En cuanto deje de recibirse, cuenta como ausente."
 }

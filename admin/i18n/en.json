@@ -831,5 +831,6 @@
     "prArrives": "It is at home again only when it comes in through an entrance.",
     "prByHand": "Set by hand.",
     "prSaveFirst": "Save the entrance. Then you see here who is at home.",
-    "prNotHomeAdvice": "Also record how the device is received outside the door. Otherwise it often stays “at home” if you are still nearby after going out."
+    "prNotHomeAdvice": "Also record how the device is received outside the door. Otherwise it often stays “at home” if you are still nearby after going out.",
+    "prStillOutside": "Is outside, but still received. As soon as that ends it counts as away."
 }

@@ -6,25 +6,44 @@ import type { PresenceModel } from './PresenceModel';
 
 /** Received within so many seconds: it is there right now */
 const NOW_S = 20;
+/** Seen outside so long ago it still is (ms) */
+const OUTSIDE_MS = 20_000;
 
 type Status = HomeInfo['devices'][number];
 
-/** When and where the device was received last */
-function heardText(m: PresenceModel, d: Status): string {
+/**
+ * When and where the device was received last.
+ *
+ * @param m the page
+ * @param d the device
+ * @param outside it was just seen outside
+ */
+function heardText(m: PresenceModel, d: Status, outside: boolean): string {
     const { t, lang } = m;
     if (d.heard === undefined) {
         return t('prNever');
     }
     // away the recognised room is empty: then the last measurement counts
-    const room = d.home ? m.whereIs(d.device) : d.place === 'outside' ? t('prOutside') : d.roomName;
+    const room = (d.home ? outside && d.marker === 'running' : d.place === 'outside')
+        ? t('prOutside')
+        : d.home
+          ? m.whereIs(d.device)
+          : d.roomName;
     const now = d.heard < NOW_S;
     return [now ? t('prHeardNow') : t('prHeardAgo', { ago: ago(d.heard, lang) }), room].filter(Boolean).join(': ');
 }
 
-/** Why it is like that and what happens next, only what is not obvious */
-function reasons(m: PresenceModel, d: Status): string[] {
+/**
+ * Why it is like that and what happens next, only what is not obvious.
+ *
+ * @param m the page
+ * @param d the device
+ * @param outside it was just seen outside
+ */
+function reasons(m: PresenceModel, d: Status, outside: boolean): string[] {
     const { t } = m;
-    const silent = d.heard !== undefined && d.heard >= NOW_S;
+    // a time to stay may be left from before the start of the adapter
+    const silent = d.heard === undefined ? d.marker !== 'none' : d.heard >= NOW_S;
     // while it is silent the time runs towards leaving, not towards staying
     const stays =
         silent || d.markerLeft === undefined ? '' : ` ${t('prStaysIn', { n: Math.max(1, Math.round(d.markerLeft)) })}`;
@@ -38,7 +57,10 @@ function reasons(m: PresenceModel, d: Status): string[] {
         d.waiting && t(d.waiting === 'left' ? 'prWaitingLeft' : 'prWaitingArrived'),
         byState && t('prByState'),
         !d.home && !silent && !byState && !d.untilGone && !d.waiting && d.heard !== undefined && t('prArrives'),
-        settled && d.marker === 'running' && (silent ? t('prLeaving') : `${t('prRunning')}${stays}`),
+        // while it is seen outside its time to stay starts again and again
+        settled &&
+            d.marker === 'running' &&
+            (silent ? t('prLeaving') : outside ? t('prStillOutside') : `${t('prRunning')}${stays}`),
         settled && d.marker === 'paused' && !silent && `${t('prPaused')}${stays}`,
         settled && d.marker !== 'running' && silent && t('prSilent'),
     ].filter((text): text is string => !!text);
@@ -48,6 +70,12 @@ function DeviceRow(props: { model: PresenceModel; id: string; name: string; stat
     const { model: m, id, status: d } = props;
     const { t } = m;
     const buttons = m.button(id, true);
+    // a single measurement in between says nothing
+    const seenOutside = React.useRef(0);
+    if (d?.place === 'outside') {
+        seenOutside.current = Date.now();
+    }
+    const outside = Date.now() - seenOutside.current < OUTSIDE_MS;
     return (
         <Paper
             variant="outlined"
@@ -67,7 +95,7 @@ function DeviceRow(props: { model: PresenceModel; id: string; name: string; stat
                         color="text.secondary"
                         data-testid={`presence-heard-${id}`}
                     >
-                        {d ? heardText(m, d) : t('prNever')}
+                        {d ? heardText(m, d, outside) : t('prNever')}
                     </Typography>
                 </Box>
                 {d && (
@@ -91,7 +119,7 @@ function DeviceRow(props: { model: PresenceModel; id: string; name: string; stat
                 )}
             </Box>
             {d &&
-                reasons(m, d).map(text => (
+                reasons(m, d, outside).map(text => (
                     <Typography
                         key={text}
                         variant="body2"

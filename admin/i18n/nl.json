@@ -831,5 +831,6 @@
     "prArrives": "Het is pas weer thuis als het door een ingang komt.",
     "prByHand": "Met de hand gezet.",
     "prSaveFirst": "Sla de ingang op. Dan staat hier wie er thuis is.",
-    "prNotHomeAdvice": "Neem ook op hoe het apparaat buiten voor de deur ontvangen wordt. Anders blijft het vaak ‘thuis’ als je na het naar buiten gaan nog in de buurt bent."
+    "prNotHomeAdvice": "Neem ook op hoe het apparaat buiten voor de deur ontvangen wordt. Anders blijft het vaak ‘thuis’ als je na het naar buiten gaan nog in de buurt bent.",
+    "prStillOutside": "Is buiten, maar wordt nog ontvangen. Zodra dat ophoudt, geldt het als afwezig."
 }

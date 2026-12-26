@@ -831,5 +831,6 @@
     "prArrives": "Będzie znowu w domu dopiero, gdy przyjdzie przez wejście.",
     "prByHand": "Ustawione ręcznie.",
     "prSaveFirst": "Zapisz wejście. Wtedy zobaczysz tutaj, kto jest w domu.",
-    "prNotHomeAdvice": "Nagraj jeszcze, jak urządzenie jest odbierane na zewnątrz, przed drzwiami. Inaczej często pozostaje „w domu”, gdy po wyjściu jesteś jeszcze w pobliżu."
+    "prNotHomeAdvice": "Nagraj jeszcze, jak urządzenie jest odbierane na zewnątrz, przed drzwiami. Inaczej często pozostaje „w domu”, gdy po wyjściu jesteś jeszcze w pobliżu.",
+    "prStillOutside": "Jest na zewnątrz, ale jest jeszcze odbierane. Gdy to ustanie, będzie uznane za nieobecne."
 }

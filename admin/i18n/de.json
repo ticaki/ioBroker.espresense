@@ -831,5 +831,6 @@
     "prArrives": "Zu Hause ist es erst wieder, wenn es durch einen Eingang kommt.",
     "prByHand": "Von Hand gesetzt.",
     "prSaveFirst": "Speichere den Eingang. Dann steht hier, wer zu Hause ist.",
-    "prNotHomeAdvice": "Nimm noch auf, wie das Gerät draußen vor der Tür empfangen wird. Sonst bleibt es oft „zu Hause“, wenn du dich nach dem Hinausgehen noch in der Nähe aufhältst."
+    "prNotHomeAdvice": "Nimm noch auf, wie das Gerät draußen vor der Tür empfangen wird. Sonst bleibt es oft „zu Hause“, wenn du dich nach dem Hinausgehen noch in der Nähe aufhältst.",
+    "prStillOutside": "Ist draußen, wird aber noch empfangen. Sobald das aufhört, gilt es als abwesend."
 }
