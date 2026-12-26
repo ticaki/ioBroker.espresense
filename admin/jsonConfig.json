@@ -805,13 +805,13 @@
                     "type": "checkbox",
                     "default": false,
                     "label": "retainGlobal",
-                    "tooltip": "retainGlobalTip",
+                    "help": "retainGlobalTip",
                     "newLine": true,
                     "xs": 12,
                     "sm": 12,
-                    "md": 6,
-                    "lg": 6,
-                    "xl": 6
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 }
             }
         }
