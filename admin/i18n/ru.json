@@ -222,7 +222,7 @@
     "frRoom": "Комната ioBroker",
     "genericStateObjects.customString": "Точка данных пользователя",
     "genericStateObjects.deviceDB": "Обзор устройства для администратора",
-    "genericStateObjects.presense": "Присутствие",
+    "genericStateObjects.presense": "Сейчас принимается",
     "genericStateObjects.state": "Нет определения (сообщить разработчику)",
     "green": "Зеленый",
     "houseError_missing": "Этого плана больше нет.",

@@ -222,7 +222,7 @@
     "frRoom": "Habitación de ioBroker",
     "genericStateObjects.customString": "Punto de datos del usuario",
     "genericStateObjects.deviceDB": "Descripción general del dispositivo para administrador",
-    "genericStateObjects.presense": "Presencia",
+    "genericStateObjects.presense": "Se recibe ahora mismo",
     "genericStateObjects.state": "Sin definición (informar al desarrollador)",
     "green": "Verde",
     "houseError_missing": "Este plano ya no existe.",

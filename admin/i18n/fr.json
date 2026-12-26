@@ -222,7 +222,7 @@
     "frRoom": "Pièce ioBroker",
     "genericStateObjects.customString": "Point de données utilisateur",
     "genericStateObjects.deviceDB": "Présentation de l'appareil pour l'administrateur",
-    "genericStateObjects.presense": "Présence",
+    "genericStateObjects.presense": "Actuellement reçu",
     "genericStateObjects.state": "Pas de définition (Rapport au développeur)",
     "green": "Vert",
     "houseError_missing": "Ce plan n’existe plus.",

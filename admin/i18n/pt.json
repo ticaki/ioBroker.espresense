@@ -222,7 +222,7 @@
     "frRoom": "Divisão do ioBroker",
     "genericStateObjects.customString": "Ponto de dados do usuário",
     "genericStateObjects.deviceDB": "Visão geral do dispositivo para administrador",
-    "genericStateObjects.presense": "Presença",
+    "genericStateObjects.presense": "Recebido neste momento",
     "genericStateObjects.state": "Sem definição (relatório ao desenvolvedor)",
     "green": "Verde",
     "houseError_missing": "Esta planta já não existe.",

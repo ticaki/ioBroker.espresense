@@ -222,7 +222,7 @@
     "frRoom": "ioBroker-Raum",
     "genericStateObjects.customString": "Benutzerdatenpunkt",
     "genericStateObjects.deviceDB": "Geräteübersicht für Administratoren",
-    "genericStateObjects.presense": "Anwesenheit",
+    "genericStateObjects.presense": "Wird gerade empfangen",
     "genericStateObjects.state": "Keine Definition (an Entwickler melden)",
     "green": "Grün",
     "houseError_missing": "Diesen Grundriss gibt es nicht mehr.",

@@ -222,7 +222,7 @@
     "frRoom": "ioBroker room",
     "genericStateObjects.customString": "User data point",
     "genericStateObjects.deviceDB": "Device overview for admin",
-    "genericStateObjects.presense": "Presense",
+    "genericStateObjects.presense": "Currently received",
     "genericStateObjects.state": "No definition (Report to developer)",
     "green": "Green",
     "houseError_missing": "This floor plan no longer exists.",

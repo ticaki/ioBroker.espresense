@@ -222,7 +222,7 @@
     "frRoom": "ioBroker-ruimte",
     "genericStateObjects.customString": "Gebruikersgegevenspunt",
     "genericStateObjects.deviceDB": "Apparaatoverzicht voor beheerder",
-    "genericStateObjects.presense": "Aanwezigheid",
+    "genericStateObjects.presense": "Wordt nu ontvangen",
     "genericStateObjects.state": "Geen definitie (rapporteer aan ontwikkelaar)",
     "green": "Groen",
     "houseError_missing": "Deze plattegrond bestaat niet meer.",

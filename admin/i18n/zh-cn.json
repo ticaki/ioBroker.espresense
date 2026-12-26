@@ -222,7 +222,7 @@
     "frRoom": "ioBroker 房间",
     "genericStateObjects.customString": "用户数据点",
     "genericStateObjects.deviceDB": "管理员设备概览",
-    "genericStateObjects.presense": "在场",
+    "genericStateObjects.presense": "当前已接收到信号",
     "genericStateObjects.state": "无定义（向开发人员报告）",
     "green": "绿色",
     "houseError_missing": "该平面图已不存在。",
