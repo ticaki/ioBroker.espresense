@@ -695,7 +695,8 @@ tests.integration(path.join(__dirname, '..'), {
                     this.timeout(150000);
                     const position = async () => JSON.parse((await ctx.state('devices.phone_tim.position')) ?? '[]');
                     await ctx.until(async () => !(await ctx.send('houseGet')).error, 'ready');
-                    await ctx.until(async () => (await ctx.ids('rooms.wohnen.')).some(id => id.endsWith('roomEnum')), 'nodes');
+                    // positions of unknown receivers are ignored, objects may be left from the test before
+                    await ctx.until(async () => (await ctx.send('learnGet')).setup?.online === NODES.length, 'nodes');
                     await sleep(2000);
                     const source = { instance: 'home3d.0', project: 'default', plan: 'main', floor: 'eg' };
                     expect(await ctx.send('houseSelect', source)).to.not.have.property('error');
@@ -709,20 +710,24 @@ tests.integration(path.join(__dirname, '..'), {
                     PLACES.attic = ATTIC;
                     ctx.place = 'kueche';
                     await ctx.until(async () => (await ctx.learned()) === 'kueche', 'kitchen');
-                    await ctx.until(async () => (await position()).length === 3, 'position in the kitchen');
+                    const quality = () => ctx.state('devices.phone_tim.positionQuality');
+                    await ctx.until(async () => (await quality()) >= 0, 'position in the kitchen');
                     ctx.place = 'attic';
                     await ctx.until(async () => (await ctx.learned()) === 'wohnen', 'attic');
-                    await ctx.until(async () => !(await position()).length, 'no position');
+                    // like that of a device that is gone: -100, the last position stays
+                    await ctx.until(async () => (await quality()) === -100, 'no position');
+                    const last = await position();
                     await sleep(10000);
-                    expect(await position()).to.deep.equal([]);
-                    expect(await ctx.state('devices.phone_tim.positionQuality')).to.equal(-100);
+                    expect(await quality()).to.equal(-100);
+                    expect(await position()).to.deep.equal(last);
                     expect(await ctx.learned()).to.equal('wohnen');
                     // as soon as its receiver has a place on the map there is one again
                     await ctx.harness.states.setStateAsync(`${NS}.rooms.wohnen.positionsArray`, {
                         val: JSON.stringify([4.5, 4, 1]),
                         ack: false,
                     });
-                    await ctx.until(async () => (await position()).length === 3, 'position with a place');
+                    await ctx.until(async () => (await quality()) >= 0, 'position with a place');
+                    expect(await position()).to.not.deep.equal(last);
                     ctx.place = 'kueche';
                     await ctx.until(async () => (await ctx.learned()) === 'kueche', 'back in the kitchen');
                 });

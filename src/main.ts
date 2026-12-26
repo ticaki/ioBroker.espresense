@@ -2535,8 +2535,8 @@ export class Espresense extends utils.Adapter {
                 this.log.debug(maskIrk(`Learned points ${device}: ${this.learning.explain(device, learned)}`));
             }
             if (!this.learning.hasPlace(learned)) {
-                // the room is only held: keep the last position in it for a while. Or nothing tells the place: the last
-                // one is reset like that of a device that is not received any more
+                // the room is only held: keep the last position in it for a while. Or nothing tells the place: soon
+                // positionQuality says that there is no position, as for a device that is not received any more
                 return;
             }
         }
