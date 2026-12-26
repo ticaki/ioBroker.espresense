@@ -56,20 +56,26 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 
 ## Setup
 
-1. Install the adapter and open the instance configuration.
-2. Choose the MQTT mode:
-   - **Built-in broker:** enable *Start own mqtt server*, choose a free port (1024–49151, default 1883) and set a
-     user name and password. In the web UI of every ESPresense node (section MQTT) enter the **IP address of the
-     ioBroker host**, this port, user name and password. The adapter itself connects to its broker via `127.0.0.1`.
-     The broker is a complete MQTT 3.1/3.1.1 broker, but the adapter only processes `espresense/...` topics.
-   - **External broker:** leave *Start own mqtt server* off and enter IP, port, user name and password of your
-     broker. Point the ESPresense nodes to the same broker.
-3. Save. After a few seconds the nodes appear below `espresense.0.rooms.*` and all BLE devices the nodes hear
-   appear below `espresense.0.devices.*`.
-4. Select the devices you actually want to track (see [Device selection](#device-selection)) — otherwise every
-   phone, TV and headset of your neighbourhood is created as a device.
-5. Optional: configure [coming home](#coming-home), enter the node coordinates for [positions](#position) and
-   [calibrate](#calibration) your devices.
+Install the adapter and open the instance. The first tab *Setup* leads through five steps, on a phone or a computer. You can
+stop after every step and go on later.
+
+1. **Connection:** where do the ESPresense nodes send their readings?
+   - *To this adapter:* it brings its own MQTT broker. Choose a user name and a password (port 1883 or the next free one). Enter
+     the **IP address of the ioBroker host**, this port, user name and password in the web UI of every node (section MQTT). It is
+     a complete MQTT 3.1/3.1.1 broker, but the adapter only processes `espresense/...` topics.
+   - *To my MQTT broker:* enter address, port, user name and password of your broker and point the nodes to the same one.
+
+   After saving, the receivers found are listed by name.
+2. **Devices:** tick the devices you want to track and give them a name, an icon and a colour. Without a selection every phone,
+   TV and headset of your neighbourhood is created as a device (see [Device selection](#device-selection)).
+3. **Map** (optional): without a map, a picture of the floor plan, or a plan of the adapter
+   [3D Home](#floor-plan-from-3d-home). The rooms do not need one, but with a map you also get a [position](#position).
+4. **Teach rooms:** walk around once in every room with the device, also in rooms without a receiver
+   (see [Learning rooms and positions](#learning-rooms-and-positions)). At least 3 receivers are needed.
+5. **Final test:** go into every room once more. If everything fits, the learned rooms are switched on by themselves.
+
+If the adapter should also notice who is at home, go on in the tab *Presence* (see [Coming home](#coming-home)). Use
+`devices.<id>.roomName` or `roomId` and `devices.<id>.home` in your scripts.
 
 Tip: it is good practice to enroll/name the devices you care about in ESPresense and to limit what the nodes report
 (ESPresense `include`/`exclude`/`query` settings). This reduces network traffic and load.
@@ -99,6 +105,9 @@ See [Room assignment](#room-assignment).
 
 ### Coming home
 
+The settings are in the tab *Presence*, see [Coming home](#coming-home). In `native`: `entrances`, `homeStates`, `insideSeconds`.
+The following ones are from before. They only count as long as no entrance is set up, and are only shown if they are in use:
+
 | Option | Default | Description |
 |---|---|---|
 | Entry room (`entryRoom`) | empty | Node name at the entrance (e.g. the node next to the front door) or ioBroker room (`enum.rooms.…`). Default for all devices; can be overridden per device in the device table. Empty = feature off. |
@@ -107,7 +116,7 @@ See [Room assignment](#room-assignment).
 | Door check window (`presenceDoorWindow`) | 120 s | After the door closed: time in which the device has to show up in another room to stay home. |
 | Home without entry detection after (`presenceFallback`) | 10 min | Safety net: a device seen inside without interruption this long counts as home, even if the entry node missed it. |
 
-See [Coming home](#coming-home).
+See [Entry room](#entry-room-settings-from-before).
 
 ### Node tuning
 
@@ -124,18 +133,13 @@ roughly 30 s to show up; *Balanced* or *Fast* is noticeably quicker. iPhones dec
 
 ### Device selection
 
-The *Devices* section contains a drop-down with all devices seen during the last 5 minutes, plus the buttons
-*Add device* / *Remove device*, and a table of the selected devices:
+The step *Devices* in the tab *Setup* lists all devices seen during the last 5 minutes. Tick the ones to track and give them a
+name, an icon and a colour. A device can also be recognised by its ESPresense id, e.g. `phone:tim`, `irk:...`, `iBeacon:...` or a
+MAC address.
 
-| Column | Description |
-|---|---|
-| id | ESPresense device id (read-only), e.g. `phone:tim`, `irk:...`, `iBeacon:...` or a MAC address |
-| name | Display name used for the device object |
-| entryRoom | Optional per-device entry room (node name); overrides the global entry room |
-
-Save the configuration after adding/removing devices. **As soon as at least one device is selected, only the selected
-devices are processed**, and on start the adapter removes the objects of all other devices below `devices.*`. With an
-empty table all devices are processed.
+Save after a change. **As soon as at least one device is selected, only the selected
+devices are processed**, and on start the adapter removes the objects of all other devices below `devices.*`. Without
+a selection all devices are processed. A device without a tick is offered again as soon as it is received.
 
 ## Room assignment
 
@@ -190,8 +194,50 @@ Without any assignment everything works as before.
 
 ## Coming home
 
-Plain room presence has a weakness: a phone that is detected through a window, in the garden or on the parking lot
-counts as "home". With an **entry room** the adapter tracks presence like this (issue #74):
+A phone that is not received any more has either left or only fallen silent, and one that is received may be in the garden. So the
+adapter looks at the way out. In the tab *Presence* add an **entrance** for every door that leads outside:
+
+- **Room:** from which room does it lead outside? A receiver, a learned room or a room of ioBroker, several are possible.
+- **Door sensor:** highly recommended, any state that says open or closed. Several entrances can use the same one.
+
+**Leaving:** a device counts as away when it is not received any more and
+
+- it was in the room of an entrance last (with a door sensor: around the time the door was open), or
+- the entrance has a door sensor, the device was received regularly until the door was opened and fell silent within 60 s after it
+  was closed. The room it was seen in last does not matter then: whoever leaves quickly is hardly noticed in the hallway.
+
+A device that falls silent elsewhere stays at home, however long. If it is received inside for the *time inside* (30 s, 10 to
+600 s), it has not left. In the room of the entrance twice this time counts, from the moment the door is closed.
+
+**Arriving:** the device is received after a door was opened. For an entrance without a sensor it has to be in its room.
+
+**Not at home:** in the step *Teach rooms* you can record how the device is received outside: in front of the door, on the
+driveway, in the garden. Without it a device that is still received there often counts as back inside and stays at home. It is
+only used for leaving, never for the rooms.
+
+**I am at home (optional):** if your phone already tells ioBroker whether you are at home (e.g. Apple Home), choose this state per
+device (`true` = at home). For *away* and *at home* you choose what it does: *Accept* = it decides at once, *Condition* = both
+have to say so, *Off* = ignored. By default only *away* is accepted.
+
+**Buttons:** `devices.<id>.setHome` and `devices.<id>.setAway` count at once, whatever else is reported. After `setAway` the device can
+arrive again only after it was completely gone once.
+
+The tab shows for every device whether it is at home and why.
+
+| Limits | |
+|---|---|
+| no door sensor | much less reliable: a phone that falls silent near the entrance counts as away more often |
+| the door stays open and a phone falls silent in the room of the entrance | counts as away |
+| still received outside for more than a minute, *Not at home* not recorded | often stays at home |
+
+Only devices that are **selected** or have an **ESPresense alias** (an entry below `settings.*`, e.g. an enrolled phone) take
+part. `devices.<id>.home` is the result, `presenceEvent` the last change (`arrived` or `left`). While a device is at home but not
+received, its room stays the last one. Everything survives an adapter restart.
+
+### Entry room (settings from before)
+
+Without entrances the settings from before stay in effect, the tab *Presence* offers to take them over. With an **entry room** the
+adapter tracks presence like this (issue #74):
 
 **Arriving** (device is away):
 
@@ -218,13 +264,6 @@ Only devices that are **selected in the device table** or have an **ESPresense a
 `settings.*`, e.g. an enrolled phone) take part — random BLE devices of the neighbourhood get no presence of their own.
 Devices without an entry room (neither global nor per device) keep plain room presence and get no `home` state.
 `home` survives an adapter restart.
-
-Typical setup:
-
-1. Place a node close to the front door (e.g. in the hallway) and name it e.g. `hallway`.
-2. Enter `hallway` as entry room (globally or per device).
-3. Optional: select the door contact state (e.g. `zigbee.0.xxxx.opened`) as door contact.
-4. Use `devices.<id>.home` (or `presenceEvent`) in your scripts and scenes.
 
 ## Position
 
@@ -256,27 +295,41 @@ metres off. The *pattern* of the signal strengths at all receivers, however, is 
 it at some known places, the adapter compares the current pattern with them and gets room **and** position from that, also
 for rooms without an own receiver (bathroom, dressing room).
 
-You need at least 3 receivers (nodes or NSPanels), better 4 or more. Open the *Floorplan* tab, on a phone or a computer, and
-press *Learn rooms*. You are guided through five steps:
+You need at least 3 receivers (nodes or NSPanels), better 4 or more. The recommended way are the steps *Teach rooms* and
+*Final test* in the tab *Setup*: one walk of a few minutes per room, no map needed.
 
-1. **Prepare:** choose the device, see which receivers hear it.
-2. **Set up rooms:** take over the rooms of the receivers, add others, choose the size. This gives a recommended number of
-   points: 2 for a small, 3 for a medium, 6 for a large room. Learn **all** rooms you use; a device in a room that was not
-   learned is easily assigned to a neighbouring one. **Complex rooms without line of sight may need clearly more points**:
-   L-shaped rooms, rooms divided by furniture, and places a receiver sees only from the side or through something. A panel
-   flat on the wall, for example, hears much worse at a steep angle, and switches or cabinets next to it shade further. There
-   the signals change a lot within a metre; add points especially at such places.
-3. **Record points:** choose the room, tap the place on the plan or drag the marker, start, stay there for 30 s and turn
-   around slowly once. The point is stored at once; repeat or delete it right away if needed, or skip a planned point. The
-   recording runs in the adapter: the page may go to sleep or be reloaded,
-   and you can interrupt and continue days later.
-4. **Check:** every point is left out once and compared with the others. You see which rooms are mixed up, the typical
-   position error in metres, and live where the device is seen.
-5. **Switch on.** The switch can be changed at any time, the points are kept.
+- **All rooms:** teach every room you use, also those without a receiver. A device in a room that was not learned is easily
+  assigned to a neighbouring one.
+- **Free walk:** walk slowly through the whole room, into the corners too. Now and then put the device for 15 seconds where it
+  often lies, turned a little, and step away from it. Without a map this is the only way, it tells the room.
+- **Guided walk** (with a map): walk a round that is drawn on the map and press the buttons on the way. That is how the adapter
+  also learns the position. Without the buttons it only learns the room, so start it on the phone.
+- The recording runs in the adapter: the screen may turn off and the page may be closed.
+- One walk per room is enough for all devices, only the final test is needed for each device.
+- A receiver that hangs in a room which is not on the map: choose *Not on this map*.
+
+**Final test:** the adapter checks in every room whether it finds the device, for 45 s lying and for 45 s carried around. Before
+that there are 80 s to go there and put it down. Both parts have to be right 80 % of the time. The learned rooms are switched on for the device
+once every room was tested, none is worse than with the nearest receiver and at least one is better. After another walk the tests are
+calculated again from their recorded values, you do not have to repeat them. A test is a sample at one place: two rooms whose
+receivers hang close together can pass and still be mixed up elsewhere. If more walks do not help, move a receiver or add one, or
+give both rooms the same ioBroker room.
+
+### Single points
+
+Points at known places refine what was learned, especially the position. Press *Record single points* in the tab
+*Floorplan / Calibration*, choose the room, tap the place on the plan or drag the marker, start, stay there for 30 s and turn
+around slowly once. The point is stored at once; repeat or delete it right away if needed. *Check* then leaves out every point
+once and compares it with the others.
+
+Recommended are 2 points for a small, 3 for a medium and 6 for a large room. **Complex rooms without line of sight may need
+clearly more points**: L-shaped rooms, rooms divided by furniture, and places a receiver sees only from the side or through
+something. A panel flat on the wall, for example, hears much worse at a steep angle, and switches or cabinets next to it shade
+further. There the signals change a lot within a metre.
 
 **Colours of the rooms:** with a floor plan each learned room is coloured by how well it is found again. A few seconds
-after a change the adapter leaves out every learned point once and searches its place with the rest; with *Use walks for
-recognition* it does the same with the places of the walks, leaving out those of the same walk less than 30 s away (at most
+after a change the adapter leaves out every learned point once and searches its place with the rest; with
+walks it does the same with the places of the walks, leaving out those of the same walk less than 30 s away (at most
 300 places). Green: the room was found in 85 % or more of these checks, yellow: 60 to 84 %, red: less. The name shows the
 share, the tooltip (and the room list) the number of checks and the room it is most often taken for. A warning sign at a
 learned point means that without this point its place is recognised as another room. A room with few checks changes its
@@ -317,7 +370,7 @@ How it works:
   - Off (`0`): the node reports everything it hears. The weak signals from the rooms next door help to tell rooms apart.
     With very many foreign BLE devices around (a flat in a city centre) the node and the broker have more to do.
   - Limited: less traffic, but the node says nothing in rooms where it would still hear the device weakly.
-  - The adapter switches it off once per node when learned rooms are switched on. After that the setting is yours.
+  - The adapter switches it off once per node with the first walk or when learned rooms are switched on. After that the setting is yours.
   - Learned points and walks remember the limit that applied when they were recorded. Silence below that limit does not
     count against a place, so points recorded with different settings stay comparable.
 - "Did not hear the device" is information, "was offline" is not: a receiver that fails or is added later is left out.
@@ -334,7 +387,7 @@ never less than 0.3 m. It is calibrated with your own points: every point is lef
 repeated after every change of the points. A device that fits a learned point fully gets about half a metre. Without learned
 points it remains the residual of the fit. A room without receiver only has `rooms.<id>.roomEnum`, `rooms.<id>.devices` and `rooms.<id>.occupancy`.
 `devices.<id>.room` and `devices.<id>.roomDistance` stay the nearest node by distance, as without learned points; the learned
-room is in `roomId`, `roomName` and the lists of the rooms. It can also be the entry room (enter its name). On log level *debug* every position
+room is in `roomId`, `roomName` and the lists of the rooms. It can also be the room of an [entrance](#coming-home). On log level *debug* every position
 is explained with signals, best rooms and the points used.
 
 The points are stored in the files of the instance (`learning/points.json`) and are part of the ioBroker backup. Record points
@@ -345,24 +398,22 @@ taken over automatically.
 home3d plan the height of the furniture is preset. The same place at another height is another point: the pattern of the
 signals differs. If the points behind a position know their height, it becomes the height in `position` and `positionHome3d`.
 
-**Walks:** below the points, *Prepare a walk* records every single report of all receivers while
+**Walks in detail:** a walk records every single report of all receivers while
 the device is carried through one room. During a walk the NSPanels report every 500 ms, the ESPresense nodes too if a tuning
 profile is chosen; afterwards the normal rate is back.
-- *Free walk:* move the device through the whole room, also into the corners and at different heights, and put it down where
-  it usually lies.
-- *Guided walk:* choose a learned point of the room as start. The adapter proposes a route along the walls, 45 cm away
+- *Guided walk:* choose a learned point or any place of the room as start. The adapter proposes a route along the walls, 45 cm away
   from them and from large furniture; in narrow places it comes closer. Furniture of 1 m² and more (bed, table, sofa) and
   everything higher than 1 m is walked around, over small and low pieces the arm reaches. It only knows what is drawn in
   home3d. Change the route in the plan (tap to add a waypoint, tap a line to insert one, drag to move). The route is the way
   of the device, not yours: lead it also where you only lean over, e.g. across the bed. It is stored for the room. Then: the
   device lies on the point for 10 s, follow the route and put it back for 10 s, the same in the other direction, then move freely. Keep a similar height during a
-  round (it is asked for before the start), except below sloping ceilings. Started from a PC nothing has to be tapped on the way.
+  round (it is asked for before the start), except below sloping ceilings.
 - While a walk runs, a tap into the plan marks where the device is right now.
 
-Walks are stored one file each in the files of the instance (`learning/walks/<id>.json`). With *Use walks for recognition*
-every walk is split into places of 5 s that rooms and positions are compared with, in addition to the learned points; switched
-off they change nothing. Guided rounds with a tap at the start point (or *Back at the point*) also tell the position, as do
-taps into the plan; everything else only tells the room.
+Walks take up to 30 minutes and are stored one file each in the files of the instance (`learning/walks/<id>.json`, up to 200).
+Every walk is split into places of 5 s that rooms and positions are compared with, in addition to the learned points. Above 5000 places
+the ones that differ by less than 3 dB are left out. Guided rounds with the button *Back at the point* also tell the
+position, as do taps into the plan; everything else only tells the room.
 
 **Points of one device for another:** while learning, the points of the other devices are shown as diamonds. Tap one and record
 there without moving the marker: this is a *shared point*, three of them are enough for a second device. From it the
@@ -411,7 +462,7 @@ The button *Walls and furniture* contains two trials, both **off by default**:
 
 - *Consider walls:* the loss of each wall (way through the material, slanting = more), door, window and piece of furniture is
   estimated from your points, starting from cautious values. Cupboards higher than 1.2 m come from 3D Home and can be classified
-  as nearly empty, normal, or full / metal. Step 4 "Check" compares both variants with your own points, choose the better one.
+  as nearly empty, normal, or full / metal. *Check* (button *Record single points*) compares both variants with your own points, choose the better one.
 - *Use the floor plan even without learned points:* room and position are estimated from usual values. A signal may be much
   weaker than expected (unknown obstacles), but hardly stronger, so every receiver limits the distance.
 
@@ -433,8 +484,8 @@ In a real flat single signals differed from the expected ones by up to 23 dB, th
 valid plan stays in use and the log says why. Without 3D Home everything works as before.
 
 Typical gain in a simulation with walls, noise and changing posture (4 receivers, 7 rooms, 3 of them without receiver): the right
-room in 76 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; step 4 shows the
-values of yours.
+room in 76 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; *Check* and
+the final test show the values of yours.
 
 ## Calibration
 
@@ -579,8 +630,9 @@ replaced.
 | `roomId` | string | | – | Current [ioBroker room](#rooms-of-iobroker) (`enum.rooms.…`), `not_home`, or empty if the room has none. Recommended |
 | `roomName` | string | | – | Name of the current room in the language of the system; empty if `not_home`. Recommended |
 | `roomDistance` | number | m | – | Distance to the node of the current room (updated on room change or change >= 0.2 m) |
-| `home` | boolean | | – | Coming-home presence (only with an entry room) |
-| `presenceEvent` | string | | – | Last presence event: `arrived` or `left` (only with an entry room) |
+| `home` | boolean | | – | [At home](#coming-home) (only with an entrance or entry room). Recommended for presence |
+| `setHome`, `setAway` | boolean (button) | | yes | Set the device at home or away by hand (only with an entrance) |
+| `presenceEvent` | string | | – | Last presence event: `arrived` or `left` (only with an entrance or entry room) |
 | `position` | array (JSON) | m | – | Position `[x,y,z]` (keeps the last value when the device is gone; check `positionQuality`) |
 | `positionHome3d` | string (JSON) | m | – | Position in the adapter home3d: `{"x":3.42,"y":3.9,"z":-1.85,"reference":"home3d.0/default/main"}`. Only with a fixed [floor plan from 3D Home](#floor-plan-from-3d-home). Keeps the last value when the device is gone: check `roomId` for `not_home` |
 | `positionQuality` | number | m | – | RMS residual of the position fit: 0 = perfect, larger = less reliable, `-100` = no position. With learned points: expected error in metres |
@@ -678,12 +730,15 @@ are right at 2 m but wrong farther away, adjust `absorption`. If only one node i
 Walls. [Learn the rooms](#learning-rooms-and-positions).
 
 **Devices flap between two rooms.**
-Increase *Hysteresis* and/or *Minimum time before switching rooms*, calibrate the device, and set
+[Teach the rooms](#learning-rooms-and-positions). Without that: increase *Hysteresis* and/or *Minimum time before switching rooms*, calibrate the device, and set
 `max_distance_ioBroker` for nodes that "see" through walls. More nodes (one per room) help most.
 
 **A device shows `not_home` although it is present.**
 The device advertises too rarely or a node misses it. Increase *unseenTime* (the room assignment always waits at
-least 30 s). With coming home enabled, also check the entry room name and *Away after not seen inside*.
+least 30 s). With an [entrance](#coming-home) a device that only falls silent inside stays at home.
+
+**A device stays at home although I left.**
+The tab *Presence* says why. Add a door sensor to the entrance and record *Not at home* in front of the door.
 
 **Lots of unknown devices appear.**
 These are random/rotating MAC addresses of phones, TVs, headsets, etc. Select the devices you want in the device
@@ -706,11 +761,19 @@ use `calibrate2m`, which creates the settings entry.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (ticaki) New tab *Setup*: guided from the connection over the devices and an optional map to learned rooms and a final test, on a phone or a computer. No floor plan is needed any more: without a map, with a picture or with a plan of home3d
+- (ticaki) Learning: one walk through every room is enough to recognise the rooms, also without floor plan and learned points. Walks take up to 30 minutes, start with a delay and go on if the page is closed
+- (ticaki) Learning: the final test checks in every room whether the device is found, lying and carried, and compares with the nearest receiver. The learned rooms are switched on per device by themselves once all rooms were tested and are better
+- (ticaki) Learning: a room that fitted best for most of the last minute is taken over, the device no longer stays in the room next door
+- (ticaki) New tab *Presence*: several entrances with rooms and door sensors. A device counts as away when it falls silent after being in the room of an entrance or right after a door was closed; falling silent elsewhere keeps it at home. The entry room settings stay in effect until an entrance is set up
+- (ticaki) Presence: an own state per device (e.g. from Apple Home) can decide or be a condition, new buttons `devices.<id>.setHome` and `devices.<id>.setAway`, and a walk outside tells that a device is not inside any more
+- (ticaki) Devices can have an icon and a colour, also shown at their object in ioBroker
+- (ticaki) Floorplan: a receiver can be marked as *Not on this map*
+- (ticaki) The state `presense` is now called "Currently received", as that is what it says; names changed by the user stay
 - (ticaki) Far fewer state writes: `devices.node_*.<receiver>.*` (except `presense`, `rssiHour`, `rssiHourCount`), `rssiVar`, `var` and `int` are written at most every 60 s, `position`, `positionHome3d` and `positionQuality` only after a relevant change, a change of the room or 60 s, `deviceDB` only for a new device or name and every 10 minutes
 - (ticaki) Floorplan: an ESPresense node that does not exist any more (offline, e.g. after a rename) can be removed, together with the messages the MQTT broker stores for it
 - (ticaki) Floorplan: learned rooms are coloured by how well they are found again, learned points that are taken for another room without themselves are marked
-- (ticaki) Learning: new switch *Use walks for recognition*: the recorded walks are split into many places to compare with, rooms are recognised more reliably
-- (ticaki) When learned rooms are switched on, the adapter sets `max_distance` of each ESPresense node to 0 once, so that the nodes report weak devices too; it can be limited again
+- (ticaki) With the first walk or when learned rooms are switched on, the adapter sets `max_distance` of each ESPresense node to 0 once, so that the nodes report weak devices too; it can be limited again
 - (ticaki) Learned points and walks remember below which signal level a node did not report the device (`max_distance`): silence below it no longer counts against a place
 - (ticaki) Repository checker issues fixed (fixed #241): release-script updated, dependabot also covers `src-admin`, `this.delay()` instead of own sleep, i18n files in short format
 - (ticaki) A node restart via the adapter (`rooms.<room>.restart`, `global.restart`) no longer switches the room of devices or resets their values: readings from before the restart stay valid 15 s longer
@@ -720,7 +783,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Profiles *Balanced* and *Fast* keep the proportions of the firmware values: three reports per smoothing window, the adapter calculates after every second report (3 s / 9 s / 6 s and 2 s / 6 s / 4 s)
 - (ticaki) Identity resolving keys (IRK) are no longer written to the log
 - (ticaki) Floorplan: upload a sketch (PNG, JPG, WebP, GIF, SVG) as background, with size, position, rotation and transparency; once fixed it can only be changed after a confirmation
-- (ticaki) Learn rooms and positions: guided recording of points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver
+- (ticaki) Learn rooms and positions: walks and single points in the floorplan; room and position come from the pattern of all receivers instead of the distances, also for rooms without receiver
 - (ticaki) "Calibrate 2 m" in the floorplan shows countdown, result or the reason of a failure; for NSPanels the RX offset of the panel can be set instead
 - (ticaki) Floorplan: zoom with two fingers and buttons
 - (ticaki) Floorplan: the floor plan of the adapter home3d (3D Home) can be used: rooms, number of points and good places for learning come from it; rooms without learned points are found as well
@@ -737,7 +800,7 @@ use `calibrate2m`, which creates the settings entry.
 - (ticaki) Learning: points of other devices are shown as suggestions; recorded at exactly such a place (a shared point), the other points of that device are converted with the mean difference for the new one until it recorded them itself
 - (ticaki) Learning: a learned point can have a height above the floor, preset on furniture of the floor plan; it is used for the height in `position` and `positionHome3d`
 - (ticaki) Floorplan: on a phone one finger scrolls the page, two fingers move and zoom the plan; the receiver table shows every value on small screens too, absorption, RX offset and maximum distance are explained under *Fine tuning*; the browser remembers the switches of the view; with learned rooms the lines between receivers are only shown for the receiver tapped on
-- (ticaki) Learning: walks record every single report of all receivers while a device is carried through a room, freely or guided: from a learned point along a route drawn into the plan, there and back. Positions can be tapped into the plan meanwhile. The receivers report faster during a walk. Walks are only used for rooms and positions if switched on
+- (ticaki) Learning: walks record every single report of all receivers while a device is carried through a room, freely or guided along a route drawn into the plan, there and back. Positions can be tapped into the plan meanwhile. The receivers report faster during a walk
 - (ticaki) Floor plan: all furniture of the home3d plan is drawn
 - (ticaki) Learned points: `positionQuality` is calibrated with the own points (device within it in about two of three cases), lower limit 0.3 m instead of 1 m, smaller for a device lying at a learned point
 - (ticaki) Floor plan from 3D Home: receivers and learned points follow corrected walls; the plan is only read at the start and when its file changes, no longer every 10 minutes
