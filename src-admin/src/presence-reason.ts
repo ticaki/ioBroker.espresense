@@ -42,3 +42,23 @@ export function homeReason(d: Status, outside: boolean): { key: string; n?: numb
             : [{ key: 'prStaysIn', n: Math.max(1, Math.round(d.markerLeft)) }]),
     ];
 }
+
+/**
+ * What to say after a button was pressed, as long as it matters.
+ *
+ * @param d the device
+ * @returns keys of the sentences
+ */
+export function handReason(d: Status): string[] {
+    // the state says something else than what is shown
+    const ignored = !!d.overridden && typeof d.state?.value === 'boolean' && d.state.value !== d.home;
+    if (!d.untilGone && !ignored) {
+        return [];
+    }
+    return [
+        // the state may still be ignored when the device came or left by itself since then
+        ...(d.untilGone || d.reason.startsWith('button ') ? ['prByHand'] : []),
+        ...(d.untilGone ? ['prUntilGone'] : []),
+        ...(ignored ? ['prOverridden'] : []),
+    ];
+}

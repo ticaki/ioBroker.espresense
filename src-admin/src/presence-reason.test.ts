@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { homeReason, type Status } from './presence-reason.ts';
+import { handReason, homeReason, type Status } from './presence-reason.ts';
 
 const keys = (d: Partial<Status>, outside = false): string[] =>
     homeReason({ device: 'phone', name: 'Phone', home: true, own: true, marker: 'none', ...d } as Status, outside).map(
@@ -39,5 +39,33 @@ describe('the sentence for a device that is at home', () => {
         // not received since the start of the adapter
         assert.deepEqual(keys({}), []);
         assert.deepEqual(keys({ marker: 'paused', markerLeft: 1 }), ['prSilent']);
+    });
+});
+
+describe('the sentence after a button was pressed', () => {
+    const hand = (d: Partial<Status>): string[] => handReason({ home: true, own: true, reason: '', ...d } as Status);
+    const state = (value: boolean): Status['state'] => ({ id: 'x.0.home', value });
+
+    it('set by hand against the state', () => {
+        assert.deepEqual(hand({ reason: 'button setHome', overridden: true, state: state(false) }), [
+            'prByHand',
+            'prOverridden',
+        ]);
+        assert.deepEqual(hand({ home: false, reason: 'button setAway', overridden: true, untilGone: true }), [
+            'prByHand',
+            'prUntilGone',
+        ]);
+    });
+
+    it('left by itself since then: not by hand, but the state is still ignored', () => {
+        assert.deepEqual(hand({ home: false, reason: 'not received for 33 s', overridden: true, state: state(true) }), [
+            'prOverridden',
+        ]);
+    });
+
+    it('nothing if the state agrees or there is none', () => {
+        assert.deepEqual(hand({ reason: 'button setHome', overridden: true, state: state(true) }), []);
+        assert.deepEqual(hand({ reason: 'button setHome', overridden: true }), []);
+        assert.deepEqual(hand({}), []);
     });
 });

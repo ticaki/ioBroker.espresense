@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { LookIcon } from './parts';
-import { homeReason, isSilent, NOW_S, type Status } from './presence-reason';
+import { handReason, homeReason, isSilent, NOW_S, type Status } from './presence-reason';
 import { ago, clock, type HomeInfo } from './presence-state';
 import type { PresenceModel } from './PresenceModel';
 
@@ -40,11 +40,10 @@ function heardText(m: PresenceModel, d: Status, outside: boolean): string {
 function reasons(m: PresenceModel, d: Status, outside: boolean): string[] {
     const { t } = m;
     const byState = d.state?.value === d.home && d.reason.includes(d.state.id);
-    // set by hand, and the state says something else than what is shown
-    const ignored = d.overridden && typeof d.state?.value === 'boolean' && d.state.value !== d.home;
     return [
-        (d.untilGone || ignored) &&
-            [t('prByHand'), d.untilGone && t('prUntilGone'), ignored && t('prOverridden')].filter(Boolean).join(' '),
+        handReason(d)
+            .map(key => t(key))
+            .join(' '),
         d.waiting && t(d.waiting === 'left' ? 'prWaitingLeft' : 'prWaitingArrived'),
         byState && t('prByState'),
         !d.home && !isSilent(d) && !byState && !d.untilGone && !d.waiting && d.heard !== undefined && t('prArrives'),
