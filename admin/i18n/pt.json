@@ -630,7 +630,7 @@
     "suScaleSave": "Aplicar",
     "suScaleAgain": "Alterar a escala (a imagem tem {m} m de largura)",
     "suPlaceLeft": "Faltam {n} recetores.",
-    "suPlaced": "Todos os recetores estão na planta. Para os mover, basta arrastar.",
+    "suPlaced": "Um recetor está no sítio errado? Arraste-o para o sítio certo.",
     "suPlacePaused": "Escolha em baixo o recetor seguinte e toque em «Colocar».",
     "suPlaceAgain": "Colocar de novo",
     "suReceiverHeights": "Os seus recetores",
@@ -847,5 +847,7 @@
     "suSeePosition": "No separador «Planta Baixa / Calibração» vê onde estão os seus dispositivos na planta.",
     "suToPlan": "Ver a posição",
     "suGuidedNoRounds": "guiado, sem voltas",
-    "prStillOutside": "Está lá fora, mas ainda é recebido. Assim que isso acabar, conta como fora."
+    "prStillOutside": "Está lá fora, mas ainda é recebido. Assim que isso acabar, conta como fora.",
+    "suOffMap": "Não está nesta planta",
+    "suIsOffMap": "não está nesta planta"
 }

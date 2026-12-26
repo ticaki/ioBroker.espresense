@@ -630,7 +630,7 @@
     "suScaleSave": "Zastosuj",
     "suScaleAgain": "Zmień skalę (obraz ma {m} m szerokości)",
     "suPlaceLeft": "Pozostałe odbiorniki: {n}.",
-    "suPlaced": "Wszystkie odbiorniki są na planie. Aby je przesunąć, po prostu je przeciągnij.",
+    "suPlaced": "Odbiornik jest w złym miejscu? Przeciągnij go we właściwe.",
     "suPlacePaused": "Wybierz poniżej następny odbiornik i dotknij „Umieść”.",
     "suPlaceAgain": "Umieść ponownie",
     "suReceiverHeights": "Twoje odbiorniki",
@@ -847,5 +847,7 @@
     "suSeePosition": "Gdzie na planie są twoje urządzenia, zobaczysz w zakładce „Plan piętra / kalibracja”.",
     "suToPlan": "Zobacz pozycję",
     "suGuidedNoRounds": "prowadzony, bez rund",
-    "prStillOutside": "Jest na zewnątrz, ale jest jeszcze odbierane. Gdy to ustanie, będzie uznane za nieobecne."
+    "prStillOutside": "Jest na zewnątrz, ale jest jeszcze odbierane. Gdy to ustanie, będzie uznane za nieobecne.",
+    "suOffMap": "Nie ma go na tym planie",
+    "suIsOffMap": "nie ma go na tym planie"
 }

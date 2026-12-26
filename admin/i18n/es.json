@@ -630,7 +630,7 @@
     "suScaleSave": "Aplicar",
     "suScaleAgain": "Cambiar la escala (la imagen mide {m} m de ancho)",
     "suPlaceLeft": "Quedan {n} receptores.",
-    "suPlaced": "Todos los receptores están en el plano. Para moverlos, simplemente arrástralos.",
+    "suPlaced": "¿Un receptor está mal colocado? Arrástralo al lugar correcto.",
     "suPlacePaused": "Elige abajo el siguiente receptor y toca «Colocar».",
     "suPlaceAgain": "Colocar de nuevo",
     "suReceiverHeights": "Tus receptores",
@@ -847,5 +847,7 @@
     "suSeePosition": "En la pestaña «Plano de planta / Calibración» ves dónde están tus dispositivos en el plano.",
     "suToPlan": "Ver la posición",
     "suGuidedNoRounds": "guiado, sin rondas",
-    "prStillOutside": "Está fuera, pero todavía se recibe. En cuanto deje de recibirse, cuenta como ausente."
+    "prStillOutside": "Está fuera, pero todavía se recibe. En cuanto deje de recibirse, cuenta como ausente.",
+    "suOffMap": "No está en este plano",
+    "suIsOffMap": "no está en este plano"
 }

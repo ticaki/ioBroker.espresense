@@ -630,7 +630,7 @@
     "suScaleSave": "应用",
     "suScaleAgain": "更改比例（图片宽 {m} 米）",
     "suPlaceLeft": "还剩 {n} 个接收器。",
-    "suPlaced": "所有接收器都已标在地图上。拖动即可移动。",
+    "suPlaced": "接收器位置不对？直接拖到正确的位置即可。",
     "suPlacePaused": "请在下方选择下一个接收器，然后点击“放置”。",
     "suPlaceAgain": "重新放置",
     "suReceiverHeights": "您的接收器",
@@ -847,5 +847,7 @@
     "suSeePosition": "在“平面图/校准”选项卡中可以看到您的设备在地图上的位置。",
     "suToPlan": "查看位置",
     "suGuidedNoRounds": "引导，无绕圈",
-    "prStillOutside": "在室外，但仍能接收到。一旦接收不到，就视为外出。"
+    "prStillOutside": "在室外，但仍能接收到。一旦接收不到，就视为外出。",
+    "suOffMap": "不在此地图上",
+    "suIsOffMap": "不在此地图上"
 }

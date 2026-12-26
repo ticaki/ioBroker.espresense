@@ -630,7 +630,7 @@
     "suScaleSave": "Apply",
     "suScaleAgain": "Change the scale (picture is {m} m wide)",
     "suPlaceLeft": "{n} receivers left.",
-    "suPlaced": "All receivers are on the map. Just drag them to move them.",
+    "suPlaced": "Is a receiver in the wrong place? Just drag it to the right one.",
     "suPlacePaused": "Choose the next receiver below and tap “Place”.",
     "suPlaceAgain": "Place again",
     "suReceiverHeights": "Your receivers",
@@ -847,5 +847,7 @@
     "suSeePosition": "You see where your devices are on the map on the “Floorplan / Calibration” tab.",
     "suToPlan": "See the position",
     "suGuidedNoRounds": "guided, no rounds",
-    "prStillOutside": "Is outside, but still received. As soon as that ends it counts as away."
+    "prStillOutside": "Is outside, but still received. As soon as that ends it counts as away.",
+    "suOffMap": "Not on this map",
+    "suIsOffMap": "not on this map"
 }

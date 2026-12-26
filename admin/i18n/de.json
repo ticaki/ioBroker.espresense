@@ -630,7 +630,7 @@
     "suScaleSave": "Übernehmen",
     "suScaleAgain": "Maßstab ändern (Bild ist {m} m breit)",
     "suPlaceLeft": "Noch {n} Empfänger.",
-    "suPlaced": "Alle Empfänger sind eingezeichnet. Zum Verschieben einfach ziehen.",
+    "suPlaced": "Ein Empfänger steht falsch? Zieh ihn einfach an die richtige Stelle.",
     "suPlacePaused": "Wähle unten den nächsten Empfänger und tippe auf „Platzieren“.",
     "suPlaceAgain": "Neu platzieren",
     "suReceiverHeights": "Deine Empfänger",
@@ -847,5 +847,7 @@
     "suSeePosition": "Wo deine Geräte auf der Karte sind, siehst du im Reiter „Grundriss / Kalibrierung“.",
     "suToPlan": "Position ansehen",
     "suGuidedNoRounds": "geführt, ohne Runden",
-    "prStillOutside": "Ist draußen, wird aber noch empfangen. Sobald das aufhört, gilt es als abwesend."
+    "prStillOutside": "Ist draußen, wird aber noch empfangen. Sobald das aufhört, gilt es als abwesend.",
+    "suOffMap": "Nicht auf dieser Karte",
+    "suIsOffMap": "nicht auf dieser Karte"
 }

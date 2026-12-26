@@ -630,7 +630,7 @@
     "suScaleSave": "Overnemen",
     "suScaleAgain": "Schaal wijzigen (afbeelding is {m} m breed)",
     "suPlaceLeft": "Nog {n} ontvangers.",
-    "suPlaced": "Alle ontvangers zijn ingetekend. Verplaatsen doe je door te slepen.",
+    "suPlaced": "Staat een ontvanger verkeerd? Sleep hem naar de juiste plek.",
     "suPlacePaused": "Kies hieronder de volgende ontvanger en tik op ‘Plaatsen’.",
     "suPlaceAgain": "Opnieuw plaatsen",
     "suReceiverHeights": "Je ontvangers",
@@ -847,5 +847,7 @@
     "suSeePosition": "Waar je apparaten op de plattegrond zijn, zie je op het tabblad ‘Plattegrond / Kalibratie’.",
     "suToPlan": "Positie bekijken",
     "suGuidedNoRounds": "begeleid, zonder rondes",
-    "prStillOutside": "Is buiten, maar wordt nog ontvangen. Zodra dat ophoudt, geldt het als afwezig."
+    "prStillOutside": "Is buiten, maar wordt nog ontvangen. Zodra dat ophoudt, geldt het als afwezig.",
+    "suOffMap": "Niet op deze plattegrond",
+    "suIsOffMap": "niet op deze plattegrond"
 }

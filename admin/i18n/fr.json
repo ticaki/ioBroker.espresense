@@ -630,7 +630,7 @@
     "suScaleSave": "Appliquer",
     "suScaleAgain": "Changer l’échelle (l’image fait {m} m de large)",
     "suPlaceLeft": "Encore {n} récepteurs.",
-    "suPlaced": "Tous les récepteurs sont sur le plan. Pour les déplacer, faites-les glisser.",
+    "suPlaced": "Un récepteur est mal placé ? Faites-le glisser au bon endroit.",
     "suPlacePaused": "Choisissez ci-dessous le récepteur suivant et touchez « Placer ».",
     "suPlaceAgain": "Placer à nouveau",
     "suReceiverHeights": "Vos récepteurs",
@@ -847,5 +847,7 @@
     "suSeePosition": "L’onglet « Plan d'étage / Calibrage » montre où se trouvent vos appareils sur le plan.",
     "suToPlan": "Voir la position",
     "suGuidedNoRounds": "guidé, sans tours",
-    "prStillOutside": "Est dehors, mais encore capté. Dès que cela cesse, il compte comme absent."
+    "prStillOutside": "Est dehors, mais encore capté. Dès que cela cesse, il compte comme absent.",
+    "suOffMap": "Pas sur ce plan",
+    "suIsOffMap": "pas sur ce plan"
 }

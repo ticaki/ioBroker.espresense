@@ -630,7 +630,7 @@
     "suScaleSave": "Applica",
     "suScaleAgain": "Cambia la scala (l’immagine è larga {m} m)",
     "suPlaceLeft": "Ancora {n} ricevitori.",
-    "suPlaced": "Tutti i ricevitori sono sulla pianta. Per spostarli basta trascinarli.",
+    "suPlaced": "Un ricevitore è nel posto sbagliato? Trascinalo in quello giusto.",
     "suPlacePaused": "Scegli sotto il prossimo ricevitore e tocca «Posiziona».",
     "suPlaceAgain": "Posiziona di nuovo",
     "suReceiverHeights": "I tuoi ricevitori",
@@ -847,5 +847,7 @@
     "suSeePosition": "Nella scheda «Planimetria/calibrazione» vedi dove sono i tuoi dispositivi sulla pianta.",
     "suToPlan": "Vedi la posizione",
     "suGuidedNoRounds": "guidato, senza giri",
-    "prStillOutside": "È fuori, ma viene ancora ricevuto. Appena smette, vale come fuori casa."
+    "prStillOutside": "È fuori, ma viene ancora ricevuto. Appena smette, vale come fuori casa.",
+    "suOffMap": "Non è su questa pianta",
+    "suIsOffMap": "non è su questa pianta"
 }

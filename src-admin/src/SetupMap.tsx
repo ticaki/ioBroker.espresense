@@ -79,7 +79,7 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
             m.scaleReceivers(factor);
         }
     };
-    const hint = useInView(marks.length);
+    const hints = way === 'width' ? ['suScaleWidthHint'] : ['suScaleFirst', 'suScaleSecond', 'suScaleLength'];
     return (
         <>
             <ToggleButtonGroup
@@ -107,51 +107,30 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
                     {t('suScaleWidth')}
                 </ToggleButton>
             </ToggleButtonGroup>
-            <Typography
-                ref={hint}
-                sx={{ mb: 1 }}
-                data-testid="setup-scale-hint"
+            {/* the place for the longest text: the plan must not move away under the finger, nor what to do out of sight */}
+            <Box
+                sx={{
+                    display: 'grid',
+                    position: 'sticky',
+                    top: 0,
+                    zIndex: 1,
+                    bgcolor: 'background.paper',
+                    py: 0.5,
+                    mb: 0.5,
+                }}
             >
-                {way === 'width'
-                    ? t('suScaleWidthHint')
-                    : t(marks.length === 0 ? 'suScaleFirst' : marks.length === 1 ? 'suScaleSecond' : 'suScaleLength')}
-            </Typography>
-            <Box sx={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 1 }}>
-                {(way === 'width' || marks.length === 2) && (
-                    <>
-                        <TextField
-                            size="small"
-                            label={t(way === 'width' ? 'suImageWidth' : 'suDistance')}
-                            value={length}
-                            error={!!length && wanted === undefined}
-                            onChange={e => setLength(e.target.value)}
-                            slotProps={{
-                                htmlInput: {
-                                    inputMode: 'decimal',
-                                    'data-testid': 'setup-scale-length',
-                                    style: { fontSize: 16 },
-                                },
-                            }}
-                            sx={{ width: 220 }}
-                        />
-                        <Button
-                            variant="contained"
-                            sx={BIG}
-                            disabled={factor === undefined || m.sketchBusy}
-                            onClick={() => void store()}
-                            data-testid="setup-scale-save"
+                {hints.map((key, i) => {
+                    const shown = way === 'width' || i === marks.length;
+                    return (
+                        <Typography
+                            key={key}
+                            sx={{ gridArea: '1 / 1', visibility: shown ? undefined : 'hidden' }}
+                            data-testid={shown ? 'setup-scale-hint' : undefined}
                         >
-                            {t('suScaleSave')}
-                        </Button>
-                    </>
-                )}
-                <Button
-                    sx={BIG}
-                    disabled={m.sketchBusy}
-                    onClick={m.cancelSketch}
-                >
-                    {t('fpSketchCancel')}
-                </Button>
+                            {t(key)}
+                        </Typography>
+                    );
+                })}
             </Box>
             {m.renderPlacing(planHeight(), {
                 locked: true,
@@ -161,6 +140,40 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
                         ? (x, y) => setMarks(marks.length === 2 ? [[x, y]] : [...marks, [x, y]])
                         : undefined,
             })}
+            <Box sx={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mt: 1.5 }}>
+                <TextField
+                    size="small"
+                    label={t(way === 'width' ? 'suImageWidth' : 'suDistance')}
+                    value={length}
+                    disabled={way === 'points' && marks.length < 2}
+                    error={!!length && wanted === undefined}
+                    onChange={e => setLength(e.target.value)}
+                    slotProps={{
+                        htmlInput: {
+                            inputMode: 'decimal',
+                            'data-testid': 'setup-scale-length',
+                            style: { fontSize: 16 },
+                        },
+                    }}
+                    sx={{ width: 220 }}
+                />
+                <Button
+                    variant="contained"
+                    sx={BIG}
+                    disabled={factor === undefined || m.sketchBusy}
+                    onClick={() => void store()}
+                    data-testid="setup-scale-save"
+                >
+                    {t('suScaleSave')}
+                </Button>
+                <Button
+                    sx={BIG}
+                    disabled={m.sketchBusy}
+                    onClick={m.cancelSketch}
+                >
+                    {t('fpSketchCancel')}
+                </Button>
+            </Box>
         </>
     );
 }
@@ -169,14 +182,20 @@ function ImageScale(props: { model: SetupModel; draft: Sketch }): React.JSX.Elem
 function PlaceReceivers(props: { model: SetupModel }): React.JSX.Element {
     const { model: m } = props;
     const { t, nodes, placingNode } = m;
-    const open = nodes.filter(n => !n.pos);
+    const off = new Set(m.facts.receivers.filter(r => r.offMap).map(r => r.id));
+    const open = nodes.filter(n => !n.pos && !off.has(n.id));
     /** the user wants to look at the plan or to move receivers */
     const [paused, setPaused] = React.useState(false);
+    /** the one that was asked for by itself */
+    const asked = React.useRef<string | undefined>(undefined);
+    const wrong = !!placingNode && placingNode === asked.current && !open.some(n => n.id === placingNode);
     React.useEffect(() => {
-        if (!placingNode && open.length && !paused) {
-            m.setPlacing(open[0].id);
+        if (wrong || (!placingNode && open.length && !paused)) {
+            // it got its place meanwhile: a tap on the plan must not move it
+            asked.current = open[0]?.id;
+            m.setPlacing(asked.current);
         }
-    }, [placingNode, open.length, paused]);
+    }, [placingNode, open.length, paused, wrong]);
     React.useEffect(() => () => m.setPlacing(undefined), []);
     const hint = useInView(placingNode);
     return (
@@ -190,6 +209,23 @@ function PlaceReceivers(props: { model: SetupModel }): React.JSX.Element {
                 >
                     {t('fpPlaceHint', { name: m.receiverName(placingNode) })}{' '}
                     {open.length > 1 && t('suPlaceLeft', { n: open.length })}
+                    {open.some(n => n.id === placingNode) && (
+                        <Box>
+                            <Button
+                                color="inherit"
+                                sx={{ minHeight: 44, textTransform: 'none', px: 0, fontWeight: 700 }}
+                                disabled={m.busy}
+                                onClick={() =>
+                                    void m
+                                        .command('receiverOffMap', { id: placingNode, off: true })
+                                        .then(ok => ok && m.setPlacing(undefined))
+                                }
+                                data-testid="setup-off-map"
+                            >
+                                {t('suOffMap')}
+                            </Button>
+                        </Box>
+                    )}
                 </Alert>
             ) : (
                 <Typography
@@ -223,6 +259,15 @@ function PlaceReceivers(props: { model: SetupModel }): React.JSX.Element {
                         {n.name}
                         {m.floorName(n.floor) && n.pos ? ` (${m.floorName(n.floor)})` : ''}
                     </Typography>
+                    {!n.pos && off.has(n.id) && (
+                        <Typography
+                            variant="body2"
+                            color="text.secondary"
+                            data-testid={`setup-off-${n.id}`}
+                        >
+                            {t('suIsOffMap')}
+                        </Typography>
+                    )}
                     {n.pos && (
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                             <Typography variant="body2">{t('suHeight')}</Typography>
@@ -240,7 +285,11 @@ function PlaceReceivers(props: { model: SetupModel }): React.JSX.Element {
                         sx={{ minHeight: 44, textTransform: 'none' }}
                         onClick={() => {
                             const cancel = n.id === placingNode;
+                            asked.current = undefined;
                             setPaused(cancel);
+                            if (off.has(n.id)) {
+                                void m.command('receiverOffMap', { id: n.id, off: false });
+                            }
                             m.setPlacing(cancel ? undefined : n.id);
                         }}
                         data-testid={`setup-place-${n.id}`}
@@ -268,9 +317,18 @@ export default function SetupMap(props: { model: SetupModel; onNext: () => void 
             void m.houseChoices().then(found => setChoices(found ?? []));
         }
     }, [asking, facts.alive]);
+    /** who had no place on the old map may have one on the new one */
+    const askAgain = async (): Promise<void> => {
+        for (const { id, offMap } of facts.receivers) {
+            if (offMap) {
+                await m.command('receiverOffMap', { id, off: false });
+            }
+        }
+    };
     const takeHouse = async (choice: HouseChoice): Promise<void> => {
         if (await m.houseCommand('houseSelect', { ...choice })) {
             setChanging(false);
+            await askAgain();
             if (!placed) {
                 // nothing to fit it to: the plan says where everything is
                 await m.houseCommand('housePlace', { x: 0, y: 0, turns: 0 });
@@ -283,6 +341,7 @@ export default function SetupMap(props: { model: SetupModel; onNext: () => void 
             return;
         }
         setChanging(false);
+        await askAgain();
         await m.editSketch(file);
     };
     const without = async (): Promise<void> => {
@@ -297,6 +356,7 @@ export default function SetupMap(props: { model: SetupModel; onNext: () => void 
         if (m.sketch) {
             await m.removeSketch();
         }
+        await askAgain();
         // the question is answered with "none"
         await m.command('learnSession', { step: 'rooms', device: m.device });
         setChanging(false);
