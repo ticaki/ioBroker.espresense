@@ -34,6 +34,10 @@ export const entrancesOf = (settings: Record<string, unknown> | undefined): Entr
 export const hasEntrance = (settings: Record<string, unknown> | undefined): boolean =>
     entrancesOf(settings).some(e => e.rooms.length > 0);
 
+/** Somebody is setting up an entrance, it may not be complete yet. */
+export const entranceBegun = (settings: Record<string, unknown> | undefined): boolean =>
+    entrancesOf(settings).some(e => e.rooms.length + e.sensors.length > 0);
+
 export const homeStatesOf = (settings: Record<string, unknown> | undefined): HomeStateDraft[] =>
     list(settings?.homeStates).map(s => ({
         device: text(s.device),

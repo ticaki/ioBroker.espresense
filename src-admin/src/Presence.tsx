@@ -105,7 +105,7 @@ export default class Presence extends PlanBase {
             watch: this.watch,
             stateName: this.stateName,
             renderPicker: this.renderPicker,
-            openSetup: openTab && (() => openTab('_setup', 'rooms')),
+            openSetup: openTab && (() => openTab('_setup', { step: 'rooms', notHome: true })),
         };
     }
 

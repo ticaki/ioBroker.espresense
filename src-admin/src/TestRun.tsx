@@ -17,8 +17,14 @@ const PHASES = [
 ] as const;
 const TEST_S = PHASES.reduce((sum, p) => sum + p.seconds, 0);
 
-function TestSteps(props: { t: Translate; room: string; current?: string }): React.JSX.Element {
-    const { t, current } = props;
+function TestSteps(props: {
+    t: Translate;
+    room: string;
+    current?: string;
+    /** seconds of the current phase, as the adapter says */
+    total?: number;
+}): React.JSX.Element {
+    const { t, current, total } = props;
     return (
         <ol style={{ margin: '4px 0 12px', paddingLeft: 24, fontSize: 16 }}>
             {PHASES.map(({ phase, seconds }) => (
@@ -31,7 +37,7 @@ function TestSteps(props: { t: Translate; room: string; current?: string }): Rea
                         sx={{ py: 0.5, fontWeight: 'inherit' }}
                         color={current && phase !== current ? 'text.secondary' : undefined}
                     >
-                        {t(`suTestStep_${phase}`, { room: props.room, n: seconds })}
+                        {t(`suTestStep_${phase}`, { room: props.room, n: (phase === current && total) || seconds })}
                     </Typography>
                 </li>
             ))}
@@ -106,6 +112,7 @@ export default function TestRun(props: RunProps): React.JSX.Element {
                     t={t}
                     room={name}
                     current={testing.phase}
+                    total={testing.total}
                 />
                 {testing.phase === 'lead' && <Typography sx={{ mb: 1 }}>{t('suTestLead')}</Typography>}
                 {testing.phase !== 'carried' && (

@@ -7,7 +7,7 @@ import { NOT_HOME } from '../../src/lib/room-assignment';
 import { formatNumber, type WalkInfo } from './learn';
 import { BIG, ConfirmButton, DeviceChips, minutes } from './parts';
 import RoomSelect from './RoomSelect';
-import { openPlanRooms, type SetupRoom } from './setup-state';
+import { deviceStand, openPlanRooms, type SetupRoom } from './setup-state';
 import type { SetupModel } from './SetupModel';
 
 /** Creates the room of a receiver as soon as something happens with it. */
@@ -37,7 +37,7 @@ function WalkList(props: { model: SetupModel; walks: WalkInfo[] }): React.JSX.El
                                 m.deviceName(w.device),
                                 new Date(w.start).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }),
                                 minutes(w.seconds),
-                                w.anchored && t('flWalkGuided'),
+                                w.anchored && t(w.rounds === 0 ? 'suGuidedNoRounds' : 'flWalkGuided'),
                                 w.height !== undefined && t('flPointHeight', { m: formatNumber(w.height, lang) }),
                                 w.marks > 0 && t('flWalkMarks', { n: w.marks }),
                                 w.note,
@@ -58,15 +58,39 @@ function WalkList(props: { model: SetupModel; walks: WalkInfo[] }): React.JSX.El
     );
 }
 
+/** So long the step unfolds (ms) */
+const UNFOLD_MS = 400;
+
 /** Walks outside, only for who is at home: no room, so it stands apart and nothing is missing without it */
-function NotHome(props: { model: SetupModel; onWalk: (room: string) => void }): React.JSX.Element {
-    const { model: m } = props;
+function NotHome(props: {
+    model: SetupModel;
+    /** a link on another tab led here */
+    wanted?: boolean;
+    onWalk: (room: string) => void;
+}): React.JSX.Element {
+    const { model: m, wanted } = props;
     const { t } = m;
     const walks = m.learn?.notHome ?? [];
+    const box = React.useRef<HTMLDivElement>(null);
+    React.useEffect(() => {
+        if (!wanted) {
+            return undefined;
+        }
+        // the rooms of ioBroker above it may come later
+        const timer = setTimeout(() => {
+            void box.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }, UNFOLD_MS);
+        return () => clearTimeout(timer);
+    }, [wanted, !!m.enums]);
     return (
         <Paper
+            ref={box}
             variant="outlined"
-            sx={{ mt: 4, p: 1.5, borderStyle: 'dashed' }}
+            sx={{
+                mt: 4,
+                p: 1.5,
+                ...(wanted ? { border: '2px solid', borderColor: 'primary.main' } : { borderStyle: 'dashed' }),
+            }}
             data-testid="setup-not-home"
         >
             <Typography sx={{ fontWeight: 600 }}>{t('prNotHomeTitle')}</Typography>
@@ -230,7 +254,12 @@ function RoomRow(props: {
 }
 
 /** Step 4: the rooms and a walk in each of them */
-export default function SetupRooms(props: { model: SetupModel; onWalk: (room: string) => void }): React.JSX.Element {
+export default function SetupRooms(props: {
+    model: SetupModel;
+    /** the box for outside is meant */
+    notHome?: boolean;
+    onWalk: (room: string) => void;
+}): React.JSX.Element {
     const { model: m } = props;
     const { t, facts, learn } = m;
     const [name, setName] = React.useState('');
@@ -247,6 +276,7 @@ export default function SetupRooms(props: { model: SetupModel; onWalk: (room: st
     const enums = (m.enums?.rooms ?? []).filter(r => !used.has(r.id) && !names.has(r.name.toLowerCase()));
     const next = rooms.find(r => r.missing)?.key;
     const recorded = rooms.filter(r => !r.missing).length;
+    const untested = learn ? facts.devices.filter(d => deviceStand(learn, d).stand === 'untested') : [];
     const add = async (): Promise<void> => {
         if (name.trim() && (await m.command('learnRoomSave', { name: name.trim() }))) {
             setName('');
@@ -275,6 +305,21 @@ export default function SetupRooms(props: { model: SetupModel; onWalk: (room: st
                         disabled={m.busy}
                         onChange={device => void m.command('learnSession', { device })}
                     />
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{ mt: 1 }}
+                        data-testid="setup-walks-for-all"
+                    >
+                        {[
+                            t('suWalksForAll'),
+                            recorded > 0 &&
+                                untested.length > 0 &&
+                                `${untested.map(m.deviceName).join(', ')}: ${t('suStand_untested')}.`,
+                        ]
+                            .filter(Boolean)
+                            .join(' ')}
+                    </Typography>
                 </Box>
             )}
             {large.length > 0 && (
@@ -382,6 +427,7 @@ export default function SetupRooms(props: { model: SetupModel; onWalk: (room: st
             {m.entrances && (
                 <NotHome
                     model={m}
+                    wanted={props.notHome}
                     onWalk={props.onWalk}
                 />
             )}

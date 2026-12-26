@@ -33,7 +33,7 @@ import {
     type Translate,
 } from './learn';
 import { toCanvasPoints, toRoomQuality, type LearnCanvas } from './plan-data';
-import { setupTarget, type StepId } from './setup-state';
+import { setupTarget } from './setup-state';
 import { deleteSketch, loadSketch, normalizePlacement, prepareImage, saveSketch, type Sketch } from './sketch';
 
 /** Device chosen in the settings (native.selectedDevices) */
@@ -45,14 +45,21 @@ export interface SelectedDevice {
 }
 
 /** Device heard lately, id as the receivers send it */
+/** So far around its receiver a room is shown if nothing else is known of it (m) */
+const AROUND_M = 3.5;
+
 export interface KnownDevice {
     id: string;
     name: string;
+    /** heard just now; there are no states that tell it of devices that are not chosen */
+    received?: boolean;
 }
 
 export interface PlanState extends ConfigGenericState {
     /** bumped whenever cached state values changed, to re-render */
     revision: number;
+    /** receivers and devices are read; before that some of them are known already, but not their places */
+    loaded?: boolean;
     /** connected with the MQTT broker, undefined = the adapter did not answer yet */
     connected?: boolean;
     /** devices the adapter knows, chosen or not */
@@ -339,6 +346,7 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
                 nodeNames,
                 learnedRooms,
                 deviceNames,
+                loaded: true,
                 revision: this.state.revision + 1,
                 error: sketchError,
             });
@@ -724,11 +732,12 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
      * Shows another tab of the settings, the setup with one of its steps. The tabs follow the address of the page; if
      * it does not name them there is no way to do that.
      */
-    protected get openTab(): ((tab: string, step?: StepId) => void) | undefined {
+    protected get openTab(): ((tab: string, target?: typeof setupTarget) => void) | undefined {
         const parts = window.location.hash.split('/');
         return parts.length >= 3 && parts[1] === 'config'
-            ? (tab, step) => {
-                  setupTarget.step = step;
+            ? (tab, target) => {
+                  setupTarget.step = target?.step;
+                  setupTarget.notHome = target?.notHome;
                   parts[3] = tab;
                   window.location.hash = parts.join('/');
               }
@@ -933,12 +942,17 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
             return;
         }
         try {
-            const list = await ask<{ label: string; value: string }[]>(this.socket, this.ns, 'getDevices', {
-                get: true,
-            });
+            const list = await ask<{ label: string; value: string; received?: boolean }[]>(
+                this.socket,
+                this.ns,
+                'getDevices',
+                {
+                    get: true,
+                },
+            );
             const known = (Array.isArray(list) ? list : [])
                 .filter((d, i, all) => all.findIndex(o => o.value === d.value) === i)
-                .map(d => ({ id: d.value, name: d.label || d.value }));
+                .map(d => ({ id: d.value, name: d.label || d.value, received: d.received }));
             const selected = this.selectedDevices;
             const looks = await ask<Looks>(this.socket, this.ns, 'lookGet', {
                 // colours are proposed in this order: the chosen devices get the ones that are easiest to tell apart
@@ -1020,6 +1034,17 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
             ...(canvas.anchor ? [[canvas.anchor.x, canvas.anchor.y] as [number, number]] : []),
             ...(canvas.route?.points ?? []),
         ];
+        if (points.length < 3) {
+            // nothing drawn yet: the room is around its receiver
+            const own = learn?.rooms.find(r => r.id === room)?.enumId;
+            const here = (id: string): boolean =>
+                id === room || (!!own && !!learn?.receivers.some(r => r.id === id && r.enumId === own));
+            for (const { id, pos } of this.nodes()) {
+                if (pos && here(id)) {
+                    points.push([pos[0] - AROUND_M, pos[1] - AROUND_M], [pos[0] + AROUND_M, pos[1] + AROUND_M]);
+                }
+            }
+        }
         return { key: `${room} points`, points };
     }
 

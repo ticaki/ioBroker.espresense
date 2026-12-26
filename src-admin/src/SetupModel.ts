@@ -28,6 +28,8 @@ export interface SetupModel {
     lang: string;
     facts: SetupFacts;
     learn?: LearnStatus;
+    /** receivers and their places are read */
+    loaded: boolean;
     busy: boolean;
     /** why the last command failed */
     error?: string;
@@ -39,10 +41,11 @@ export interface SetupModel {
     /** one of these settings is changed and not saved yet */
     unsaved: (...names: (SettingName | 'selectedDevices')[]) => boolean;
     save: () => void;
+    /** a free port for the built-in broker */
     suggestPort: () => Promise<number | undefined>;
-
     /** the port in the settings may be replaced by a free one, see broker-port.ts */
     mayProposePort: (typed: boolean) => boolean;
+
     /** devices in the settings, saved or not */
     selected: SelectedDevice[];
     select: (devices: SelectedDevice[]) => Promise<void>;
@@ -100,8 +103,10 @@ export interface SetupModel {
     /** plan for a walk */
     renderPlan: (canvas: LearnCanvas) => React.JSX.Element;
 
-    /** entrances are set up and saved: the adapter tells who is at home */
+    /** an entrance is set up, saved or not: it matters who is at home */
     entrances: boolean;
     /** shows the tab about who is at home, missing if the page cannot do that */
     openPresence?: () => void;
+    /** shows the tab with the position of the devices */
+    openPlan?: () => void;
 }

@@ -4,6 +4,7 @@ import { cleanId } from './geometry';
 import NumberInput from './NumberInput';
 import { BIG, minutes } from './parts';
 import {
+    entranceBegun,
     entrancesOf,
     findRoom,
     hasEntrance,
@@ -191,7 +192,7 @@ export default function PresencePage(props: { model: PresenceModel }): React.JSX
                 </Button>
             </Section>
 
-            {hasEntrance(saved) && m.outside !== undefined && (
+            {(entranceBegun(settings) || entranceBegun(saved)) && m.outside !== undefined && (
                 <Section
                     title={t('prNotHome')}
                     testId="presence-not-home"

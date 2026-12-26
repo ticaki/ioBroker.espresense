@@ -3,18 +3,75 @@ import {
     Alert,
     Box,
     Button,
+    ButtonBase,
     CircularProgress,
     FormControlLabel,
     LinearProgress,
     Switch,
     Typography,
 } from '@mui/material';
-import { BIG, DeviceChips } from './parts';
+import CheckCircle from '@mui/icons-material/CheckCircle';
+import ErrorOutlined from '@mui/icons-material/ErrorOutlined';
+import type { LearnStatus } from './learn';
+import { BIG, LookIcon } from './parts';
 import { VerdictRow } from './RoomVerdict';
 import type { SetupModel } from './SetupModel';
 import type { Run } from './SetupRun';
-import { roomFits, untested } from './setup-state';
+import { deviceStand, roomFits, untested } from './setup-state';
 import { worsePart } from './test-text';
+
+/** The devices to choose from, each with how far it is */
+function DeviceStands(props: { model: SetupModel; learn: LearnStatus }): React.JSX.Element {
+    const { model: m, learn } = props;
+    return (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1, mb: 1.5 }}>
+            {m.devices.map(d => {
+                const { stand, open, total } = deviceStand(learn, d.id);
+                const chosen = d.id === m.device;
+                return (
+                    <ButtonBase
+                        key={d.id}
+                        disabled={m.busy}
+                        aria-pressed={chosen}
+                        onClick={() => void m.command('learnSession', { device: d.id })}
+                        sx={{
+                            justifyContent: 'flex-start',
+                            textAlign: 'left',
+                            gap: 1,
+                            px: 1,
+                            py: 0.5,
+                            minHeight: 52,
+                            borderRadius: 1,
+                            border: '2px solid',
+                            borderColor: chosen ? 'primary.main' : 'divider',
+                            bgcolor: chosen ? 'action.selected' : undefined,
+                        }}
+                        data-testid={`device-chip-${d.id}`}
+                        data-stand={stand}
+                    >
+                        <LookIcon
+                            look={m.look(d.id)}
+                            size={30}
+                        />
+                        <Box sx={{ flex: 1, minWidth: 0 }}>
+                            <Typography sx={{ fontWeight: 600, lineHeight: 1.3, overflowWrap: 'anywhere' }}>
+                                {d.name}
+                            </Typography>
+                            <Typography
+                                variant="body2"
+                                color="text.secondary"
+                            >
+                                {m.t(`suStand_${stand}`, { n: open, total })}
+                            </Typography>
+                        </Box>
+                        {stand === 'good' && <CheckCircle sx={{ color: 'success.main' }} />}
+                        {stand === 'partly' && <ErrorOutlined sx={{ color: 'warning.main' }} />}
+                    </ButtonBase>
+                );
+            })}
+        </Box>
+    );
+}
 
 /** Step 5: a test in every room. The adapter switches on by itself what passed; here it can be switched off again. */
 export default function SetupTest(props: {
@@ -53,23 +110,37 @@ export default function SetupTest(props: {
         return ['warning', worse.length ? t('suStateWorse', { rooms: worse.join(', ') }) : t('suStateSame')];
     };
     const [severity, text] = state();
+    const several = facts.devices.length > 1;
+    const stand = learn && m.device ? deviceStand(learn, m.device).stand : undefined;
+    const off = stand === 'off';
+    const name = m.device ? m.deviceName(m.device) : '';
     const enable = (enabled: boolean): void => void m.command('learnDeviceEnable', { device: m.device, enabled });
     return (
         <>
-            {m.devices.length > 1 && (
-                <Box sx={{ mb: 1.5 }}>
-                    <DeviceChips
-                        devices={m.devices}
-                        value={m.device}
-                        look={m.look}
-                        disabled={m.busy}
-                        onChange={device => void m.command('learnSession', { device })}
-                    />
-                </Box>
+            {learn && m.devices.length > 1 && (
+                <DeviceStands
+                    model={m}
+                    learn={learn}
+                />
             )}
             {left > 0 && (
                 <>
-                    <Typography sx={{ mb: 1 }}>{t('suTestIntro')}</Typography>
+                    {off ? (
+                        <Typography
+                            sx={{ mb: 1 }}
+                            data-testid="setup-skipped"
+                        >
+                            {t('suSkipped', { device: name })}
+                        </Typography>
+                    ) : (
+                        <Typography sx={{ mb: 1 }}>
+                            {several &&
+                                stand === 'untested' &&
+                                !missing.length &&
+                                `${t('suOnlyTest', { device: name })} `}
+                            {t('suTestIntro')}
+                        </Typography>
+                    )}
                     <LinearProgress
                         variant="determinate"
                         value={rooms.length ? (1 - left / rooms.length) * 100 : 0}
@@ -79,7 +150,7 @@ export default function SetupTest(props: {
             )}
             {open.length > 0 && (
                 <Button
-                    variant="contained"
+                    variant={off ? 'outlined' : 'contained'}
                     sx={{ ...BIG, my: 1 }}
                     disabled={m.busy || !learn?.testable}
                     onClick={() => props.onRun({ kind: 'test', room: open[0] })}
@@ -139,10 +210,29 @@ export default function SetupTest(props: {
                         onChange={e => enable(e.target.checked)}
                     />
                 }
-                label={t('suUse', { device: m.device ? m.deviceName(m.device) : '' })}
+                label={t('suUse', { device: name })}
                 data-testid="setup-switch"
                 data-on={!!use?.on}
             />
+            {/* nobody has to be reminded of a device forever */}
+            {several && (stand === 'untested' || stand === 'open') && (
+                <Box sx={{ mt: 1 }}>
+                    <Button
+                        sx={{ minHeight: 44, textTransform: 'none', px: 0 }}
+                        disabled={m.busy}
+                        onClick={() => enable(false)}
+                        data-testid="setup-skip"
+                    >
+                        {t('suSkip', { device: name })}
+                    </Button>
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                    >
+                        {t('suSkipText')}
+                    </Typography>
+                </Box>
+            )}
         </>
     );
 }

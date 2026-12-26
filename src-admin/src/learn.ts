@@ -70,6 +70,8 @@ export interface WalkInfo {
     anchored: boolean;
     /** carrying height of a guided walk */
     height?: number;
+    /** recognised rounds of a guided walk, without any it tells nothing for the position */
+    rounds?: number;
 }
 
 /** Way of the device in the guided walks of a room, see src/lib/learning.ts */
@@ -225,7 +227,14 @@ export interface LearnStatus {
     };
     interrupted?: Place;
     recording?: Place & { remaining: number; total: number; reports: Record<string, number> };
-    receivers: { id: string; state: 'offline' | 'waiting' | 'heard' | 'silent'; rssi?: number; enumId?: string }[];
+    receivers: {
+        id: string;
+        state: 'offline' | 'waiting' | 'heard' | 'silent';
+        rssi?: number;
+        enumId?: string;
+        /** has no place on the map, said by the user */
+        offMap?: boolean;
+    }[];
     live?: LearnLive;
     planRooms?: PlanRoom[];
 }

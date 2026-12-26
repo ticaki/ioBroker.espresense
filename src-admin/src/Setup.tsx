@@ -6,7 +6,7 @@ import { cleanId, roundCm } from './geometry';
 import { ask, type DeviceUse } from './learn';
 import type { LearnCanvas } from './plan-data';
 import PlanBase from './PlanBase';
-import { hasEntrance } from './presence-state';
+import { entranceBegun } from './presence-state';
 import { setupRooms, type MapKind, type SetupFacts } from './setup-state';
 import type { SetupModel } from './SetupModel';
 import SetupSteps from './SetupSteps';
@@ -72,17 +72,25 @@ export default class Setup extends PlanBase {
     private facts(use: DeviceUse | undefined): SetupFacts {
         const { learn, connected } = this.state;
         const saved = (this.props.originalData as Record<string, unknown> | undefined)?.selectedDevices;
+        const chosen = Array.isArray(saved) && saved.length > 0;
         return {
             alive: this.props.alive,
             connected,
-            receivers: this.nodes().map(n => ({ id: n.id, name: n.name, online: n.online, placed: !!n.pos })),
+            receivers: this.nodes().map(n => ({
+                id: n.id,
+                name: n.name,
+                online: n.online,
+                placed: !!n.pos,
+                offMap: learn?.receivers.some(r => r.id === n.id && r.offMap),
+            })),
             // an installation from before the setup may go on without a choice
-            chosen: (Array.isArray(saved) && saved.length > 0) || !!learn?.walks.length || !!learn?.points.length,
+            chosen: chosen || !!learn?.walks.length || !!learn?.points.length,
             map: this.map,
             learn,
             rooms: learn ? setupRooms(learn, use, this.receiverName) : [],
             use,
             tests: learn?.tests.filter(test => test.device === use?.device) ?? [],
+            devices: chosen ? this.learnDevices.map(d => d.id) : use ? [use.device] : [],
         };
     }
 
@@ -150,6 +158,7 @@ export default class Setup extends PlanBase {
             lang: this.language,
             facts: this.facts(use),
             learn,
+            loaded: !!state.loaded,
             busy: state.learnBusy,
             error: state.error,
             clearError: () => this.setState({ error: undefined }),
@@ -164,6 +173,12 @@ export default class Setup extends PlanBase {
             },
             save: this.saveSettings,
             suggestPort: this.suggestPort,
+            mayProposePort: typed =>
+                mayProposePort(
+                    this.props.data as Record<string, unknown> | undefined,
+                    this.props.originalData as Record<string, unknown> | undefined,
+                    typed,
+                ),
             selected: this.selectedDevices,
             select: async devices => {
                 const before = this.selectedDevices.length;
@@ -172,12 +187,6 @@ export default class Setup extends PlanBase {
                     void this.loadKnown();
                 }
             },
-            mayProposePort: typed =>
-                mayProposePort(
-                    this.props.data as Record<string, unknown> | undefined,
-                    this.props.originalData as Record<string, unknown> | undefined,
-                    typed,
-                ),
             known: state.known,
             looks: state.looks,
             look: this.look,
@@ -230,8 +239,11 @@ export default class Setup extends PlanBase {
             setHeight: this.setHeight,
             renderPlacing: this.renderPlacing,
             renderPlan: canvas => this.renderLearnPlan(this.onFloor(nodes), canvas),
-            entrances: hasEntrance(this.props.originalData as Record<string, unknown> | undefined),
+            entrances: [this.props.data, this.props.originalData].some(d =>
+                entranceBegun(d as Record<string, unknown> | undefined),
+            ),
             openPresence: openTab && (() => openTab('_presence')),
+            openPlan: openTab && (() => openTab('_floorplan')),
         };
     }
 

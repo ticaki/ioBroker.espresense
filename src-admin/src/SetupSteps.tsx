@@ -4,13 +4,16 @@ import CheckCircle from '@mui/icons-material/CheckCircle';
 import ErrorOutlined from '@mui/icons-material/ErrorOutlined';
 import ExpandMore from '@mui/icons-material/ExpandMore';
 import { BIG } from './parts';
+import type { LearnStatus } from './learn';
 import {
+    deviceStand,
     enoughReceivers,
     nextStep,
     SETUP_STEPS,
     setupTarget,
     stepStates,
     untested,
+    type DeviceStand,
     type StepId,
     type StepState,
 } from './setup-state';
@@ -24,6 +27,22 @@ import SetupTest from './SetupTest';
 
 /** So long after the page was opened a missing connection is nothing that passes by itself (ms) */
 const START_MS = 10000;
+
+/** In this order the devices are named */
+const STANDS: DeviceStand[] = ['untested', 'open', 'partly', 'failed', 'good', 'off'];
+
+/** How far each device is, those with something left first */
+function standsText(m: SetupModel, learn: LearnStatus): string {
+    const names = new Map<string, string[]>();
+    const stands = m.facts.devices.map(id => ({ id, ...deviceStand(learn, id) }));
+    for (const wanted of STANDS) {
+        for (const { id, stand, open, total } of stands.filter(s => s.stand === wanted)) {
+            const text = m.t(`suStand_${stand}`, { n: open, total });
+            names.set(text, [...(names.get(text) ?? []), m.deviceName(id)]);
+        }
+    }
+    return [...names].map(([text, devices]) => `${devices.join(', ')}: ${text}`).join(' · ');
+}
 
 /** One line per step that says where it stands, also while it is folded */
 function summary(m: SetupModel, step: StepId, state: StepState): string {
@@ -44,7 +63,7 @@ function summary(m: SetupModel, step: StepId, state: StepState): string {
                 .slice(0, 5)
                 .join(', ');
         case 'map': {
-            const missing = facts.receivers.filter(r => !r.placed).length;
+            const missing = facts.receivers.filter(r => !r.placed && !r.offMap).length;
             const kind = facts.map && t(`suMap_${facts.map}`);
             return kind && facts.map !== 'none' && missing
                 ? `${kind} · ${t('suUnplaced', { n: missing })}`
@@ -52,11 +71,17 @@ function summary(m: SetupModel, step: StepId, state: StepState): string {
         }
         case 'rooms':
             return state !== 'locked' && facts.rooms.length
-                ? t('suRoomsDone', { n: facts.rooms.filter(r => !r.missing).length, total: facts.rooms.length })
+                ? t(facts.devices.length > 1 ? 'suRoomsDoneAll' : 'suRoomsDone', {
+                      n: facts.rooms.filter(r => !r.missing).length,
+                      total: facts.rooms.length,
+                  })
                 : '';
         case 'test': {
             if (state === 'locked' || !m.use) {
                 return '';
+            }
+            if (learn && facts.devices.length > 1) {
+                return standsText(m, learn);
             }
             const open = untested(m.use).length;
             const all = m.use.rooms.length;
@@ -100,8 +125,6 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
     const { t, facts, learn } = m;
     const states = stepStates(facts);
     const next = nextStep(states);
-    // the adapter needs a moment after a start: nothing is claimed until it answered
-    const loading = facts.alive && facts.connected === undefined;
     /** chosen by the user or found when the page was opened, null = all folded */
     const [open, setOpen] = React.useState<StepId | null | undefined>();
     // the page may have been opened while the adapter starts: with a known broker the connection follows in a moment
@@ -112,15 +135,21 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
         return () => clearTimeout(timer);
     }, []);
     // the receivers are read apart from the status: without them a finished step would look open
-    const ready = !!facts.connected && !!learn && (facts.receivers.length > 0 || !learn.setup.receivers);
+    const ready = !!facts.connected && !!learn && m.loaded && (facts.receivers.length > 0 || !learn.setup.receivers);
+    // the adapter needs a moment after a start: nothing is claimed until it answered and everything is read
+    const loading = facts.alive && (facts.connected === undefined || (facts.connected && !ready && !waited));
     const settled = !loading && (facts.connected ? ready : !configured || waited);
+    /** a link led to the box for outside, until another step is opened */
+    const [notHome, setNotHome] = React.useState(false);
     /** opened without a connection that may still come, and nothing was touched since */
     const waiting = React.useRef(false);
     React.useEffect(() => {
         if (settled && (open === undefined || (ready && waiting.current))) {
             waiting.current = !ready && configured;
-            const target = setupTarget.step;
+            const { step: target, notHome: outside } = setupTarget;
             setupTarget.step = undefined;
+            setupTarget.notHome = undefined;
+            setNotHome(!!outside);
             setOpen(
                 target && states[target] !== 'locked' ? target : (next ?? (states.test === 'locked' ? null : 'test')),
             );
@@ -136,6 +165,7 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
     const goTo = (step: StepId | null): void => {
         waiting.current = false;
         setOpen(step);
+        setNotHome(false);
         m.clearError();
         if (step) {
             // after the others are folded
@@ -170,6 +200,7 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
                 return (
                     <SetupRooms
                         model={m}
+                        notHome={notHome}
                         onWalk={room => setRun({ kind: 'walk', room })}
                     />
                 );
@@ -287,6 +318,23 @@ export default function SetupSteps(props: { model: SetupModel }): React.JSX.Elem
                         need: learn?.setup.needed ?? 3,
                     })}
                 </Alert>
+            )}
+            {states.rooms === 'done' && facts.map !== 'none' && facts.receivers.some(r => r.placed) && (
+                <Box
+                    sx={{ mt: 2, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1 }}
+                    data-testid="setup-position"
+                >
+                    <Typography>{t('suSeePosition')}</Typography>
+                    {m.openPlan && (
+                        <Button
+                            sx={{ minHeight: 44, textTransform: 'none', px: 0 }}
+                            onClick={m.openPlan}
+                            data-testid="setup-to-plan"
+                        >
+                            {t('suToPlan')}
+                        </Button>
+                    )}
+                </Box>
             )}
             {facts.chosen && enough && (
                 <Box
