@@ -213,8 +213,9 @@ export default function PresencePage(props: { model: PresenceModel }): React.JSX
                             {m.openSetup && (
                                 <Box>
                                     <Button
+                                        variant="outlined"
                                         color="inherit"
-                                        sx={{ minHeight: 44, textTransform: 'none', px: 0, fontWeight: 700 }}
+                                        sx={{ minHeight: 44, textTransform: 'none', mt: 1 }}
                                         onClick={m.openSetup}
                                         data-testid="presence-to-setup"
                                     >

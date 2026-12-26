@@ -212,8 +212,9 @@ function PlaceReceivers(props: { model: SetupModel }): React.JSX.Element {
                     {open.some(n => n.id === placingNode) && (
                         <Box>
                             <Button
+                                variant="outlined"
                                 color="inherit"
-                                sx={{ minHeight: 44, textTransform: 'none', px: 0, fontWeight: 700 }}
+                                sx={{ minHeight: 44, textTransform: 'none', mt: 1 }}
                                 disabled={m.busy}
                                 onClick={() =>
                                     void m
