@@ -562,14 +562,19 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
             const room = text('room');
             const roomName = text('roomName');
             const shown = roomName ?? room;
+            const quality = this.num(`devices.${id}.positionQuality`);
             return {
                 id,
                 name,
                 color: look.color,
                 icon: iconUri(look.icon, look.color),
                 named: configured.has(id) || (name !== id && cleanId(name) !== id),
-                pos: parsePosition(this.values[`${prefix}${id}.position`]),
-                quality: this.num(`devices.${id}.positionQuality`),
+                // below 0 there is no position, the state keeps the last one
+                pos:
+                    quality !== undefined && quality < 0
+                        ? undefined
+                        : parsePosition(this.values[`${prefix}${id}.position`]),
+                quality,
                 room: shown === NOT_HOME ? this.tr('prAway') : shown,
                 floor: this.floorOfDevice(text('roomId'), roomName, room),
                 distances,
