@@ -515,6 +515,7 @@
     "flRouteSuggest": "Proponi tragitto",
     "flRouteRemovePoint": "Rimuovi punto",
     "flUntrained": "Non ancora apprese: {rooms}",
+    "flThin": "Solo pochi punti, manca ancora un percorso: {rooms}",
     "flWalkDiscardConfirm": "Scartare davvero?",
     "learnError_noRoute": "Per questo punto non è ancora salvato alcun tragitto.",
     "learnError_otherDevice": "Un punto può essere registrato di nuovo solo con il dispositivo con cui è stato appreso.",

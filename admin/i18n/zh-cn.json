@@ -515,6 +515,7 @@
     "flRouteSuggest": "建议路线",
     "flRouteRemovePoint": "删除路径点",
     "flUntrained": "尚未学习：{rooms}",
+    "flThin": "目前只有少量点，还缺少走动记录：{rooms}",
     "flWalkDiscardConfirm": "确定要丢弃吗？",
     "learnError_noRoute": "该点尚未保存路线。",
     "learnError_otherDevice": "只能用学习该点时所用的设备重新记录该点。",

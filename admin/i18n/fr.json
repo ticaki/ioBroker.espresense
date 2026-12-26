@@ -515,6 +515,7 @@
     "flRouteSuggest": "Proposer un itinéraire",
     "flRouteRemovePoint": "Retirer le point de passage",
     "flUntrained": "Pas encore apprises : {rooms}",
+    "flThin": "Seulement quelques points, il manque encore un parcours : {rooms}",
     "flWalkDiscardConfirm": "Vraiment abandonner ?",
     "learnError_noRoute": "Aucun itinéraire n’est encore enregistré pour ce point.",
     "learnError_otherDevice": "Un point ne peut être réenregistré qu’avec l’appareil avec lequel il a été appris.",

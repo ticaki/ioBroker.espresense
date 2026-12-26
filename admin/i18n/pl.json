@@ -515,6 +515,7 @@
     "flRouteSuggest": "Zaproponuj trasę",
     "flRouteRemovePoint": "Usuń punkt trasy",
     "flUntrained": "Jeszcze nienauczone: {rooms}",
+    "flThin": "Dopiero kilka punktów, brakuje jeszcze obchodu: {rooms}",
     "flWalkDiscardConfirm": "Na pewno odrzucić?",
     "learnError_noRoute": "Dla tego punktu nie zapisano jeszcze trasy.",
     "learnError_otherDevice": "Punkt można nagrać ponownie tylko urządzeniem, którym został nauczony.",

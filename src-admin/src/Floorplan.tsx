@@ -40,6 +40,7 @@ import HouseBar from './HouseBar';
 import { elevationOf } from '../../src/lib/house-plan';
 import { groupMarks } from '../../src/lib/same-mark';
 import { PointHeight } from './HeightField';
+import { learnGaps } from './learn-gaps';
 import LearnWizard from './LearnWizard';
 import { rateRoom, toRoomQuality } from './plan-data';
 import PlanBase from './PlanBase';
@@ -511,13 +512,8 @@ export default class Floorplan extends PlanBase {
             })
             .sort((a, b) => a.rating.share - b.rating.share);
         const conflicts = (learn.points ?? []).filter(p => p.conflict);
-        const points = learn.points ?? [];
-        const untrained = points.length
-            ? learn.rooms
-                  .filter(r => !rooms.some(o => o.id === r.id) && !points.some(p => p.room === r.id))
-                  .map(r => this.roomName(r.id))
-            : [];
-        if (!rooms.length && !conflicts.length && !untrained.length) {
+        const gaps = learnGaps(learn, id => rooms.find(r => r.id === id)?.rating);
+        if (!rooms.length && !conflicts.length && !gaps.none.length && !gaps.thin.length) {
             return null;
         }
         return (
@@ -566,15 +562,23 @@ export default class Floorplan extends PlanBase {
                         </Link>
                     </Typography>
                 ))}
-                {untrained.length > 0 && (
-                    <Typography
-                        variant="body2"
-                        sx={{ mt: 0.5 }}
-                        data-testid="room-quality-untrained"
-                    >
-                        {t('flUntrained', { rooms: untrained.join(', ') })}
-                    </Typography>
-                )}
+                {(
+                    [
+                        ['untrained', 'flUntrained', gaps.none],
+                        ['thin', 'flThin', gaps.thin],
+                    ] as const
+                )
+                    .filter(([, , ids]) => ids.length)
+                    .map(([id, text, ids]) => (
+                        <Typography
+                            key={id}
+                            variant="body2"
+                            sx={{ mt: 0.5 }}
+                            data-testid={`room-quality-${id}`}
+                        >
+                            {t(text, { rooms: ids.map(this.roomName).join(', ') })}
+                        </Typography>
+                    ))}
             </Paper>
         );
     }

@@ -515,6 +515,7 @@
     "flRouteSuggest": "Route voorstellen",
     "flRouteRemovePoint": "Routepunt verwijderen",
     "flUntrained": "Nog niet ingeleerd: {rooms}",
+    "flThin": "Nog maar enkele punten, een rondgang ontbreekt nog: {rooms}",
     "flWalkDiscardConfirm": "Echt weggooien?",
     "learnError_noRoute": "Voor dit punt is nog geen route opgeslagen.",
     "learnError_otherDevice": "Een punt kan alleen opnieuw worden opgenomen met het apparaat waarmee het geleerd is.",

@@ -515,6 +515,7 @@
     "flRouteSuggest": "Propose route",
     "flRouteRemovePoint": "Remove waypoint",
     "flUntrained": "Not learned yet: {rooms}",
+    "flThin": "Only a few points, a walk is still missing: {rooms}",
     "flWalkDiscardConfirm": "Really discard?",
     "learnError_noRoute": "No route is stored for this point yet.",
     "learnError_otherDevice": "A point can only be recorded again with the device it was learned with.",

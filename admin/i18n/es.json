@@ -515,6 +515,7 @@
     "flRouteSuggest": "Proponer ruta",
     "flRouteRemovePoint": "Quitar punto de ruta",
     "flUntrained": "Aún sin aprender: {rooms}",
+    "flThin": "Solo unos pocos puntos, aún falta un recorrido: {rooms}",
     "flWalkDiscardConfirm": "¿Descartar de verdad?",
     "learnError_noRoute": "Todavía no hay ninguna ruta guardada para este punto.",
     "learnError_otherDevice": "Un punto solo puede grabarse de nuevo con el dispositivo con el que se aprendió.",

@@ -515,6 +515,7 @@
     "flRouteSuggest": "Запропонувати маршрут",
     "flRouteRemovePoint": "Видалити точку маршруту",
     "flUntrained": "Ще не навчені: {rooms}",
+    "flThin": "Поки лише кілька точок, ще бракує обходу: {rooms}",
     "flWalkDiscardConfirm": "Справді відкинути?",
     "learnError_noRoute": "Для цієї точки маршрут ще не збережено.",
     "learnError_otherDevice": "Точку можна записати знову лише тим пристроєм, з яким її вивчено.",
