@@ -246,7 +246,7 @@ The tab shows for every device whether it is at home and why.
 | the door stays open and a phone falls silent in the room of the entrance | counts as away |
 | a phone at home happens to fall silent within a minute after a door was closed | counts as away |
 | a phone is received less often than every 10 s (e.g. locked and at rest) | leaving is only noticed if it was seen in the room of the entrance |
-| still received outside for more than a minute, *Not at home* not recorded | often stays at home |
+| still received outside for more than a minute after the door was closed | often stays at home. *Not at home* helps if the device was noticed in the room of the entrance before, not if you left too quickly for that |
 | a room of an entrance has no receiver and was not taught | it is never recognised: teach it |
 
 Only devices that are **selected** or have an **ESPresense alias** (an entry below `settings.*`, e.g. an enrolled phone) take
