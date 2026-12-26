@@ -324,7 +324,7 @@ How it works:
 - Other devices and postures are louder or quieter. A common offset of up to ±10 dB over all receivers is compensated.
 - Between the points of a room the position is interpolated, then smoothed like before. It always lies in the recognised room.
 - *Hysteresis* and *Minimum time before switching rooms* apply in the same sense: another room has to fit better by this
-  percentage for this time, or at least slightly better for a minute.
+  percentage for this time, or at least slightly better for most of a minute.
 - The worse the points fit, the more the calculation from the distances counts for the position. If nothing fits any more or
   fewer than 3 receivers are left, the room by distance is used again (after 20 or 60 s).
 - Whether a device is there at all (`not_home`) is still decided by the distances and `max_distance_ioBroker`.

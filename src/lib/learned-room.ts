@@ -31,7 +31,7 @@ export type LearnedRoomState = {
  * dwell time, at least the last value (ms). Not without interruption: in rooms that sound alike the one before fits
  * best again now and then.
  */
-const SLOW_SHARE = 0.75;
+const SLOW_SHARE = 0.85;
 const SLOW_FACTOR = 12;
 const SLOW_MIN_MS = 60_000;
 /** An evaluation says nothing about more than this time after it, in operation the next one comes after 5 s at most */

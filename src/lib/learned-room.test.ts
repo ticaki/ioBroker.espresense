@@ -75,13 +75,13 @@ describe('learned-room', () => {
 
         it('changes although the room before fits best again now and then', () => {
             change(0, 100, () => false);
-            // 80 % of the time, never for longer than 8 s
-            expect(change(101, 300, s => s % 10 < 8)).to.be.within(150, 165);
+            // 90 % of the time, never for longer than 9 s
+            expect(change(101, 300, s => s % 10 < 9)).to.be.within(150, 165);
         });
 
-        it('not below three quarters of the time', () => {
+        it('not below 85 % of the time: calm is more important than a quick change', () => {
             change(0, 100, () => false);
-            expect(change(101, 1000, s => s % 10 < 7)).to.equal(undefined);
+            expect(change(101, 1000, s => s % 10 < 8)).to.equal(undefined);
         });
 
         it('not before the room is a minute old', () => {
@@ -113,8 +113,8 @@ describe('learned-room', () => {
             change(0, 100, () => false);
             room.update('flur', FLUR, T + 101_000);
             expect(room.update('flur', FLUR, T + 161_000).room).to.equal('bad');
-            // 10 s of the first one, then the time since the second one
-            expect(change(162, 300, () => true)).to.equal(206);
+            // the first one counted for 10 s only, so it takes 51 of 60 s since the second one
+            expect(change(162, 300, () => true)).to.equal(212);
         });
 
         it('time in which nothing fits or nothing is received counts for no room', () => {
@@ -125,8 +125,8 @@ describe('learned-room', () => {
                 for (let s = 131; s <= 145; s++) {
                     expect(room.update('flur', nothing, T + s * 1000)).to.include({ room: 'bad', trust: 0 });
                 }
-                // 30 s before and 15 s after it
-                expect(change(146, 300, () => true)).to.equal(161);
+                // 45 of 60 s are not enough as long as the gap is part of them, then 51 s after it
+                expect(change(146, 300, () => true)).to.equal(197);
             }
         });
 
