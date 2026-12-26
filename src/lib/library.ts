@@ -3,6 +3,9 @@ import type { statesObjectsType } from './definition';
 // eslint-disable-next-line
 import { genericStateObjects, statesObjects } from './definition';
 import type { Espresense } from '../main';
+import { maskIrk } from './ble-identify';
+import { isRenamed, newName } from './state-names';
+import { WriteThrottle, type WriteRule } from './write-throttle';
 
 // only change this for other adapters
 export type AdapterClassDefinition = Espresense;
@@ -51,16 +54,16 @@ class CustomLog {
         return this.#prefix;
     }
     debug(log: string, log2: string = ''): void {
-        this.#adapter.log.debug(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.debug(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     info(log: string, log2: string = ''): void {
-        this.#adapter.log.info(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.info(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     warn(log: string, log2: string = ''): void {
-        this.#adapter.log.warn(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.warn(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     error(log: string, log2: string = ''): void {
-        this.#adapter.log.error(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`);
+        this.#adapter.log.error(maskIrk(log2 ? `[${log}] ${log2}` : `[${this.#prefix}] ${log}`));
     }
     setLogPrefix(text: string): void {
         this.#prefix = text;
@@ -75,6 +78,9 @@ export class Library extends BaseClass {
     defaults = {
         updateStateOnChangeOnly: true,
     };
+    /** states that are written less often than they change; the memory always has the latest value */
+    readonly throttle = new WriteThrottle();
+    writeRule: (id: string) => WriteRule | undefined = () => undefined;
     constructor(adapter: AdapterClassDefinition, _options: any = null) {
         super(adapter, 'library');
         this.stateDataBase = {};
@@ -263,6 +269,9 @@ export class Library extends BaseClass {
      * @param val Value for this data point. Channel vals (old and new) are undefined so they never will be written.
      * @param obj The object definition for this data point (ioBroker.ChannelObject | ioBroker.DeviceObject | ioBroker.StateObject)
      * @param ack set ack to false if needed - NEVER after u subscript to states)
+     * @param options see WriteThrottle.offer(), only for states with a write rule
+     * @param options.force write it in any case
+     * @param options.reset the state is reset because nothing is known any more
      * @returns void
      */
     async writedp(
@@ -270,10 +279,12 @@ export class Library extends BaseClass {
         val: ioBroker.StateValue | undefined,
         obj: ioBroker.Object | null = null,
         ack: boolean = true,
+        options: { force?: boolean; reset?: boolean } = {},
     ): Promise<void> {
         dp = this.cleandp(dp);
         let node = this.readdb(dp);
-        const del = !this.isDirAllowed(dp);
+        // a state the user switched off exists in memory only
+        const del = !this.isDirAllowed(dp) || this.writeRule(dp)?.never === true;
 
         if (node === undefined) {
             if (!obj || !obj.common || !obj.type) {
@@ -300,7 +311,10 @@ export class Library extends BaseClass {
                 obj.common.desc = await this.getTranslationObj(obj.common.desc);
             }
             if (!del) {
-                await this.adapter.extendObject(dp, obj);
+                const { name: _name, ...common } = obj.common;
+                // its name was brought up to date at the start, it may be one of the user
+                const change = isRenamed(dp) ? { ...obj, common } : obj;
+                await this.adapter.extendObject(dp, change as ioBroker.Object);
             }
         }
 
@@ -312,10 +326,30 @@ export class Library extends BaseClass {
             this.setdb(dp, node.type, val, node.stateTyp, true);
         }
 
-        if (node && (this.defaults.updateStateOnChangeOnly || node.val != val || !node.ack)) {
+        if (!node) {
+            return;
+        }
+        const rule = del || val === undefined ? undefined : this.writeRule(dp);
+        // a throttled value in memory may not be written yet, so it says nothing about what is to write
+        if (rule || this.defaults.updateStateOnChangeOnly || node.val != val || !node.ack) {
+            if (rule && !this.throttle.has(dp) && node.val === val && node.ack && !options.force) {
+                // loaded at the start: the database holds it already
+                this.throttle.seed(
+                    dp,
+                    this.convertToType(val as ioBroker.StateValue, node.stateTyp ?? typeof val),
+                    rule,
+                );
+                return;
+            }
             const typ = (obj && obj.common && obj.common.type) || node.stateTyp;
             if (typ && typ != typeof val && val !== undefined) {
                 val = this.convertToType(val, typ);
+            }
+            if (rule) {
+                const force = options.force || !node.ack;
+                if (!this.throttle.offer(dp, val as ioBroker.StateValue, Date.now(), rule, { ...options, force })) {
+                    return;
+                }
             }
             if (!del) {
                 await this.adapter.setState(dp, {
@@ -325,6 +359,36 @@ export class Library extends BaseClass {
                 });
             }
         }
+    }
+
+    /**
+     * Remove the states that are not written any more, see WriteRule.never. Their values stay in memory.
+     *
+     * @returns number of removed states
+     */
+    async removeUnwritten(): Promise<number> {
+        let removed = 0;
+        for (const [id, node] of Object.entries(this.stateDataBase)) {
+            if (node?.type === 'state' && this.writeRule(id)?.never) {
+                try {
+                    await this.adapter.delObjectAsync(id);
+                    removed++;
+                } catch {
+                    // gone already
+                }
+                this.throttle.delete(id);
+            }
+        }
+        return removed;
+    }
+
+    /** Write the throttled values that were held back long enough. */
+    async writeDue(): Promise<void> {
+        const now = Date.now();
+        // all at once: a newer value written in the meantime must not be overwritten
+        await Promise.all(
+            this.throttle.due(now).map(([id, val]) => this.adapter.setState(id, { val, ts: now, ack: true })),
+        );
     }
 
     setForbiddenDirs(dirs: any[]): void {
@@ -375,6 +439,7 @@ export class Library extends BaseClass {
                 delete this.stateDataBase[dp];
             }
         }
+        this.throttle.forget(prefix);
         await this.adapter.delObjectAsync(prefix, { recursive: true });
         this.log.debug(`Delete tree: ${prefix}`);
     }
@@ -389,6 +454,7 @@ export class Library extends BaseClass {
                 continue;
             }
             delete this.stateDataBase[dp];
+            this.throttle.delete(dp);
             del.push(dp.split('.').slice(0, deep).join('.'));
         }
         del = del.filter((item, pos, arr) => {
@@ -542,12 +608,14 @@ export class Library extends BaseClass {
             return;
         }
         this.stateDataBase = {};
+        this.throttle.clear();
         const removedChannels: string[] = [];
         for (const state in states) {
             const dp = state.replace(`${this.adapter.name}.${this.adapter.instance}.`, '');
             const del = !this.isDirAllowed(dp);
             if (!del) {
                 const obj = await this.adapter.getObjectAsync(dp);
+                await this.renew(dp, obj);
                 this.setdb(
                     dp,
                     'state',
@@ -567,6 +635,31 @@ export class Library extends BaseClass {
                 await this.adapter.delObjectAsync(channel, { recursive: true });
                 this.log.debug(`Delete channel with dp:${channel}`);
             }
+        }
+    }
+
+    /**
+     * Give a state from an earlier version its new name, unless the user named it.
+     *
+     * @param dp id of the state
+     * @param obj its object, is changed
+     */
+    private async renew(dp: string, obj: ioBroker.Object | null | undefined): Promise<void> {
+        const definition = (genericStateObjects as { [id: string]: ioBroker.Object })[
+            dp.slice(dp.lastIndexOf('.') + 1)
+        ];
+        if (!obj?.common || !definition || !isRenamed(dp)) {
+            return;
+        }
+        const current = definition.common.name;
+        const name = newName(
+            dp,
+            obj.common.name,
+            typeof current === 'string' ? await this.getTranslationObj(current) : current,
+        );
+        if (name) {
+            obj.common.name = name;
+            await this.adapter.extendObject(dp, { common: { name } });
         }
     }
 
@@ -642,7 +735,7 @@ export class Library extends BaseClass {
                             }
                             value = newVal;
                         }
-                        await this.writedp(id, value);
+                        await this.writedp(id, value, null, true, { reset: true });
                     }
                 }
             }

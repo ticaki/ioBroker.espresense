@@ -1,5 +1,6 @@
 import React from 'react';
 import { TextField } from '@mui/material';
+import { formatNumber } from './learn';
 
 /** Number input that only commits on blur/Enter, so typing is not disturbed by live updates. */
 export default function NumberInput(props: {
@@ -8,9 +9,11 @@ export default function NumberInput(props: {
     width?: number;
     step?: number;
     testId?: string;
+    /** language of the page, decides between comma and point */
+    lang?: string;
 }): React.JSX.Element {
     const [draft, setDraft] = React.useState<string | null>(null);
-    const shown = draft ?? (props.value === undefined ? '' : String(props.value));
+    const shown = draft ?? (props.value === undefined ? '' : formatNumber(props.value, props.lang ?? 'en'));
     const commit = (): void => {
         if (draft === null) {
             return;

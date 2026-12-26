@@ -229,6 +229,7 @@ function clientSuite(suite, name, defineTests) {
                     MQTTServerPort: ctx.port,
                     MQTTUsername: '',
                     MQTTPassword: '',
+                    nodeTuning: '',
                     MQTTHandleInterval: 1,
                     unseenTime: 30,
                     selectedDevices: [],
@@ -283,6 +284,7 @@ tests.integration(path.join(__dirname, '..'), {
                         MQTTServerPort: port,
                         MQTTUsername: USER,
                         MQTTPassword: PASS, // encrypted by the harness (encryptedNative)
+                        nodeTuning: '',
                         MQTTHandleInterval: 1,
                         unseenTime: 30,
                         selectedDevices: [],

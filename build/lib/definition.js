@@ -21,6 +21,7 @@ __export(definition_exports, {
   Defaults: () => Defaults,
   defaultChannel: () => defaultChannel,
   genericStateObjects: () => genericStateObjects,
+  panelStateObjects: () => panelStateObjects,
   statesObjects: () => statesObjects
 });
 module.exports = __toCommonJS(definition_exports);
@@ -33,6 +34,14 @@ const defaultChannel = {
   native: {}
 };
 const genericStateObjects = {
+  panels: {
+    _id: "",
+    type: "folder",
+    common: {
+      name: "panel.folder"
+    },
+    native: {}
+  },
   default: {
     _id: "No_definition",
     type: "state",
@@ -50,6 +59,18 @@ const genericStateObjects = {
     type: "state",
     common: {
       name: "genericStateObjects.deviceDB",
+      type: "string",
+      role: "json",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  nodeRangeDone: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "Nodes whose max_distance was switched off once for learned rooms",
       type: "string",
       role: "json",
       read: true,
@@ -94,6 +115,18 @@ const genericStateObjects = {
     },
     native: {}
   },
+  positionHome3d: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.positionHome3d",
+      type: "string",
+      role: "json",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
   positionQuality: {
     _id: "",
     type: "state",
@@ -119,6 +152,40 @@ const genericStateObjects = {
       write: false
     },
     native: { noReset: true }
+  },
+  roomId: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.roomId",
+      type: "string",
+      role: "text",
+      def: "not_home",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  roomName: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.roomName",
+      type: "string",
+      role: "text",
+      def: "",
+      read: true,
+      write: false
+    },
+    native: { noReset: true }
+  },
+  areas: {
+    _id: "",
+    type: "folder",
+    common: {
+      name: "areas.folder"
+    },
+    native: {}
   },
   roomDistance: {
     _id: "",
@@ -168,6 +235,30 @@ const genericStateObjects = {
       role: "indicator",
       read: true,
       write: false
+    },
+    native: { noReset: true }
+  },
+  setHome: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.setHome",
+      type: "boolean",
+      role: "button",
+      read: false,
+      write: true
+    },
+    native: { noReset: true }
+  },
+  setAway: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "device.setAway",
+      type: "boolean",
+      role: "button",
+      read: false,
+      write: true
     },
     native: { noReset: true }
   },
@@ -1534,6 +1625,33 @@ const statesObjects = {
       },
       native: {}
     },
+    rssiHour: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.rssiHour",
+        type: "number",
+        role: "value",
+        unit: "dBm",
+        read: true,
+        write: false
+      },
+      // written once per hour
+      native: { noReset: true }
+    },
+    rssiHourCount: {
+      _id: "",
+      type: "state",
+      common: {
+        name: "devices.rssiHourCount",
+        type: "number",
+        role: "value",
+        read: true,
+        write: false
+      },
+      // written once per hour
+      native: { noReset: true }
+    },
     rssiVar: {
       _id: "",
       type: "state",
@@ -1735,11 +1853,154 @@ const Defaults = {
     native: {}
   }
 };
+const panelStateObjects = {
+  _channel: {
+    _id: "",
+    type: "device",
+    common: {
+      name: "panel.device"
+    },
+    native: {}
+  },
+  connection: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.connection",
+      type: "boolean",
+      role: "indicator.connected",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  epoch: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.epoch",
+      type: "number",
+      role: "value",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  name: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.name",
+      type: "string",
+      role: "info.name",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  room: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.room",
+      type: "string",
+      role: "text",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  ip: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "room.telemetry.ip",
+      type: "string",
+      role: "info.ip",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  firmware: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.firmware",
+      type: "string",
+      role: "info.firmware",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  online: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.online",
+      type: "boolean",
+      role: "indicator.reachable",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  scanning: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.scanning",
+      type: "boolean",
+      role: "indicator.working",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  configConfirmed: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.configConfirmed",
+      type: "boolean",
+      role: "indicator",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  scannerRequested: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.scannerRequested",
+      type: "boolean",
+      role: "indicator",
+      read: true,
+      write: false
+    },
+    native: {}
+  },
+  lost: {
+    _id: "",
+    type: "state",
+    common: {
+      name: "panel.lost",
+      type: "number",
+      role: "value",
+      read: true,
+      write: false
+    },
+    native: {}
+  }
+};
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   Defaults,
   defaultChannel,
   genericStateObjects,
+  panelStateObjects,
   statesObjects
 });
 //# sourceMappingURL=definition.js.map

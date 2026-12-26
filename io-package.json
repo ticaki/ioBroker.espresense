@@ -161,10 +161,14 @@
     "declareUsedResources": true
   },
   "protectedNative": [
-    "MQTTPassword"
+    "MQTTPassword",
+    "panelsPassword",
+    "panelsIrks"
   ],
   "encryptedNative": [
-    "MQTTPassword"
+    "MQTTPassword",
+    "panelsPassword",
+    "panelsIrks"
   ],
   "native": {
     "MQTTServerIp": "",
@@ -175,6 +179,9 @@
     "unseenTime": 20,
     "selectedDevices": [],
     "MQTTHandleInterval": 10,
+    "stateDetails": "slow",
+    "stateFullRate": false,
+    "statePositionLive": true,
     "retainGlobal": false,
     "roomHysteresis": 20,
     "roomMinDwell": 5,
@@ -183,10 +190,30 @@
     "presenceLeaveTimeout": 15,
     "presenceDoorWindow": 120,
     "presenceFallback": 10,
-    "nodeTuning": "",
+    "entrances": [],
+    "homeStates": [],
+    "insideSeconds": 30,
+    "nodeTuning": "balanced",
     "nodeSkipMs": 3000,
     "nodeRssiWindowMs": 8000,
-    "nodeSkipDistance": 0.5
+    "nodeSkipDistance": 0.5,
+    "panelsEnabled": false,
+    "panelsSource": "",
+    "panelsIp": "",
+    "panelsPort": 8883,
+    "panelsUsername": "",
+    "panelsPassword": "",
+    "panelsTls": true,
+    "panelsVerifyTls": true,
+    "panelsScanner": false,
+    "panelsBeacon": 30,
+    "panels": [],
+    "panelsKnownMacs": "",
+    "panelsIrks": "",
+    "panelsRefRssi": -65,
+    "panelsRssiWindowMs": 15000,
+    "panelsSkipMs": 5000,
+    "panelsSkipDistance": 0.5
   },
   "objects": [],
   "instanceObjects": [

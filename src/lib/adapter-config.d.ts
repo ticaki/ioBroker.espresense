@@ -11,6 +11,9 @@ declare global {
             MQTTUseServer: boolean;
             unseenTime: number;
             MQTTHandleInterval: number;
+            stateDetails: 'off' | 'slow' | 'live';
+            stateFullRate: boolean;
+            statePositionLive: boolean;
             selectedDevices: { name: string; id: string; entryRoom?: string }[];
             retainGlobal: boolean;
             roomHysteresis: number;
@@ -20,10 +23,35 @@ declare global {
             presenceLeaveTimeout: number;
             presenceDoorWindow: number;
             presenceFallback: number;
+            entrances: { name: string; rooms: string[]; sensors: string[]; invert?: boolean }[];
+            insideSeconds: number;
+            homeStates: {
+                device: string;
+                state: string;
+                away: 'take' | 'require' | 'off';
+                present: 'take' | 'require' | 'off';
+            }[];
             nodeTuning: '' | 'default' | 'balanced' | 'fast' | 'custom';
             nodeSkipMs: number;
             nodeRssiWindowMs: number;
             nodeSkipDistance: number;
+            panelsEnabled: boolean;
+            panelsIp: string;
+            panelsPort: number;
+            panelsUsername: string;
+            panelsPassword: string;
+            panelsTls: boolean;
+            panelsVerifyTls: boolean;
+            panelsSource: string;
+            panelsScanner: boolean;
+            panelsBeacon: number;
+            panels: { mac: string; name: string }[];
+            panelsKnownMacs: string;
+            panelsIrks: string;
+            panelsRefRssi: number;
+            panelsRssiWindowMs: number;
+            panelsSkipMs: number;
+            panelsSkipDistance: number;
         }
     }
 }

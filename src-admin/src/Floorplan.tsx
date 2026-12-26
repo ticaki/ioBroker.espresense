@@ -1,13 +1,19 @@
-import type React from 'react';
-import { ConfigGeneric, type ConfigGenericProps, type ConfigGenericState } from '@iobroker/json-config';
+import React from 'react';
 import {
     Alert,
     Box,
     Button,
     Chip,
+    Dialog,
+    DialogActions,
+    DialogContent,
+    DialogTitle,
     FormControlLabel,
-    Grid,
+    IconButton,
+    Link,
+    MenuItem,
     Paper,
+    Select,
     Switch,
     Table,
     TableBody,
@@ -17,42 +23,30 @@ import {
     Tooltip,
     Typography,
 } from '@mui/material';
+import DeleteOutlined from '@mui/icons-material/DeleteOutlined';
+import CalibrateDialog from './CalibrateDialog';
 import FloorplanCanvas, { NODE_PALETTE, type CanvasDevice, type CanvasNode } from './FloorplanCanvas';
+import { cleanId, deviationColor, distance3, formatLevels, linkLevel, mean, roundCm, type Vec3 } from './geometry';
 import {
-    cleanId,
-    deviationColor,
-    distance3,
-    formatPosition,
-    mean,
-    parsePosition,
-    roundCm,
-    type Vec3,
-} from './geometry';
+    ask,
+    formatNumber,
+    learnDevice,
+    learnedUsed,
+    type CalibrationInfo,
+    type LearnCheck,
+    type LearnStatus,
+} from './learn';
+import HouseBar from './HouseBar';
+import { elevationOf } from '../../src/lib/house-plan';
+import { groupMarks } from '../../src/lib/same-mark';
+import { PointHeight } from './HeightField';
+import LearnWizard from './LearnWizard';
+import { rateRoom, toRoomQuality } from './plan-data';
+import PlanBase from './PlanBase';
+import { qualityColor } from './PlanLegend';
 import NumberInput from './NumberInput';
+import RoomSelect from './RoomSelect';
 import SketchBar from './SketchBar';
-import { deleteSketch, loadSketch, normalizePlacement, prepareImage, saveSketch, type Sketch } from './sketch';
-
-interface FloorplanState extends ConfigGenericState {
-    /** bumped whenever cached state values changed, to re-render */
-    revision: number;
-    nodeNames: Record<string, string>;
-    deviceNames: Record<string, string>;
-    selectedNode?: string;
-    selectedDevice?: string;
-    placingNode?: string;
-    showAllDevices: boolean;
-    showPairs: boolean;
-    error?: string;
-    /** stored background sketch, always fixed */
-    sketch?: Sketch;
-    /** copy being edited, only stored by "fix" */
-    sketchDraft?: Sketch;
-    sketchVisible: boolean;
-    sketchBusy: boolean;
-}
-
-const NODE_STATES = ['positionsArray', 'status', 'absorption', 'rx_offset_rssi'];
-const DEVICE_STATES = ['position', 'positionQuality', 'room'];
 
 /** Small colour square, same colour as the node marker / distance circle in the floorplan. */
 function NodeSwatch(props: { index: number }): React.JSX.Element {
@@ -72,351 +66,580 @@ function NodeSwatch(props: { index: number }): React.JSX.Element {
     );
 }
 
-/** Middle of the range, a default for an empty plan. */
-function center(values: number[]): number {
-    return values.length ? (Math.min(...values) + Math.max(...values)) / 2 : 2.5;
-}
+export default class Floorplan extends PlanBase {
+    private readonly planRef = React.createRef<HTMLDivElement>();
 
-export default class Floorplan extends ConfigGeneric<ConfigGenericProps, FloorplanState> {
-    private values: Record<string, ioBroker.StateValue> = {};
-    private flushTimer: ReturnType<typeof setTimeout> | null = null;
-    private subscribed: string[] = [];
-    private deviceSubscription: string[] = [];
-    private mounted = false;
-
-    constructor(props: ConfigGenericProps) {
-        super(props);
-        this.state = {
-            ...this.state,
-            revision: 0,
-            nodeNames: {},
-            deviceNames: {},
-            showAllDevices: false,
-            showPairs: true,
-            sketchVisible: true,
-            sketchBusy: false,
-        };
-    }
-
-    private get ns(): string {
-        return `${this.props.oContext.adapterName}.${this.props.oContext.instance}`;
-    }
-
-    private get socket(): ConfigGenericProps['oContext']['socket'] {
-        return this.props.oContext.socket;
+    protected pollMore(): void {
+        if (this.state.calibrate || this.state.calibrations.some(c => c.status === 'running')) {
+            void this.pollCalibrations();
+        }
     }
 
     async componentDidMount(): Promise<void> {
-        await super.componentDidMount();
-        this.mounted = true;
-        await this.load();
+        const mounted = super.componentDidMount();
+        void this.pollCalibrations(true);
+        await mounted;
     }
 
-    componentWillUnmount(): void {
-        this.mounted = false;
-        this.unsubscribe();
-        if (this.flushTimer) {
-            clearTimeout(this.flushTimer);
-            this.flushTimer = null;
-        }
-        super.componentWillUnmount();
+    /** Lines between all receivers: they help to calibrate distances, with learned points they only cover the plan. */
+    private get pairsShown(): boolean {
+        const { showPairs, learn } = this.state;
+        return showPairs ?? (!!learn && !learnedUsed(learn));
     }
 
-    private unsubscribe(): void {
-        if (this.subscribed.length) {
-            this.socket.unsubscribeState(this.subscribed, this.onStateChange);
-            this.subscribed = [];
-        }
-        if (this.deviceSubscription.length) {
-            this.socket.unsubscribeState(this.deviceSubscription, this.onStateChange);
-            this.deviceSubscription = [];
-        }
-    }
-
-    private nameOf(obj: ioBroker.Object | undefined, fallback: string): string {
-        const name = obj?.common?.name;
-        if (!name) {
-            return fallback;
-        }
-        if (typeof name === 'string') {
-            return name;
-        }
-        // translated object: pick the language directly, getText would try to translate the name again
-        const lang = this.props.oContext.systemConfig?.language ?? 'en';
-        return name[lang] ?? name.en ?? Object.values(name)[0] ?? fallback;
-    }
-
-    private async load(): Promise<void> {
-        const ns = this.ns;
-        // before the nodes, so that the first "show all" knows the sketch; a broken sketch must not hide the plan
-        let sketchError: string | undefined;
-        try {
-            const sketch = await loadSketch(this.socket, ns);
-            if (this.mounted) {
-                this.setState({ sketch });
-            }
-        } catch (e) {
-            sketchError = `${this.getText('fpSketch')}: ${String(e)}`;
-        }
-        try {
-            const [roomObjs, deviceObjs] = await Promise.all([
-                this.socket.getObjectViewSystem('device', `${ns}.rooms.`, `${ns}.rooms.\u9999`),
-                this.socket.getObjectViewSystem('device', `${ns}.devices.`, `${ns}.devices.\u9999`),
-            ]);
-            const nodeNames: Record<string, string> = {};
-            for (const [id, obj] of Object.entries(roomObjs)) {
-                const node = id.slice(`${ns}.rooms.`.length);
-                if (!node.includes('.')) {
-                    nodeNames[node] = this.nameOf(obj, node);
-                }
-            }
-            const deviceNames: Record<string, string> = {};
-            for (const [id, obj] of Object.entries(deviceObjs)) {
-                const dev = id.slice(`${ns}.devices.`.length);
-                if (!dev.includes('.') && !dev.startsWith('node_')) {
-                    deviceNames[dev] = this.nameOf(obj, dev);
-                }
-            }
-            this.unsubscribe();
-            const patterns = [
-                ...NODE_STATES.map(s => `${ns}.rooms.*.${s}`),
-                ...DEVICE_STATES.map(s => `${ns}.devices.*.${s}`),
-                `${ns}.devices.node_*.distance`,
-            ];
-            const states = await this.socket.getStates(patterns);
-            this.values = {};
-            for (const [id, st] of Object.entries(states)) {
-                if (st) {
-                    this.values[id] = st.val;
-                }
-            }
-            if (!this.mounted) {
-                return;
-            }
-            this.subscribed = patterns;
-            await this.socket.subscribeState(patterns, this.onStateChange);
-            this.setState({ nodeNames, deviceNames, revision: this.state.revision + 1, error: sketchError });
-            if (this.state.selectedDevice) {
-                await this.selectDevice(this.state.selectedDevice);
-            }
-        } catch (e) {
-            this.setState({ error: String(e) });
-        }
-    }
-
-    private onStateChange = (id: string, state: ioBroker.State | null | undefined): void => {
-        this.values[id] = state ? state.val : null;
-        // batch updates: devices may report many times per second
-        this.flushTimer ??= setTimeout(() => {
-            this.flushTimer = null;
-            if (this.mounted) {
-                this.setState({ revision: this.state.revision + 1 });
-            }
-        }, 300);
+    /**
+     * Measured node-to-node distance: node b sees node a as device node:a (and vice versa); averaged.
+     * A panel as sender does not count: its packet only carries a placeholder as level at 1 m.
+     */
+    private measuredBetween = (a: string, b: string): number | undefined => {
+        const sent = (from: string, to: string): number | undefined =>
+            this.state.panelRooms.includes(from) ? undefined : this.num(`devices.node_${from}.${to}.distance`);
+        return mean([sent(a, b), sent(b, a)]);
     };
 
-    private async selectDevice(dev: string | undefined): Promise<void> {
-        if (this.deviceSubscription.length) {
-            this.socket.unsubscribeState(this.deviceSubscription, this.onStateChange);
-            this.deviceSubscription = [];
+    /** Signal level with which receiver "to" hears receiver "from". */
+    private levelBetween = (from: string, to: string): number | undefined =>
+        linkLevel(this.num(`devices.node_${from}.${to}.rssiHour`), this.num(`devices.node_${from}.${to}.rawRssi`));
+
+    private learnCheck = async (): Promise<LearnCheck | undefined> => {
+        try {
+            return (await ask<{ check: LearnCheck }>(this.socket, this.ns, 'learnCheck', { get: true })).check;
+        } catch (e) {
+            this.setState({ error: this.getText((e as Error).message) });
+            return undefined;
         }
-        this.setState({ selectedDevice: dev });
-        if (!dev) {
+    };
+
+    private async pollCalibrations(first = false): Promise<void> {
+        if (!this.props.alive) {
             return;
         }
-        const patterns = [`${this.ns}.devices.${dev}.*.distanceConverted`, `${this.ns}.devices.${dev}.*.rssi`];
         try {
-            const states = await this.socket.getStates(patterns);
-            for (const [id, st] of Object.entries(states)) {
-                this.values[id] = st ? st.val : null;
+            const answer = await ask<{ calibrations: CalibrationInfo[]; panels: string[] }>(
+                this.socket,
+                this.ns,
+                'calibrateGet',
+                { first },
+            );
+            if (this.mounted) {
+                this.setState({ calibrations: answer.calibrations, panelRooms: answer.panels });
             }
-            this.deviceSubscription = patterns;
-            await this.socket.subscribeState(patterns, this.onStateChange);
-            this.setState({ revision: this.state.revision + 1 });
-        } catch (e) {
-            this.setState({ error: String(e) });
+        } catch {
+            // shown as soon as the adapter answers
         }
     }
 
-    private num(id: string): number | undefined {
-        const v = this.values[`${this.ns}.${id}`];
-        const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN;
-        return Number.isFinite(n) ? n : undefined;
-    }
-
-    private async write(id: string, val: ioBroker.StateValue): Promise<void> {
-        const full = `${this.ns}.${id}`;
-        try {
-            await this.socket.setState(full, { val, ack: false });
-            this.values[full] = val;
-            this.setState({ revision: this.state.revision + 1 });
-        } catch (e) {
-            this.setState({ error: `${full}: ${String(e)}` });
+    private async startCalibration(target: 'device' | 'offset'): Promise<void> {
+        const { calibrate } = this.state;
+        if (!calibrate) {
+            return;
         }
-    }
-
-    private editSketch = async (file: File): Promise<void> => {
-        this.setState({ sketchBusy: true });
+        const { device, room } = calibrate;
+        let error: string | undefined;
         try {
-            const image = await prepareImage(file);
-            const old = this.state.sketchDraft;
-            const nodes = this.nodes().filter(n => n.pos);
-            this.setState({
-                error: undefined,
-                sketchDraft: {
-                    // another image for the same place keeps the placement
-                    ...(old ?? {
-                        x: center(nodes.map(n => n.pos![0])),
-                        y: center(nodes.map(n => n.pos![1])),
-                        width: 10,
-                        rotation: 0,
-                        opacity: 0.5,
-                    }),
-                    ...image,
-                    file: undefined,
-                },
+            const answer = await ask<{ calibrations: CalibrationInfo[] }>(this.socket, this.ns, 'calibrateStart', {
+                device,
+                room,
+                target,
             });
+            this.setState({ calibrations: answer.calibrations });
         } catch (e) {
-            this.setState({ error: `${this.getText('fpSketchInvalid')} (${String(e)})` });
+            error = (e as Error).message;
+            error = error.startsWith('learnError') ? error : `calError_${error}`;
         }
-        this.setState({ sketchBusy: false });
-    };
+        this.setState({ calibrate: { device, room, error } });
+    }
 
-    private changeSketch = (change: Partial<Sketch>): void => {
-        this.setState(state =>
-            state.sketchDraft
-                ? {
-                      sketchDraft: {
-                          ...state.sketchDraft,
-                          ...normalizePlacement({ ...state.sketchDraft, ...change }),
-                      },
-                  }
-                : null,
-        );
-    };
-
-    private fixSketch = async (): Promise<void> => {
-        const { sketch, sketchDraft } = this.state;
-        if (!sketchDraft) {
+    private removeReceiver = async (id: string): Promise<void> => {
+        this.setState({ removeNode: undefined });
+        try {
+            await ask(this.socket, this.ns, 'receiverRemove', { id });
+            if (this.mounted) {
+                this.setState({
+                    error: undefined,
+                    selectedNode: this.state.selectedNode === id ? undefined : this.state.selectedNode,
+                    placingNode: this.state.placingNode === id ? undefined : this.state.placingNode,
+                });
+            }
+        } catch (e) {
+            if (this.mounted) {
+                this.setState({ error: this.getText((e as Error).message) });
+            }
             return;
         }
-        this.setState({ sketchBusy: true });
-        try {
-            const saved = await saveSketch(this.socket, this.ns, sketchDraft, sketch?.file);
-            this.setState({ sketch: saved, sketchDraft: undefined, sketchVisible: true, error: undefined });
-        } catch (e) {
-            this.setState({ error: `${this.getText('fpSketch')}: ${String(e)}` });
-        }
-        this.setState({ sketchBusy: false });
+        // it may stay as a learned room without receiver
+        await this.load();
+        await this.pollLearn();
     };
 
-    private removeSketch = async (): Promise<void> => {
-        this.setState({ sketchBusy: true });
-        try {
-            await deleteSketch(this.socket, this.ns, this.state.sketch?.file);
-            this.setState({ sketch: undefined, sketchDraft: undefined, error: undefined });
-        } catch (e) {
-            this.setState({ error: `${this.getText('fpSketch')}: ${String(e)}` });
+    private renderRemoveDialog(): React.JSX.Element | null {
+        const id = this.state.removeNode;
+        if (!id) {
+            return null;
         }
-        this.setState({ sketchBusy: false });
-    };
-
-    private writePosition(node: string, pos: Vec3): void {
-        void this.write(`rooms.${node}.positionsArray`, formatPosition(pos));
-    }
-
-    /** node ids: from objects and from states (a node may exist before its object is reloaded) */
-    private nodeIds(): string[] {
-        const ids = new Set(Object.keys(this.state.nodeNames));
-        const prefix = `${this.ns}.rooms.`;
-        for (const id of Object.keys(this.values)) {
-            if (id.startsWith(prefix)) {
-                ids.add(id.slice(prefix.length).split('.')[0]);
-            }
-        }
-        return [...ids].sort();
-    }
-
-    private nodes(): (CanvasNode & { absorption?: number; rxOffset?: number })[] {
-        return this.nodeIds().map(id => ({
-            id,
-            name: this.state.nodeNames[id] ?? id,
-            pos: parsePosition(this.values[`${this.ns}.rooms.${id}.positionsArray`]),
-            online: this.values[`${this.ns}.rooms.${id}.status`] === 'online',
-            absorption: this.num(`rooms.${id}.absorption`),
-            rxOffset: this.num(`rooms.${id}.rx_offset_rssi`),
-        }));
-    }
-
-    private devices(nodeIds: string[]): (CanvasDevice & { named: boolean })[] {
-        const prefix = `${this.ns}.devices.`;
-        const ids = new Set(Object.keys(this.state.deviceNames));
-        for (const id of Object.keys(this.values)) {
-            if (id.startsWith(prefix) && id.endsWith('.position')) {
-                const dev = id.slice(prefix.length).split('.')[0];
-                if (!dev.startsWith('node_')) {
-                    ids.add(dev);
-                }
-            }
-        }
-        const configured = new Set(
-            ((this.props.data.selectedDevices as { id: string }[] | undefined) ?? [])
-                .filter(d => d && typeof d.id === 'string')
-                .map(d => cleanId(d.id)),
+        const close = (): void => this.setState({ removeNode: undefined });
+        return (
+            <Dialog
+                open
+                onClose={close}
+            >
+                <DialogContent>{this.tr('fpRemoveConfirm', { name: this.state.nodeNames[id] ?? id })}</DialogContent>
+                <DialogActions>
+                    <Button
+                        autoFocus
+                        onClick={close}
+                    >
+                        {this.tr('fpSketchCancel')}
+                    </Button>
+                    <Button
+                        color="error"
+                        data-testid="remove-node-confirm"
+                        onClick={() => void this.removeReceiver(id)}
+                    >
+                        {this.tr('fpRemove')}
+                    </Button>
+                </DialogActions>
+            </Dialog>
         );
-        return [...ids].sort().map(id => {
-            const name = this.state.deviceNames[id] ?? id;
-            const distances: Record<string, number> = {};
-            for (const n of nodeIds) {
-                const d = this.num(`devices.${id}.${n}.distanceConverted`);
-                if (d !== undefined && d >= 0) {
-                    distances[n] = d;
-                }
-            }
-            const room = this.values[`${prefix}${id}.room`];
-            return {
-                id,
-                name,
-                named: configured.has(id) || (name !== id && cleanId(name) !== id),
-                pos: parsePosition(this.values[`${prefix}${id}.position`]),
-                quality: this.num(`devices.${id}.positionQuality`),
-                room: typeof room === 'string' && room ? room : undefined,
-                distances,
-            };
-        });
     }
 
-    /** Measured node-to-node distance: node b sees node a as device node:a (and vice versa); averaged. */
-    private measuredBetween = (a: string, b: string): number | undefined =>
-        mean([this.num(`devices.node_${a}.${b}.distance`), this.num(`devices.node_${b}.${a}.distance`)]);
+    /** Height above the zero level: only with it distances between floors are right. */
+    private absolute(pos: Vec3, floor: string | undefined): Vec3 {
+        return [pos[0], pos[1], pos[2] + elevationOf(this.state.house?.house, floor)];
+    }
+
+    /** Single points refine what was learned in the setup. What is switched on is only said here, not changed. */
+    private renderLearnBar(): React.JSX.Element | null {
+        const { learn } = this.state;
+        if (!learn) {
+            return null;
+        }
+        const count = learn.points.length;
+        const recorded = count > 0 || learn.walks.length > 0;
+        const used = learn.devices.filter(d => d.on).map(d => this.deviceName(d.device));
+        return (
+            <Paper
+                variant="outlined"
+                sx={{ p: 1, mb: 1, display: 'flex', alignItems: 'center', columnGap: 2, rowGap: 1, flexWrap: 'wrap' }}
+            >
+                <Button
+                    variant="outlined"
+                    sx={{ minHeight: 44, textTransform: 'none' }}
+                    disabled={!learn.rooms.length || !!learn.walking || !!learn.testing}
+                    onClick={() => {
+                        this.setState({ learnOpen: true, placingNode: undefined, selectedNode: undefined });
+                        void this.learnCommand('learnSession', {
+                            step: 'record',
+                            device: learnDevice(learn) ?? this.pointDevices[0]?.id,
+                        });
+                    }}
+                    data-testid="learn-open"
+                >
+                    {this.getText('flTitle')}
+                </Button>
+                <Typography
+                    variant="body2"
+                    sx={{ flex: '1 1 260px' }}
+                    data-testid="learn-state"
+                >
+                    {this.getText('flIntro')}{' '}
+                    {recorded &&
+                        (used.length || learn.enabled
+                            ? this.tr('flUsedFor', { devices: used.join(', ') || this.getText('flAllDevices') })
+                            : this.getText('flDisabled'))}
+                </Typography>
+                {recorded && (
+                    <>
+                        {count > 0 && (
+                            <FormControlLabel
+                                control={
+                                    <Switch
+                                        checked={this.state.learnPointsVisible}
+                                        onChange={e => this.setView({ learnPointsVisible: e.target.checked })}
+                                    />
+                                }
+                                label={`${this.getText('flShowPoints')} (${count})`}
+                            />
+                        )}
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={this.state.roomColors}
+                                    onChange={e => this.setView({ roomColors: e.target.checked })}
+                                />
+                            }
+                            label={this.getText('flRoomColors')}
+                            data-testid="learn-room-colors"
+                        />
+                        <Button
+                            color="error"
+                            sx={{ textTransform: 'none' }}
+                            onClick={() => this.setState({ learnConfirm: 'all' })}
+                            data-testid="learn-reset"
+                        >
+                            {this.getText('flDeleteAll')}
+                        </Button>
+                    </>
+                )}
+            </Paper>
+        );
+    }
+
+    /** A learned point can be looked at, deleted or recorded again at the same place, nothing else. */
+    private renderPointDialog(): React.JSX.Element | null {
+        const { learn, learnConfirm } = this.state;
+        const point = learn?.points.find(p => p.id === this.state.learnPoint);
+        const t = this.tr;
+        const close = (): void => this.setState({ learnPoint: undefined, learnConfirm: undefined });
+        if (learnConfirm === 'all' && learn) {
+            return (
+                <Dialog
+                    open
+                    onClose={close}
+                >
+                    <DialogContent>
+                        {t('flDeleteAllConfirm', {
+                            n: learn.points.length,
+                            walks: learn.walks.length,
+                            routes: learn.routes.length,
+                        })}
+                    </DialogContent>
+                    <DialogActions>
+                        <Button
+                            autoFocus
+                            onClick={close}
+                        >
+                            {t('fpSketchCancel')}
+                        </Button>
+                        <Button
+                            color="error"
+                            data-testid="learn-reset-confirm"
+                            onClick={() => {
+                                close();
+                                void this.learnCommand('learnReset');
+                            }}
+                        >
+                            {t('flDeleteAll')}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
+            );
+        }
+        if (!point || !learn) {
+            return null;
+        }
+        const lang = this.props.oContext.systemConfig?.language ?? 'en';
+        return (
+            <Dialog
+                open
+                fullWidth
+                maxWidth="xs"
+                onClose={close}
+                data-testid="learn-point"
+            >
+                <DialogTitle>{this.roomName(point.room)}</DialogTitle>
+                <DialogContent>
+                    {learnConfirm === 'point' ? (
+                        <Alert severity="warning">{t('flDeletePointConfirm')}</Alert>
+                    ) : (
+                        <>
+                            <Typography>
+                                {t('flPointInfo', {
+                                    device: this.deviceName(point.device),
+                                    time: new Date(point.time).toLocaleString(lang),
+                                })}
+                            </Typography>
+                            <Typography>
+                                {t(`flPointQuality_${point.quality}`)} · x {formatNumber(point.x, lang, 2, 2)} m, y{' '}
+                                {formatNumber(point.y, lang, 2, 2)} m
+                            </Typography>
+                            {point.conflict && (
+                                <Alert
+                                    severity="warning"
+                                    sx={{ my: 1 }}
+                                    data-testid="learn-point-conflict"
+                                >
+                                    {t('flPointConflictAdvice', { room: this.roomName(point.conflict) })}
+                                </Alert>
+                            )}
+                            {groupMarks(learn.points)
+                                .find(mark => mark.includes(point))
+                                ?.filter(o => o !== point)
+                                .map(o => (
+                                    // recorded at the same place with another device: on the plan they cover each other
+                                    <Typography
+                                        key={o.id}
+                                        variant="body2"
+                                        sx={{ mt: 1, cursor: 'pointer', textDecoration: 'underline' }}
+                                        onClick={() => this.setState({ learnPoint: o.id, learnConfirm: undefined })}
+                                        data-testid={`learn-point-same-${o.id}`}
+                                    >
+                                        {t('flPointSamePlace', {
+                                            device: this.deviceName(o.device),
+                                        })}
+                                        {o.conflict
+                                            ? ` ▲ ${t('flPointConflict', { room: this.roomName(o.conflict) })}`
+                                            : ''}
+                                    </Typography>
+                                ))}
+                            <PointHeight
+                                key={point.id}
+                                lang={lang}
+                                z={point.z}
+                                busy={this.state.learnBusy}
+                                onSave={z => void this.learnCommand('learnPointHeight', { id: point.id, z })}
+                                t={t}
+                            />
+                            <Table size="small">
+                                <TableBody>
+                                    {Object.entries(point.signals).map(([id, s]) => (
+                                        <TableRow key={id}>
+                                            <TableCell>{this.receiverName(id)}</TableCell>
+                                            <TableCell>
+                                                {s.heard
+                                                    ? `${Math.round(s.rssi)} dBm (${t('flValues', { n: s.n })})`
+                                                    : t('flSilent')}
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button
+                        color="error"
+                        data-testid="learn-point-delete"
+                        onClick={() => {
+                            if (learnConfirm === 'point') {
+                                close();
+                                void this.learnCommand('learnPointDelete', { id: point.id });
+                            } else {
+                                this.setState({ learnConfirm: 'point' });
+                            }
+                        }}
+                    >
+                        {t('flDeletePoint')}
+                    </Button>
+                    {learnConfirm !== 'point' && (
+                        <Button
+                            disabled={!!learn.recording || !!learn.walking || !!learn.pending}
+                            data-testid="learn-point-repeat"
+                            onClick={() => {
+                                close();
+                                this.setState({ learnOpen: true, learnRepeat: point });
+                                // with the device of the point: with another one its values would be replaced
+                                void this.learnCommand('learnSession', {
+                                    step: 'record',
+                                    room: point.room,
+                                    device: point.device,
+                                });
+                            }}
+                        >
+                            {t('flRecordAgainWith', { device: this.deviceName(point.device) })}
+                        </Button>
+                    )}
+                    <Button onClick={close}>{t(learnConfirm === 'point' ? 'fpSketchCancel' : 'fpClose')}</Button>
+                </DialogActions>
+            </Dialog>
+        );
+    }
+
+    /** Devices points can be recorded with: the chosen ones and those that have recordings */
+    private get pointDevices(): { id: string; name: string }[] {
+        const { learn } = this.state;
+        const ids = new Set([
+            ...this.selectedDevices.map(d => cleanId(d.id)),
+            ...(learn?.devices.map(d => d.device) ?? []),
+            ...(learn?.session ? [learn.session.device] : []),
+        ]);
+        if (!ids.size) {
+            this.devices([])
+                .filter(d => d.named)
+                .forEach(d => ids.add(d.id));
+        }
+        return [...ids].map(id => ({ id, name: this.deviceName(id) }));
+    }
+
+    private renderWizard(learn: LearnStatus, nodes: (CanvasNode & { floor?: string })[]): React.JSX.Element {
+        const t = this.tr;
+        return (
+            <LearnWizard
+                lang={this.language}
+                status={learn}
+                devices={this.pointDevices}
+                receiverName={this.receiverName}
+                roomName={this.roomName}
+                look={this.look}
+                roomAtPlace={this.learnRoomAt}
+                repeat={this.state.learnRepeat}
+                walls={!!this.state.house?.walls}
+                floor={this.floor}
+                floorSelect={this.renderFloorSelect([], !!learn.recording || !!learn.pending)}
+                onFloor={this.showFloor}
+                floorName={this.floorName}
+                onWalls={walls => this.houseCommand('houseOptions', { walls })}
+                busy={this.state.learnBusy}
+                furnitureAt={this.furnitureAt}
+                onRepeat={learnRepeat => this.setState({ learnRepeat })}
+                onSession={change => void this.learnCommand('learnSession', change)}
+                command={this.learnCommand}
+                check={this.learnCheck}
+                onClose={() => {
+                    this.setState({ learnOpen: false, learnRepeat: undefined });
+                    void this.load();
+                }}
+                renderPlan={canvas => this.renderLearnPlan(this.onFloor(nodes), canvas)}
+                t={t}
+            />
+        );
+    }
+
+    /**
+     * What the colours of the rooms and the marks at the points say, as text: a tooltip cannot be opened by touch and
+     * is easily missed.
+     *
+     * @param learn state of learning
+     */
+    private renderRoomQuality(learn: LearnStatus): React.JSX.Element | null {
+        const t = this.tr;
+        const rooms = learn.rooms
+            .flatMap(r => {
+                const rating = rateRoom(learn, r.id, t, this.roomName, this.language);
+                return rating ? [{ id: r.id, name: this.roomName(r.id), rating }] : [];
+            })
+            .sort((a, b) => a.rating.share - b.rating.share);
+        const conflicts = (learn.points ?? []).filter(p => p.conflict);
+        const points = learn.points ?? [];
+        const untrained = points.length
+            ? learn.rooms
+                  .filter(r => !rooms.some(o => o.id === r.id) && !points.some(p => p.room === r.id))
+                  .map(r => this.roomName(r.id))
+            : [];
+        if (!rooms.length && !conflicts.length && !untrained.length) {
+            return null;
+        }
+        return (
+            <Paper
+                variant="outlined"
+                sx={{ p: 1.5, mt: 1 }}
+                data-testid="room-quality"
+            >
+                <Typography variant="subtitle2">{t('flRoomQualityTitle')}</Typography>
+                {rooms.map(r => (
+                    <Typography
+                        key={r.id}
+                        variant="body2"
+                        sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
+                        data-testid={`room-quality-${r.id}`}
+                    >
+                        <span style={{ color: r.rating.few ? '#9e9e9e' : qualityColor(r.rating.share) }}>■</span>
+                        <span>
+                            <b>{r.name}</b>: {r.rating.text}
+                        </span>
+                    </Typography>
+                ))}
+                {conflicts.map(p => (
+                    <Typography
+                        key={p.id}
+                        variant="body2"
+                        sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
+                    >
+                        <span style={{ color: '#f9a825' }}>▲</span>
+                        <Link
+                            component="button"
+                            variant="body2"
+                            underline="always"
+                            sx={{ textAlign: 'left', py: 0.5 }}
+                            onClick={() => {
+                                this.showFloor(p.floor);
+                                this.setState({ learnPoint: p.id });
+                            }}
+                            data-testid={`room-quality-point-${p.id}`}
+                        >
+                            <b>
+                                {this.roomName(p.room)} ({formatNumber(p.x, this.language, 1, 1)} /{' '}
+                                {formatNumber(p.y, this.language, 1, 1)})
+                            </b>
+                            : {t('flPointConflict', { room: this.roomName(p.conflict as string) })}
+                        </Link>
+                    </Typography>
+                ))}
+                {untrained.length > 0 && (
+                    <Typography
+                        variant="body2"
+                        sx={{ mt: 0.5 }}
+                        data-testid="room-quality-untrained"
+                    >
+                        {t('flUntrained', { rooms: untrained.join(', ') })}
+                    </Typography>
+                )}
+            </Paper>
+        );
+    }
 
     private renderNodeTable(nodes: ReturnType<Floorplan['nodes']>): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
-        const others = (id: string): string[] => nodes.filter(n => n.id !== id && n.pos).map(n => n.id);
+        const { floors } = this;
+        // with learned points the distances between receivers do not matter, the levels are shown unrated
+        const levels = learnedUsed(this.state.learn);
+        const weakestLabel = t(levels ? 'fpWeakestLink' : 'fpWorstPair');
+        // a ceiling makes the measured distance too long, that says nothing about the node
+        const others = (node: (typeof nodes)[number]): string[] =>
+            nodes.filter(n => n.id !== node.id && n.pos && n.floor === node.floor).map(n => n.id);
         return (
             <Paper
                 variant="outlined"
                 sx={{ p: 1, overflowX: 'auto' }}
             >
                 <Typography variant="subtitle1">{t('fpNodes')}</Typography>
-                <Table size="small">
+                <Table
+                    size="small"
+                    sx={theme => ({
+                        // not enough room for a table: every receiver is a card, each value with its name
+                        [theme.breakpoints.down('lg')]: {
+                            '&, & > tbody': { display: 'block' },
+                            '& > thead': { display: 'none' },
+                            '& > tbody > tr': {
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                columnGap: 2,
+                                py: 0.5,
+                                borderTop: `1px solid ${theme.palette.divider}`,
+                            },
+                            '& > tbody > tr > td': {
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 1,
+                                minHeight: 40,
+                                p: 0,
+                                border: 0,
+                            },
+                            // the name, and on a phone room and floor, in a line of their own
+                            '& > tbody > tr > td:first-of-type': { width: '100%' },
+                            [theme.breakpoints.down('sm')]: {
+                                [`& > tbody > tr > td:nth-of-type(-n+${floors.length ? 3 : 2})`]: { width: '100%' },
+                            },
+                            '& > tbody > tr > td[data-label]::before': {
+                                content: 'attr(data-label)',
+                                color: theme.palette.text.secondary,
+                                whiteSpace: 'nowrap',
+                            },
+                        },
+                    })}
+                >
                     <TableHead>
                         <TableRow>
                             <TableCell>{t('fpNode')}</TableCell>
+                            <TableCell>{t('frRoom')}</TableCell>
+                            {floors.length > 0 && <TableCell>{t('fhFloor')}</TableCell>}
                             <TableCell>x (m)</TableCell>
                             <TableCell>y (m)</TableCell>
                             <TableCell>z (m)</TableCell>
-                            <TableCell>
-                                <Tooltip title={t('fpAbsorptionHint')}>
-                                    <span>{t('fpAbsorption')}</span>
-                                </Tooltip>
-                            </TableCell>
-                            <TableCell>
-                                <Tooltip title={t('fpRxOffsetHint')}>
-                                    <span>{t('fpRxOffset')}</span>
-                                </Tooltip>
-                            </TableCell>
-                            <TableCell>{t('fpWorstPair')}</TableCell>
+                            <TableCell>{weakestLabel}</TableCell>
+                            <TableCell />
                         </TableRow>
                     </TableHead>
                     <TableBody>
@@ -425,7 +648,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             // worst deviation of this node against all other placed nodes
                             let worst: { other: string; rel: number } | undefined;
                             if (n.pos) {
-                                for (const o of others(n.id)) {
+                                for (const o of others(n)) {
                                     const m = this.measuredBetween(n.id, o);
                                     const op = nodes.find(x => x.id === o)?.pos;
                                     if (m === undefined || !op) {
@@ -446,86 +669,248 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                                   : absRel < 0.35
                                     ? deviationColor.warn
                                     : deviationColor.bad;
+                            // with levels: the neighbour with the lowest mean level of both directions
+                            let weakest: { other: string; level: number; text: string } | undefined;
+                            if (levels && n.pos) {
+                                for (const o of others(n)) {
+                                    const there = this.levelBetween(n.id, o);
+                                    const back = this.levelBetween(o, n.id);
+                                    const level = [there, back].filter(v => v !== undefined);
+                                    const text = formatLevels(there, back);
+                                    const avg = level.reduce((s, v) => s + v, 0) / level.length;
+                                    if (text && (!weakest || avg < weakest.level)) {
+                                        weakest = { other: o, level: avg, text };
+                                    }
+                                }
+                            }
                             const setAxis = (axis: 0 | 1 | 2, v: number): void => {
                                 const p: Vec3 = n.pos ? [...n.pos] : [0, 0, 0];
                                 p[axis] = roundCm(v);
-                                this.writePosition(n.id, p);
+                                void this.writePosition(n.id, p);
                             };
+                            const tuning = this.state.tuneNode === n.id;
+                            const fine = [
+                                {
+                                    key: 'fpMaxDistance',
+                                    unit: 'max-distance',
+                                    value: n.maxDistance,
+                                    save: (v: number) => void this.write(`rooms.${n.id}.max_distance`, Math.max(0, v)),
+                                },
+                                {
+                                    key: 'fpAbsorption',
+                                    unit: 'absorption',
+                                    value: n.absorption,
+                                    save: (v: number) => void this.write(`rooms.${n.id}.absorption`, v),
+                                },
+                                {
+                                    key: 'fpRxOffset',
+                                    unit: 'rx-offset',
+                                    value: n.rxOffset,
+                                    save: (v: number) => void this.write(`rooms.${n.id}.rx_offset_rssi`, Math.round(v)),
+                                },
+                            ];
                             return (
-                                <TableRow
-                                    key={n.id}
-                                    selected={selected}
-                                    hover
-                                    onClick={() => this.setState({ selectedNode: n.id })}
-                                    data-testid={`node-row-${n.id}`}
-                                >
-                                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
-                                        <NodeSwatch index={index} />
-                                        <Box
-                                            component="span"
-                                            sx={{
-                                                display: 'inline-block',
-                                                width: 8,
-                                                height: 8,
-                                                borderRadius: '50%',
-                                                mr: 1,
-                                                bgcolor: n.online ? '#4caf50' : '#f44336',
-                                            }}
-                                            title={n.online ? 'online' : 'offline'}
-                                        />
-                                        {n.name}
-                                        {!n.pos && (
-                                            <Button
-                                                size="small"
-                                                sx={{ ml: 1 }}
-                                                variant={this.state.placingNode === n.id ? 'contained' : 'outlined'}
-                                                onClick={e => {
-                                                    e.stopPropagation();
-                                                    this.setState({
-                                                        placingNode: this.state.placingNode === n.id ? undefined : n.id,
-                                                    });
+                                <React.Fragment key={n.id}>
+                                    <TableRow
+                                        selected={selected}
+                                        hover
+                                        onClick={() => {
+                                            this.showFloor(n.floor);
+                                            this.setState({ selectedNode: n.id });
+                                        }}
+                                        data-testid={`node-row-${n.id}`}
+                                    >
+                                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            <NodeSwatch index={index} />
+                                            <Box
+                                                component="span"
+                                                sx={{
+                                                    display: 'inline-block',
+                                                    width: 8,
+                                                    height: 8,
+                                                    borderRadius: '50%',
+                                                    mr: 1,
+                                                    bgcolor: n.online ? '#4caf50' : '#f44336',
                                                 }}
-                                            >
-                                                {t('fpPlace')}
-                                            </Button>
-                                        )}
-                                    </TableCell>
-                                    {([0, 1, 2] as const).map(axis => (
-                                        <TableCell key={axis}>
-                                            <NumberInput
-                                                value={n.pos?.[axis]}
-                                                onCommit={v => setAxis(axis, v)}
-                                                testId={`pos-${n.id}-${axis}`}
+                                            />
+                                            {n.name}
+                                            {!n.online && (
+                                                <Typography
+                                                    component="span"
+                                                    variant="body2"
+                                                    color="error"
+                                                    sx={{ ml: 1 }}
+                                                >
+                                                    offline
+                                                </Typography>
+                                            )}
+                                            {!n.online && !this.state.panelRooms.includes(n.id) && (
+                                                <Tooltip title={t('fpRemove')}>
+                                                    <span>
+                                                        <IconButton
+                                                            size="small"
+                                                            sx={{ ml: 0.5 }}
+                                                            aria-label={t('fpRemove')}
+                                                            disabled={!this.props.alive}
+                                                            data-testid={`remove-node-${n.id}`}
+                                                            onClick={e => {
+                                                                e.stopPropagation();
+                                                                this.setState({ removeNode: n.id });
+                                                            }}
+                                                        >
+                                                            <DeleteOutlined fontSize="small" />
+                                                        </IconButton>
+                                                    </span>
+                                                </Tooltip>
+                                            )}
+                                            {!n.pos && (
+                                                <Button
+                                                    size="small"
+                                                    sx={{ ml: 1 }}
+                                                    variant={this.state.placingNode === n.id ? 'contained' : 'outlined'}
+                                                    onClick={e => {
+                                                        e.stopPropagation();
+                                                        this.showFloor(n.floor);
+                                                        const placing = this.state.placingNode !== n.id;
+                                                        this.setState(
+                                                            {
+                                                                placingNode: placing ? n.id : undefined,
+                                                                selectedNode: undefined,
+                                                            },
+                                                            () => {
+                                                                if (placing) {
+                                                                    this.planRef.current?.scrollIntoView({
+                                                                        block: 'start',
+                                                                    });
+                                                                }
+                                                            },
+                                                        );
+                                                    }}
+                                                >
+                                                    {t('fpPlace')}
+                                                </Button>
+                                            )}
+                                        </TableCell>
+                                        <TableCell data-label={t('frRoom')}>
+                                            <RoomSelect
+                                                id={n.id}
+                                                enums={this.state.enums}
+                                                disabled={!this.props.alive}
+                                                onChoose={this.chooseEnum}
+                                                t={this.tr}
                                             />
                                         </TableCell>
-                                    ))}
-                                    <TableCell>
-                                        <NumberInput
-                                            value={n.absorption}
-                                            onCommit={v => void this.write(`rooms.${n.id}.absorption`, v)}
-                                            width={48}
-                                        />
-                                    </TableCell>
-                                    <TableCell>
-                                        <NumberInput
-                                            value={n.rxOffset}
-                                            onCommit={v =>
-                                                void this.write(`rooms.${n.id}.rx_offset_rssi`, Math.round(v))
-                                            }
-                                            width={48}
-                                        />
-                                    </TableCell>
-                                    <TableCell sx={{ color, whiteSpace: 'nowrap' }}>
-                                        {worst
-                                            ? `${this.state.nodeNames[worst.other] ?? worst.other}: ${worst.rel > 0 ? '+' : ''}${Math.round(worst.rel * 100)}%`
-                                            : '–'}
-                                    </TableCell>
-                                </TableRow>
+                                        {floors.length > 0 && (
+                                            <TableCell
+                                                data-label={t('fhFloor')}
+                                                onClick={e => e.stopPropagation()}
+                                            >
+                                                <Select
+                                                    variant="standard"
+                                                    value={n.floor ?? ''}
+                                                    disabled={!this.props.alive || this.state.houseBusy}
+                                                    onChange={e => void this.moveToFloor(n.id, e.target.value)}
+                                                    SelectDisplayProps={
+                                                        {
+                                                            'data-testid': `floor-of-${n.id}`,
+                                                        } as React.HTMLAttributes<HTMLDivElement>
+                                                    }
+                                                >
+                                                    {floors.map(f => (
+                                                        <MenuItem
+                                                            key={f.id}
+                                                            value={f.id}
+                                                            sx={{ minHeight: 44 }}
+                                                        >
+                                                            {f.name}
+                                                        </MenuItem>
+                                                    ))}
+                                                </Select>
+                                            </TableCell>
+                                        )}
+                                        {([0, 1, 2] as const).map(axis => (
+                                            <TableCell
+                                                key={axis}
+                                                data-label={['x (m)', 'y', 'z'][axis]}
+                                            >
+                                                <NumberInput
+                                                    value={n.pos?.[axis]}
+                                                    lang={this.language}
+                                                    onCommit={v => setAxis(axis, v)}
+                                                    testId={`pos-${n.id}-${axis}`}
+                                                />
+                                            </TableCell>
+                                        ))}
+                                        <TableCell
+                                            data-label={weakestLabel}
+                                            sx={{ color: levels ? undefined : color }}
+                                        >
+                                            {levels
+                                                ? weakest
+                                                    ? `${this.state.nodeNames[weakest.other] ?? weakest.other}: ${weakest.text}`
+                                                    : '–'
+                                                : worst
+                                                  ? `${this.state.nodeNames[worst.other] ?? worst.other}: ${worst.rel > 0 ? '+' : ''}${Math.round(worst.rel * 100)}%`
+                                                  : '–'}
+                                        </TableCell>
+                                        <TableCell>
+                                            <Button
+                                                size="small"
+                                                aria-expanded={tuning}
+                                                onClick={e => {
+                                                    e.stopPropagation();
+                                                    this.setState({ tuneNode: tuning ? undefined : n.id });
+                                                }}
+                                                data-testid={`tune-${n.id}`}
+                                            >
+                                                {t('fpFineTuning')} {tuning ? '▴' : '▾'}
+                                            </Button>
+                                        </TableCell>
+                                    </TableRow>
+                                    {tuning && (
+                                        <TableRow data-testid={`tuning-${n.id}`}>
+                                            <TableCell colSpan={8}>
+                                                <Box
+                                                    sx={{
+                                                        display: 'grid',
+                                                        width: '100%',
+                                                        gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' },
+                                                        gap: 2,
+                                                        py: 1,
+                                                    }}
+                                                >
+                                                    {fine.map(({ key, value, unit, save }) => (
+                                                        <Box key={key}>
+                                                            <Box
+                                                                sx={{ display: 'flex', alignItems: 'baseline', gap: 1 }}
+                                                            >
+                                                                <Typography variant="subtitle2">{t(key)}</Typography>
+                                                                <NumberInput
+                                                                    value={value}
+                                                                    lang={this.language}
+                                                                    onCommit={save}
+                                                                    width={56}
+                                                                    testId={`${unit}-${n.id}`}
+                                                                />
+                                                            </Box>
+                                                            <Typography
+                                                                variant="body2"
+                                                                color="text.secondary"
+                                                            >
+                                                                {t(`${key}Hint`)}
+                                                            </Typography>
+                                                        </Box>
+                                                    ))}
+                                                </Box>
+                                            </TableCell>
+                                        </TableRow>
+                                    )}
+                                </React.Fragment>
                             );
                         })}
                         {!nodes.length && (
                             <TableRow>
-                                <TableCell colSpan={7}>{t('fpNoNodes')}</TableCell>
+                                <TableCell colSpan={8}>{t('fpNoNodes')}</TableCell>
                             </TableRow>
                         )}
                     </TableBody>
@@ -535,19 +920,28 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                     component="div"
                     sx={{ mt: 1 }}
                 >
-                    {t('fpCalibrationHint')}
+                    {t(levels ? 'fpCalibrationHintLevels' : 'fpCalibrationHint')} {t('frHint')} z: {t('fhHeightHint')}
                 </Typography>
             </Paper>
         );
     }
 
-    private renderDevicePanel(devices: CanvasDevice[], allCount: number, nodes: CanvasNode[]): React.JSX.Element {
+    private renderDevicePanel(
+        devices: (CanvasDevice & { floor?: string })[],
+        allCount: number,
+        nodes: (CanvasNode & { floor?: string })[],
+    ): React.JSX.Element {
         const t = (k: string): string => this.getText(k);
         const sel = devices.find(d => d.id === this.state.selectedDevice);
+        const lang = this.language;
+        const metres = (v: number | undefined): string => (v === undefined ? '–' : `${formatNumber(v, lang, 2, 2)} m`);
+        // off: there are no states with single values, seldom: they may be some minutes old
+        const details = (this.props.data?.stateDetails as string | undefined) ?? 'slow';
+        const values = details !== 'off';
         return (
             <Paper
                 variant="outlined"
-                sx={{ p: 1 }}
+                sx={{ p: 1, overflowX: 'auto' }}
             >
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
                     <Typography variant="subtitle1">{t('fpDevices')}</Typography>
@@ -556,7 +950,7 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             <Switch
                                 size="small"
                                 checked={this.state.showAllDevices}
-                                onChange={e => this.setState({ showAllDevices: e.target.checked })}
+                                onChange={e => this.setView({ showAllDevices: e.target.checked })}
                             />
                         }
                         label={`${t('fpShowAllDevices')} (${allCount})`}
@@ -567,12 +961,20 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         <Chip
                             key={d.id}
                             size="small"
-                            label={`${d.name}${d.room ? ` · ${d.room}` : ''}`}
+                            avatar={
+                                <img
+                                    alt=""
+                                    src={d.icon}
+                                />
+                            }
+                            label={[d.name, d.room, this.floorName(d.floor)].filter(Boolean).join(' · ')}
                             color={d.id === this.state.selectedDevice ? 'primary' : 'default'}
                             variant={d.pos ? 'filled' : 'outlined'}
-                            onClick={() =>
-                                void this.selectDevice(d.id === this.state.selectedDevice ? undefined : d.id)
-                            }
+                            onClick={() => {
+                                this.showFloor(d.floor);
+                                void this.selectDevice(d.id === this.state.selectedDevice ? undefined : d.id);
+                            }}
+                            data-testid={`device-${d.id}`}
                         />
                     ))}
                     {!devices.length && <Typography variant="body2">{t('fpNoDevices')}</Typography>}
@@ -580,56 +982,62 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                 {sel && (
                     <Box sx={{ mt: 1 }}>
                         <Typography variant="subtitle2">
-                            {sel.name} ({sel.id}){' '}
+                            {sel.name}{' '}
                             {sel.pos
-                                ? `· [${sel.pos.map(v => v.toFixed(2)).join(', ')}] · ±${sel.quality?.toFixed(2) ?? '?'} m`
+                                ? `· ${sel.pos.map((v, i) => `${'xyz'[i]} ${formatNumber(v, lang, 2, 2)}`).join(' · ')} · ±${sel.quality === undefined ? '? m' : metres(sel.quality)}`
                                 : `· ${t('fpNoPosition')}`}
                         </Typography>
                         <Table size="small">
                             <TableHead>
                                 <TableRow>
                                     <TableCell>{t('fpNode')}</TableCell>
-                                    <TableCell>{t('fpMeasured')}</TableCell>
-                                    <TableCell>
-                                        <Tooltip title={t('fpFromPositionHint')}>
-                                            <span>{t('fpFromPosition')}</span>
-                                        </Tooltip>
-                                    </TableCell>
-                                    <TableCell>RSSI</TableCell>
+                                    {values && <TableCell>{t('fpMeasured')}</TableCell>}
+                                    <TableCell>{t('fpFromPosition')}</TableCell>
+                                    {values && <TableCell>RSSI (dBm)</TableCell>}
                                     <TableCell />
                                 </TableRow>
                             </TableHead>
                             <TableBody>
                                 {nodes.map((n, index) => {
                                     const m = sel.distances[n.id];
-                                    const fromPos = sel.pos && n.pos ? distance3(sel.pos, n.pos) : undefined;
+                                    const fromPos =
+                                        sel.pos && n.pos
+                                            ? distance3(
+                                                  this.absolute(sel.pos, sel.floor ?? n.floor),
+                                                  this.absolute(n.pos, n.floor),
+                                              )
+                                            : undefined;
                                     const rssi = this.num(`devices.${sel.id}.${n.id}.rssi`);
+                                    const running = this.state.calibrations.find(
+                                        c => c.device === sel.id && c.room === n.id && c.status === 'running',
+                                    );
                                     return (
                                         <TableRow key={n.id}>
                                             <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                                 <NodeSwatch index={index} />
                                                 {n.name}
                                             </TableCell>
-                                            <TableCell>{m !== undefined ? `${m.toFixed(2)} m` : '–'}</TableCell>
-                                            <TableCell>
-                                                {fromPos !== undefined ? `${fromPos.toFixed(2)} m` : '–'}
-                                            </TableCell>
-                                            <TableCell>{rssi !== undefined ? rssi.toFixed(0) : '–'}</TableCell>
+                                            {values && <TableCell>{metres(m)}</TableCell>}
+                                            <TableCell>{metres(fromPos)}</TableCell>
+                                            {values && <TableCell>{rssi?.toFixed(0) ?? '–'}</TableCell>}
                                             <TableCell>
                                                 <Tooltip title={t('fpCalibrate2mHint')}>
                                                     <span>
                                                         <Button
                                                             size="small"
                                                             variant="outlined"
-                                                            disabled={m === undefined || !this.props.alive}
-                                                            onClick={() =>
-                                                                void this.write(
-                                                                    `devices.${sel.id}.${n.id}.calibrate2m`,
-                                                                    true,
-                                                                )
+                                                            disabled={
+                                                                (values && m === undefined && !running) ||
+                                                                !this.props.alive
                                                             }
+                                                            onClick={() =>
+                                                                this.setState({
+                                                                    calibrate: { device: sel.id, room: n.id },
+                                                                })
+                                                            }
+                                                            data-testid={`calibrate-${n.id}`}
                                                         >
-                                                            {t('fpCalibrate2m')}
+                                                            {running ? `${running.remaining} s` : t('fpCalibrate2m')}
                                                         </Button>
                                                     </span>
                                                 </Tooltip>
@@ -644,7 +1052,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                             component="div"
                             sx={{ mt: 1 }}
                         >
-                            {t('fpCalibrate2mHint')}
+                            {t('fpFromPositionHint')} {t('fpCalibrate2mHint')}
+                            {details === 'live' ? '' : ` ${t(values ? 'fpValuesSlow' : 'fpValuesOff')}`}
                         </Typography>
                     </Box>
                 )}
@@ -658,6 +1067,8 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
         const allDevices = this.devices(nodes.map(n => n.id));
         const devices = this.state.showAllDevices ? allDevices : allDevices.filter(d => d.named);
         const dark = this.props.oContext.themeType === 'dark';
+        const { learn, calibrate } = this.state;
+        const used = learnedUsed(learn);
         return (
             <Box
                 sx={{ width: '100%' }}
@@ -680,77 +1091,174 @@ export default class Floorplan extends ConfigGeneric<ConfigGenericProps, Floorpl
                         {this.state.error}
                     </Alert>
                 )}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 1 }}>
-                    <Typography variant="body2">{t('fpIntro')}</Typography>
-                    <FormControlLabel
-                        control={
-                            <Switch
-                                size="small"
-                                checked={this.state.showPairs}
-                                onChange={e => this.setState({ showPairs: e.target.checked })}
-                            />
-                        }
-                        label={t('fpShowPairs')}
-                    />
-                    <Button
-                        size="small"
-                        onClick={() => void this.load()}
-                    >
-                        {t('fpReload')}
-                    </Button>
-                    <Box sx={{ display: 'flex', gap: 1, fontSize: 12 }}>
-                        <span style={{ color: deviationColor.good }}>■ &lt;15%</span>
-                        <span style={{ color: deviationColor.warn }}>■ &lt;35%</span>
-                        <span style={{ color: deviationColor.bad }}>■ ≥35%</span>
-                        <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
-                    </Box>
-                </Box>
-                <SketchBar
-                    sketch={this.state.sketch}
-                    draft={this.state.sketchDraft}
-                    visible={this.state.sketchVisible}
-                    busy={this.state.sketchBusy}
-                    onVisible={sketchVisible => this.setState({ sketchVisible })}
-                    onFile={file => void this.editSketch(file)}
-                    onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
-                    onChange={this.changeSketch}
-                    onFix={() => void this.fixSketch()}
-                    onCancel={() => this.setState({ sketchDraft: undefined })}
-                    onRemove={() => void this.removeSketch()}
-                    t={t}
-                />
-                <FloorplanCanvas
-                    sketch={this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)}
-                    onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
-                    nodes={nodes}
-                    devices={devices}
-                    measuredBetween={this.measuredBetween}
-                    selectedNode={this.state.selectedNode}
-                    selectedDevice={this.state.selectedDevice}
-                    placingNode={this.state.placingNode}
-                    showPairs={this.state.showPairs}
-                    dark={dark}
-                    height={520}
-                    onSelectNode={id => this.setState({ selectedNode: id })}
-                    onSelectDevice={id => void this.selectDevice(id)}
-                    onMoveNode={(id, x, y) => {
-                        const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
-                        this.writePosition(id, [x, y, z]);
-                    }}
-                    onPlaceNode={(id, x, y) => {
-                        this.writePosition(id, [x, y, 0]);
-                        this.setState({ placingNode: undefined, selectedNode: id });
-                    }}
-                    t={t}
-                />
-                <Grid
-                    container
-                    spacing={1}
-                    sx={{ mt: 1 }}
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ mb: 1 }}
+                    data-testid="instant-changes"
                 >
-                    <Grid size={{ xs: 12, lg: 7 }}>{this.renderNodeTable(nodes)}</Grid>
-                    <Grid size={{ xs: 12, lg: 5 }}>{this.renderDevicePanel(devices, allDevices.length, nodes)}</Grid>
-                </Grid>
+                    {t('fpInstant')}
+                </Typography>
+                {this.renderPointDialog()}
+                {this.renderRemoveDialog()}
+                {calibrate && (
+                    <CalibrateDialog
+                        key={`${calibrate.device}.${calibrate.room}`}
+                        deviceName={this.deviceName(calibrate.device)}
+                        roomName={this.state.nodeNames[calibrate.room] ?? calibrate.room}
+                        panel={this.state.panelRooms.includes(calibrate.room)}
+                        info={this.state.calibrations.find(
+                            c => c.device === calibrate.device && c.room === calibrate.room,
+                        )}
+                        error={calibrate.error}
+                        onStart={target => void this.startCalibration(target)}
+                        onClose={() => this.setState({ calibrate: undefined })}
+                        t={this.tr}
+                    />
+                )}
+                {learn && this.state.learnOpen ? (
+                    this.renderWizard(learn, nodes)
+                ) : (
+                    <>
+                        {this.props.alive && !this.state.sketchDraft && this.renderLearnBar()}
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap', mb: 1 }}>
+                            <Typography variant="body2">{t(used ? 'fpIntroLevels' : 'fpIntro')}</Typography>
+                            <FormControlLabel
+                                control={
+                                    <Switch
+                                        size="small"
+                                        checked={this.pairsShown}
+                                        onChange={e => this.setView({ showPairs: e.target.checked })}
+                                    />
+                                }
+                                label={t('fpShowPairs')}
+                            />
+                            <FormControlLabel
+                                control={
+                                    <Switch
+                                        size="small"
+                                        checked={this.state.moveNodes}
+                                        onChange={e => this.setState({ moveNodes: e.target.checked })}
+                                    />
+                                }
+                                label={t('fpMoveNodes')}
+                                data-testid="move-nodes"
+                            />
+                            <Button
+                                size="small"
+                                onClick={() => void this.load()}
+                            >
+                                {t('fpReload')}
+                            </Button>
+                            <Box sx={{ display: 'flex', gap: 1, fontSize: 12 }}>
+                                {!used && (
+                                    <>
+                                        <span style={{ color: deviationColor.good }}>■ &lt;15%</span>
+                                        <span style={{ color: deviationColor.warn }}>■ &lt;35%</span>
+                                        <span style={{ color: deviationColor.bad }}>■ ≥35%</span>
+                                    </>
+                                )}
+                                <span style={{ color: deviationColor.none }}>┄ {t('fpNoMeasurement')}</span>
+                            </Box>
+                        </Box>
+                        {!this.state.houseDraft && (
+                            <SketchBar
+                                sketch={this.state.sketch}
+                                draft={this.state.sketchDraft}
+                                visible={this.state.sketchVisible}
+                                busy={this.state.sketchBusy}
+                                onVisible={sketchVisible => this.setView({ sketchVisible })}
+                                onFile={file => void this.editSketch(file)}
+                                onEdit={() => this.setState({ sketchDraft: this.state.sketch, placingNode: undefined })}
+                                onChange={this.changeSketch}
+                                onFix={() => void this.fixSketch()}
+                                onCancel={() => this.setState({ sketchDraft: undefined })}
+                                onRemove={() => void this.removeSketch()}
+                                t={t}
+                            />
+                        )}
+                        {!this.state.sketchDraft && (
+                            <HouseBar
+                                status={this.state.house}
+                                draft={this.state.houseDraft}
+                                visible={this.state.houseVisible}
+                                busy={this.state.houseBusy}
+                                loadChoices={this.houseChoices}
+                                onSelect={choice => void this.houseCommand('houseSelect', { ...choice })}
+                                onVisible={houseVisible => this.setView({ houseVisible })}
+                                onDraft={houseDraft => this.setState({ houseDraft, placingNode: undefined })}
+                                onFix={() => void this.houseCommand('housePlace', { ...this.state.houseDraft })}
+                                onRemove={() => void this.houseCommand('houseRemove', { remove: true })}
+                                onOptions={change => void this.houseCommand('houseOptions', { ...change })}
+                                learned={!!learn?.usable}
+                                t={this.tr}
+                            />
+                        )}
+                        {/* "Place" in the table below scrolls up to here */}
+                        <div ref={this.planRef} />
+                        {this.renderFloorSelect(devices.filter(d => d.pos))}
+                        {this.state.placingNode && (
+                            <Alert
+                                severity="info"
+                                sx={{ mb: 1, alignItems: 'center' }}
+                                action={
+                                    <Button
+                                        color="inherit"
+                                        onClick={() => this.setState({ placingNode: undefined })}
+                                    >
+                                        {t('fpSketchCancel')}
+                                    </Button>
+                                }
+                                data-testid="placing"
+                            >
+                                {this.tr('fpPlaceHint', { name: this.receiverName(this.state.placingNode) })}
+                            </Alert>
+                        )}
+                        <FloorplanCanvas
+                            house={this.state.houseDraft || this.state.houseVisible ? this.shownHouse() : undefined}
+                            onMoveHouse={this.state.houseDraft ? this.moveHouse : undefined}
+                            sketch={
+                                this.state.sketchDraft ?? (this.state.sketchVisible ? this.state.sketch : undefined)
+                            }
+                            onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
+                            nodes={this.onFloor(nodes)}
+                            devices={this.onFloor(devices)}
+                            points={this.state.learnPointsVisible ? this.shownPoints(learn) : []}
+                            roomQuality={
+                                learn && this.state.roomColors
+                                    ? toRoomQuality(learn, this.tr, this.roomName, this.language)
+                                    : undefined
+                            }
+                            lang={this.language}
+                            onSelectPoint={id => this.setState({ learnPoint: id })}
+                            measuredBetween={this.measuredBetween}
+                            levelBetween={used ? this.levelBetween : undefined}
+                            selectedNode={this.state.selectedNode}
+                            selectedDevice={this.state.selectedDevice}
+                            placingNode={this.state.placingNode}
+                            showPairs={this.pairsShown}
+                            dark={dark}
+                            height={520}
+                            onSelectNode={id => this.setState({ selectedNode: id })}
+                            onSelectDevice={id => void this.selectDevice(id)}
+                            onMoveNode={
+                                this.state.moveNodes
+                                    ? (id, x, y) => {
+                                          const z = nodes.find(n => n.id === id)?.pos?.[2] ?? 0;
+                                          void this.writePosition(id, [x, y, z]);
+                                      }
+                                    : undefined
+                            }
+                            onPlaceNode={this.placeNode}
+                            t={this.tr}
+                        />
+                        {learn && this.renderRoomQuality(learn)}
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, mt: 1 }}>
+                            {this.renderNodeTable(nodes)}
+                            {this.renderDevicePanel(devices, allDevices.length, nodes)}
+                        </Box>
+                    </>
+                )}
             </Box>
         );
     }

@@ -6,6 +6,7 @@
     "scripts": {
         "lint": "eslint -c eslint.config.mjs src",
         "check": "tsc --noEmit",
+        "test": "node --test \"src/**/*.test.ts\"",
         "build": "tsc --noEmit && vite build && node copy-to-admin.mjs"
     },
     "devDependencies": {
