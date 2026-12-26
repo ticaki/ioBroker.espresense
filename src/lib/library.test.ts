@@ -1,6 +1,12 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect } from 'chai';
 import { Library, type AdapterClassDefinition } from './library';
 import { writeRule } from './write-throttle';
+
+// not the whole adapter-core, it needs a js-controller
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const I18n = require('@iobroker/adapter-core/i18n');
 
 const ID = 'devices.node_a.b.rssi';
 const number = (): ioBroker.StateObject => ({
@@ -18,6 +24,7 @@ function setup(): { library: Library; written: [string, ioBroker.StateValue][] }
         FORBIDDEN_CHARS: /[\][*,;'"`<>\\?]/g,
         log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
         extendObject: () => Promise.resolve(),
+        getForeignObjectAsync: () => Promise.resolve({ common: { language: 'de' } }),
         delObjectAsync: () => Promise.resolve(),
         setState: (id: string, state: ioBroker.SettableState) => {
             written.push([id, (state as ioBroker.State).val]);
@@ -117,8 +124,9 @@ describe('library: a state got a new name', () => {
         const state = { val: true, ts: 1, ack: true };
         const start = (): Promise<void> =>
             library.initStates(Object.fromEntries(Object.keys(objects).map(id => [`espresense.0.${id}`, state])));
+        await library.init(I18n);
         await start();
-        const name = await library.getTranslationObj('genericStateObjects.presense');
+        const name = library.getTranslationObj('genericStateObjects.presense');
         const definition = (): ioBroker.StateObject => ({ ...number(), common: { ...number().common, name } });
         await library.writedp('devices.phone.presense', true, definition());
         await library.writedp('devices.phone.flur.presense', true, definition());
@@ -158,5 +166,30 @@ describe('library: states are loaded twice at the start', () => {
         expect(library.readdb('rooms.a.x')?.obj?.common.name).to.equal(number().common.name);
         expect(library.readdb('rooms.c.x')).to.equal(undefined);
         expect(library.readdb('rooms.e.x')?.val).to.equal(9);
+    });
+});
+
+describe('library: names in all languages', () => {
+    const LANGUAGES = ['en', 'de', 'ru', 'pt', 'nl', 'fr', 'it', 'es', 'pl', 'uk', 'zh-cn'];
+    const key = 'genericStateObjects.presense';
+    const textOf = (language: string): string =>
+        JSON.parse(readFileSync(join(__dirname, `../../admin/i18n/${language}.json`), 'utf8'))[key];
+
+    it('has the text of every language', async () => {
+        const { library } = setup();
+        await library.init(I18n);
+        expect(library.getTranslationObj(key)).to.deep.equal(
+            Object.fromEntries(LANGUAGES.map(language => [language, textOf(language)])),
+        );
+        expect(library.getTranslationObj('no such text')).to.equal('no such text');
+        expect(library.getTranslation(key)).to.equal(textOf('de'));
+    });
+
+    it('gives every state its own name', async () => {
+        const { library } = setup();
+        await library.init(I18n);
+        const first = library.getTranslationObj(key) as Record<string, string>;
+        first.en = 'changed';
+        expect((library.getTranslationObj(key) as Record<string, string>).en).to.equal(textOf('en'));
     });
 });

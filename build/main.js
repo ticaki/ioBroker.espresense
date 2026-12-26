@@ -212,7 +212,7 @@ class Espresense extends utils.Adapter {
   async onReady() {
     var _a, _b, _c, _d, _e;
     await this.setState("info.connection", false, true);
-    await this.library.init();
+    await this.library.init(utils.I18n);
     this.log.info(`Starting ${this.name} adapter v${this.version}`);
     const statesBefore = await this.getStatesAsync("*");
     for (const [id, state] of Object.entries(statesBefore)) {
@@ -532,7 +532,7 @@ class Espresense extends utils.Adapter {
     const obj = {
       type: "state",
       common: {
-        name: await this.library.getTranslationObj("room.roomEnum"),
+        name: this.library.getTranslationObj("room.roomEnum"),
         type: "string",
         role: "text",
         def: "",

@@ -1,4 +1,6 @@
 import _fs from 'node:fs';
+import { join } from 'node:path';
+import type { I18n } from '@iobroker/adapter-core';
 import type { statesObjectsType } from './definition';
 // eslint-disable-next-line
 import { genericStateObjects, statesObjects } from './definition';
@@ -72,9 +74,9 @@ class CustomLog {
 
 export class Library extends BaseClass {
     private stateDataBase: { [key: string]: LibraryStateVal } = {};
-    private language: ioBroker.Languages | 'uk' = 'en';
     private forbiddenDirs: string[] = [];
-    private translation: { [key: string]: string } = {};
+    /** texts of all languages, read once at the start */
+    private texts?: Awaited<ReturnType<typeof I18n.init>>;
     defaults = {
         updateStateOnChangeOnly: true,
     };
@@ -86,13 +88,11 @@ export class Library extends BaseClass {
         this.stateDataBase = {};
     }
 
-    async init(): Promise<void> {
-        const obj = await this.adapter.getForeignObjectAsync('system.config');
-        if (obj) {
-            await this.setLanguage(obj.common.language, true);
-        } else {
-            await this.setLanguage('en', true);
-        }
+    /**
+     * @param i18n I18n of adapter-core
+     */
+    async init(i18n: Pick<typeof I18n, 'init'>): Promise<void> {
+        this.texts = await i18n.init(join(__dirname, '../../admin'), this.adapter);
     }
 
     /**
@@ -293,10 +293,10 @@ export class Library extends BaseClass {
             }
             obj._id = `${this.adapter.name}.${this.adapter.instance}.${dp}`;
             if (typeof obj.common.name == 'string') {
-                obj.common.name = await this.getTranslationObj(obj.common.name);
+                obj.common.name = this.getTranslationObj(obj.common.name);
             }
             if (typeof obj.common.desc == 'string') {
-                obj.common.desc = await this.getTranslationObj(obj.common.desc);
+                obj.common.desc = this.getTranslationObj(obj.common.desc);
             }
             if (!del) {
                 await this.adapter.extendObject(dp, obj);
@@ -305,10 +305,10 @@ export class Library extends BaseClass {
             node = this.setdb(dp, obj.type, undefined, stateType, true, Date.now(), obj);
         } else if (node.init && obj && obj.common) {
             if (typeof obj.common.name == 'string') {
-                obj.common.name = await this.getTranslationObj(obj.common.name);
+                obj.common.name = this.getTranslationObj(obj.common.name);
             }
             if (typeof obj.common.desc == 'string') {
-                obj.common.desc = await this.getTranslationObj(obj.common.desc);
+                obj.common.desc = this.getTranslationObj(obj.common.desc);
             }
             if (!del) {
                 const { name: _name, ...common } = obj.common;
@@ -661,7 +661,7 @@ export class Library extends BaseClass {
         const name = newName(
             dp,
             obj.common.name,
-            typeof current === 'string' ? await this.getTranslationObj(current) : current,
+            typeof current === 'string' ? this.getTranslationObj(current) : current,
         );
         if (name) {
             obj.common.name = name;
@@ -749,67 +749,22 @@ export class Library extends BaseClass {
     }
 
     getLocalLanguage(): string {
-        if (this.language) {
-            return this.language;
-        }
-        return 'en-En';
+        return this.adapter.language || 'en-En';
     }
     getTranslation(key: string): string {
-        if (this.translation[key] !== undefined) {
-            return this.translation[key];
-        }
-        return key;
-    }
-    existTranslation(key: string): boolean {
-        return this.translation[key] !== undefined;
+        return this.texts?.translate(key) ?? key;
     }
 
-    async getTranslationObj(key: string): Promise<ioBroker.StringOrTranslated> {
-        const language: (ioBroker.Languages | 'uk')[] = [
-            'en',
-            'de',
-            'ru',
-            'pt',
-            'nl',
-            'fr',
-            'it',
-            'es',
-            'pl',
-            'uk',
-            'zh-cn',
-        ];
-        const result: { [key: string]: string } = {};
-        for (const l of language) {
-            try {
-                const i = await import(`../../admin/i18n/${l}.json`);
-                if (i[key] !== undefined) {
-                    result[l as string] = i[key];
-                }
-            } catch {
-                return key;
-            }
-        }
-        if (result.en == undefined) {
-            return key;
-        }
-        return result as ioBroker.StringOrTranslated;
+    /**
+     * @param key key of a text
+     * @returns the text in all languages, the key itself if there is none
+     */
+    getTranslationObj(key: string): ioBroker.StringOrTranslated {
+        const names = this.texts?.getTranslatedObject(key);
+        // of an unknown text comes back the key as the only language
+        return names?.en === undefined || Object.keys(names).length === 1 ? key : names;
     }
 
-    async setLanguage(language: ioBroker.Languages | 'uk', force = false): Promise<boolean> {
-        if (!language) {
-            language = 'en';
-        }
-        if (force || this.language != language) {
-            try {
-                this.translation = await import(`../../admin/i18n/${language}.json`);
-                this.language = language;
-                return true;
-            } catch {
-                this.log.error(`Language ${language} not exist!`);
-            }
-        }
-        return false;
-    }
     sortText(text: string[]): string[] {
         text.sort((a, b) => {
             const nameA = a.toUpperCase(); // ignore upper and lowercase
@@ -840,7 +795,7 @@ export class Library extends BaseClass {
         if (day) {
             b[0] = b[0].split(' ')[2];
         }
-        return ` ${`${new Date(`${b[1]}/${b[0]}/${new Date().getFullYear()}`).toLocaleString(this.language, {
+        return ` ${`${new Date(`${b[1]}/${b[0]}/${new Date().getFullYear()}`).toLocaleString(this.adapter.language, {
             weekday: day ? 'long' : undefined,
             day: 'numeric',
             month: `long`,

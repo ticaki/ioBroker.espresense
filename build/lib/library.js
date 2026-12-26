@@ -40,6 +40,7 @@ __export(library_exports, {
 });
 module.exports = __toCommonJS(library_exports);
 var import_node_fs = __toESM(require("node:fs"));
+var import_node_path = require("node:path");
 var import_definition = require("./definition");
 var import_ble_identify = require("./ble-identify");
 var import_state_names = require("./state-names");
@@ -91,9 +92,9 @@ _adapter = new WeakMap();
 _prefix = new WeakMap();
 class Library extends BaseClass {
   stateDataBase = {};
-  language = "en";
   forbiddenDirs = [];
-  translation = {};
+  /** texts of all languages, read once at the start */
+  texts;
   defaults = {
     updateStateOnChangeOnly: true
   };
@@ -104,13 +105,11 @@ class Library extends BaseClass {
     super(adapter, "library");
     this.stateDataBase = {};
   }
-  async init() {
-    const obj = await this.adapter.getForeignObjectAsync("system.config");
-    if (obj) {
-      await this.setLanguage(obj.common.language, true);
-    } else {
-      await this.setLanguage("en", true);
-    }
+  /**
+   * @param i18n I18n of adapter-core
+   */
+  async init(i18n) {
+    this.texts = await i18n.init((0, import_node_path.join)(__dirname, "../../admin"), this.adapter);
   }
   /**
    * Write/create from a Json with defined keys, the associated states and channels
@@ -279,10 +278,10 @@ class Library extends BaseClass {
       }
       obj._id = `${this.adapter.name}.${this.adapter.instance}.${dp}`;
       if (typeof obj.common.name == "string") {
-        obj.common.name = await this.getTranslationObj(obj.common.name);
+        obj.common.name = this.getTranslationObj(obj.common.name);
       }
       if (typeof obj.common.desc == "string") {
-        obj.common.desc = await this.getTranslationObj(obj.common.desc);
+        obj.common.desc = this.getTranslationObj(obj.common.desc);
       }
       if (!del) {
         await this.adapter.extendObject(dp, obj);
@@ -291,10 +290,10 @@ class Library extends BaseClass {
       node = this.setdb(dp, obj.type, void 0, stateType, true, Date.now(), obj);
     } else if (node.init && obj && obj.common) {
       if (typeof obj.common.name == "string") {
-        obj.common.name = await this.getTranslationObj(obj.common.name);
+        obj.common.name = this.getTranslationObj(obj.common.name);
       }
       if (typeof obj.common.desc == "string") {
-        obj.common.desc = await this.getTranslationObj(obj.common.desc);
+        obj.common.desc = this.getTranslationObj(obj.common.desc);
       }
       if (!del) {
         const { name: _name, ...common } = obj.common;
@@ -597,7 +596,7 @@ class Library extends BaseClass {
     const name = (0, import_state_names.newName)(
       dp,
       obj.common.name,
-      typeof current === "string" ? await this.getTranslationObj(current) : current
+      typeof current === "string" ? this.getTranslationObj(current) : current
     );
     if (name) {
       obj.common.name = name;
@@ -673,64 +672,20 @@ class Library extends BaseClass {
     }
   }
   getLocalLanguage() {
-    if (this.language) {
-      return this.language;
-    }
-    return "en-En";
+    return this.adapter.language || "en-En";
   }
   getTranslation(key) {
-    if (this.translation[key] !== void 0) {
-      return this.translation[key];
-    }
-    return key;
+    var _a, _b;
+    return (_b = (_a = this.texts) == null ? void 0 : _a.translate(key)) != null ? _b : key;
   }
-  existTranslation(key) {
-    return this.translation[key] !== void 0;
-  }
-  async getTranslationObj(key) {
-    const language = [
-      "en",
-      "de",
-      "ru",
-      "pt",
-      "nl",
-      "fr",
-      "it",
-      "es",
-      "pl",
-      "uk",
-      "zh-cn"
-    ];
-    const result = {};
-    for (const l of language) {
-      try {
-        const i = await Promise.resolve().then(() => __toESM(require(`../../admin/i18n/${l}.json`)));
-        if (i[key] !== void 0) {
-          result[l] = i[key];
-        }
-      } catch {
-        return key;
-      }
-    }
-    if (result.en == void 0) {
-      return key;
-    }
-    return result;
-  }
-  async setLanguage(language, force = false) {
-    if (!language) {
-      language = "en";
-    }
-    if (force || this.language != language) {
-      try {
-        this.translation = await Promise.resolve().then(() => __toESM(require(`../../admin/i18n/${language}.json`)));
-        this.language = language;
-        return true;
-      } catch {
-        this.log.error(`Language ${language} not exist!`);
-      }
-    }
-    return false;
+  /**
+   * @param key key of a text
+   * @returns the text in all languages, the key itself if there is none
+   */
+  getTranslationObj(key) {
+    var _a;
+    const names = (_a = this.texts) == null ? void 0 : _a.getTranslatedObject(key);
+    return (names == null ? void 0 : names.en) === void 0 || Object.keys(names).length === 1 ? key : names;
   }
   sortText(text) {
     text.sort((a, b) => {
@@ -761,7 +716,7 @@ class Library extends BaseClass {
     if (day) {
       b[0] = b[0].split(" ")[2];
     }
-    return ` ${`${(/* @__PURE__ */ new Date(`${b[1]}/${b[0]}/${(/* @__PURE__ */ new Date()).getFullYear()}`)).toLocaleString(this.language, {
+    return ` ${`${(/* @__PURE__ */ new Date(`${b[1]}/${b[0]}/${(/* @__PURE__ */ new Date()).getFullYear()}`)).toLocaleString(this.adapter.language, {
       weekday: day ? "long" : void 0,
       day: "numeric",
       month: `long`

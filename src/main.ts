@@ -221,7 +221,7 @@ export class Espresense extends utils.Adapter {
     private async onReady(): Promise<void> {
         // Reset the connection indicator during startup
         await this.setState('info.connection', false, true);
-        await this.library.init();
+        await this.library.init(utils.I18n);
         this.log.info(`Starting ${this.name} adapter v${this.version}`);
         const statesBefore = await this.getStatesAsync('*');
         for (const [id, state] of Object.entries(statesBefore)) {
@@ -575,7 +575,7 @@ export class Espresense extends utils.Adapter {
         const obj: ioBroker.SettableStateObject = {
             type: 'state',
             common: {
-                name: await this.library.getTranslationObj('room.roomEnum'),
+                name: this.library.getTranslationObj('room.roomEnum'),
                 type: 'string',
                 role: 'text',
                 def: '',
