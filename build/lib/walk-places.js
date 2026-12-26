@@ -50,27 +50,31 @@ const LYING_CLEAR_DB = 4.5;
 const LYING_WINDOW_MS = 5e3;
 const LYING_RECEIVERS = 3;
 const CELL = 3;
-function between(list, from, to) {
-  const first = (ms) => {
-    let [low, high] = [0, list.length];
-    while (low < high) {
-      const mid = low + high >> 1;
-      if (list[mid][0] < ms) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
+function firstOf(list, ms) {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const mid = low + high >> 1;
+    if (list[mid][0] < ms) {
+      low = mid + 1;
+    } else {
+      high = mid;
     }
-    return low;
-  };
-  return list.slice(first(from), first(to));
+  }
+  return low;
 }
 function profileOf(walk, from, to) {
   const profile = {};
-  for (const [receiver, list] of Object.entries(walk.samples)) {
-    const own = between(list, from, to);
-    if (own.length >= 2) {
-      profile[receiver] = own.reduce((sum, [, rssi]) => sum + rssi, 0) / own.length;
+  for (const receiver of Object.keys(walk.samples)) {
+    const list = walk.samples[receiver];
+    const first = firstOf(list, from);
+    const end = firstOf(list, to);
+    if (end - first >= 2) {
+      let sum = 0;
+      for (let i = first; i < end; i++) {
+        sum += list[i][1];
+      }
+      profile[receiver] = sum / (end - first);
     }
   }
   return profile;
@@ -141,25 +145,35 @@ function along(path, share) {
   const mix = (k) => Math.round((path[i][k] + (path[i + 1][k] - path[i][k]) * part) * 100) / 100;
   return [mix(0), mix(1)];
 }
-function heard(reports, minSd) {
-  const packets = reports.reduce((sum, [, , n]) => sum + n, 0);
-  const mean = reports.reduce((sum, [, rssi, n]) => sum + rssi * n, 0) / packets;
-  const sd = Math.sqrt(reports.reduce((sum, [, rssi, n]) => sum + n * (rssi - mean) ** 2, 0) / packets);
+function heard(list, first, end, minSd) {
+  let packets = 0;
+  let sum = 0;
+  for (let i = first; i < end; i++) {
+    packets += list[i][2];
+    sum += list[i][1] * list[i][2];
+  }
+  const mean = sum / packets;
+  let squares = 0;
+  for (let i = first; i < end; i++) {
+    squares += list[i][2] * (list[i][1] - mean) ** 2;
+  }
   return {
     heard: true,
     rssi: Math.round(mean * 10) / 10,
-    sd: Math.round(Math.max(sd, minSd) * 10) / 10,
-    n: reports.length
+    sd: Math.round(Math.max(Math.sqrt(squares / packets), minSd) * 10) / 10,
+    n: end - first
   };
 }
 function signalsOf(walk, receivers, from, to) {
   return receivers.map((receiver) => {
-    var _a;
+    var _a, _b, _c;
     const list = (_a = walk.samples[receiver]) != null ? _a : [];
-    const within = (margin) => between(list, from - margin, to + margin);
-    const own = within(0);
-    const around = own.length ? [] : within(AROUND_MS);
-    return own.length ? heard(own, MIN_SD) : around.length ? heard(around, MIN_SD_AROUND) : walk.working.includes(receiver) ? { heard: false } : void 0;
+    const within = (margin, minSd) => {
+      const first = firstOf(list, from - margin);
+      const end = firstOf(list, to + margin);
+      return end > first ? heard(list, first, end, minSd) : void 0;
+    };
+    return (_c = (_b = within(0, MIN_SD)) != null ? _b : within(AROUND_MS, MIN_SD_AROUND)) != null ? _c : walk.working.includes(receiver) ? { heard: false } : void 0;
   });
 }
 const LARGEST = 32767;

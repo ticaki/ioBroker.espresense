@@ -51,8 +51,10 @@ function defaultLevel(type) {
   return METAL.test(type) ? "full" : "normal";
 }
 function crossing(a, b, c, d) {
-  const [rx, ry] = [b[0] - a[0], b[1] - a[1]];
-  const [sx, sy] = [d[0] - c[0], d[1] - c[1]];
+  const rx = b[0] - a[0];
+  const ry = b[1] - a[1];
+  const sx = d[0] - c[0];
+  const sy = d[1] - c[1];
   const det = rx * sy - ry * sx;
   if (Math.abs(det) < 1e-12) {
     return void 0;
@@ -73,7 +75,7 @@ function cholesky(A) {
     }
   }
   return (b) => {
-    const x = [...b];
+    const x = b.slice();
     for (let i = 0; i < n; i++) {
       for (let k = 0; k < i; k++) {
         x[i] -= A[i][k] * x[k];
@@ -113,6 +115,8 @@ class WallModel {
   /** estimated value per property, the prior where nothing was learned */
   values = /* @__PURE__ */ new Map();
   fields = /* @__PURE__ */ new Map();
+  plans = /* @__PURE__ */ new Map();
+  priors = /* @__PURE__ */ new Map();
   roomOf = /* @__PURE__ */ new Map();
   floorOf(p) {
     var _a;
@@ -121,9 +125,32 @@ class WallModel {
   room(p, floor) {
     return this.house.rooms.find((r) => r.floor === floor && (0, import_house_plan.insidePolygon)(p, r.points));
   }
+  planOf(floor) {
+    let plan = this.plans.get(floor);
+    if (!plan) {
+      const { walls, openings, obstacles } = this.house;
+      plan = {
+        walls: walls.flatMap(
+          (wall, index) => wall.floor === floor ? [{ index, wall, length: Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]) }] : []
+        ),
+        openings: openings.filter((o) => o.floor === floor).map((o) => ({ door: o.kind === "door", line: [o.a, o.b] })),
+        obstacles: obstacles.filter((o) => o.floor === floor),
+        elevation: (0, import_house_plan.elevationOf)(this.house, floor)
+      };
+      this.plans.set(floor, plan);
+    }
+    return plan;
+  }
   prior(key) {
+    let prior = this.priors.get(key);
+    if (!prior) {
+      prior = this.usual(key[0], key.slice(1));
+      this.priors.set(key, prior);
+    }
+    return prior;
+  }
+  usual(kind, id) {
     var _a, _b, _c;
-    const [kind, id] = [key[0], key.slice(1)];
     switch (kind) {
       case "L":
         return LOUDNESS;
@@ -163,65 +190,78 @@ class WallModel {
   calculate(receiver, place, floor) {
     var _a;
     if (!receiver.place) {
-      return /* @__PURE__ */ new Map([
+      return [
         ["L", 1],
         [`O${receiver.id}`, 1]
-      ]);
+      ];
     }
     const { x, y, z } = receiver.place;
     const from = [x, y];
     const own = this.floorOf(receiver.place);
-    const height = (f) => (0, import_house_plan.elevationOf)(this.house, f);
+    const plan = this.planOf(floor);
     const distance = Math.hypot(
       place[0] - from[0],
       place[1] - from[1],
-      height(own) + (z != null ? z : RECEIVER_HEIGHT) - height(floor) - DEVICE_HEIGHT
+      this.planOf(own).elevation + (z != null ? z : RECEIVER_HEIGHT) - plan.elevation - DEVICE_HEIGHT
     );
-    const result = /* @__PURE__ */ new Map([
+    const result = [
       ["L", 1],
       ["N", -10 * Math.log10(Math.max(distance, 0.5))],
       [`O${receiver.id}`, 1]
-    ]);
+    ];
     if (own !== floor) {
       const floors = ((_a = this.house.floors) != null ? _a : []).map((f) => f.id);
       const between = Math.abs(floors.indexOf(own != null ? own : "") - floors.indexOf(floor != null ? floor : ""));
-      return result.set("C", -Math.max(between, 1));
+      result.push(["C", -Math.max(between, 1)]);
+      return result;
     }
     const flat = Math.hypot(place[0] - from[0], place[1] - from[1]) || 1;
-    this.house.walls.forEach((wall, i) => {
-      var _a2;
-      const hit = wall.floor === floor && crossing(from, place, wall.a, wall.b);
+    for (const { index, wall, length } of plan.walls) {
+      const hit = crossing(from, place, wall.a, wall.b);
       if (!hit) {
-        return;
+        continue;
       }
       const at = [from[0] + (place[0] - from[0]) * hit[0], from[1] + (place[1] - from[1]) * hit[0]];
-      const opening = this.house.openings.find(
-        (o) => o.floor === floor && (0, import_house_plan.nearestOnPolygon)(at, [o.a, o.b]).distance < 0.05
-      );
+      const opening = plan.openings.find((o) => (0, import_house_plan.nearestOnPolygon)(at, o.line).distance < 0.05);
       if (opening) {
-        const key = opening.kind === "door" ? "D" : "G";
-        result.set(key, ((_a2 = result.get(key)) != null ? _a2 : 0) - 1);
-        return;
+        const key = opening.door ? "D" : "G";
+        const before = result.find((f) => f[0] === key);
+        if (before) {
+          before[1]--;
+        } else {
+          result.push([key, -1]);
+        }
+        continue;
       }
-      const length = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]);
       const sine = Math.abs(
         (place[0] - from[0]) * (wall.b[1] - wall.a[1]) - (place[1] - from[1]) * (wall.b[0] - wall.a[0])
       ) / (flat * length);
-      result.set(`W${i}`, -wall.thickness * Math.min(1 / Math.max(sine, 0.01), MAX_SLANT));
-    });
-    for (const obstacle of this.house.obstacles.filter((o) => o.floor === floor)) {
-      const hits = obstacle.points.map((p, i) => {
-        var _a2;
-        return (_a2 = crossing(from, place, p, obstacle.points[(i + 1) % obstacle.points.length])) == null ? void 0 : _a2[0];
-      }).filter((t) => t !== void 0);
-      if ((0, import_house_plan.insidePolygon)(from, obstacle.points)) {
-        hits.push(0);
+      result.push([`W${index}`, -wall.thickness * Math.min(1 / Math.max(sine, 0.01), MAX_SLANT)]);
+    }
+    for (const { id, points } of plan.obstacles) {
+      let hits = 0;
+      let first = Infinity;
+      let last = -Infinity;
+      for (let i = 0; i < points.length; i++) {
+        const hit = crossing(from, place, points[i], points[(i + 1) % points.length]);
+        if (hit) {
+          hits++;
+          first = Math.min(first, hit[0]);
+          last = Math.max(last, hit[0]);
+        }
       }
-      if ((0, import_house_plan.insidePolygon)(place, obstacle.points)) {
-        hits.push(1);
+      if ((0, import_house_plan.insidePolygon)(from, points)) {
+        hits++;
+        first = 0;
+        last = Math.max(last, 0);
       }
-      if (hits.length > 1) {
-        result.set(`F${obstacle.id}`, -(Math.max(...hits) - Math.min(...hits)) * flat);
+      if ((0, import_house_plan.insidePolygon)(place, points)) {
+        hits++;
+        first = Math.min(first, 1);
+        last = 1;
+      }
+      if (hits > 1) {
+        result.push([`F${id}`, -(last - first) * flat]);
       }
     }
     return result;
@@ -229,8 +269,9 @@ class WallModel {
   sum(features) {
     var _a;
     let result = 0;
-    for (const [key, factor] of features) {
-      result += factor * ((_a = this.values.get(key)) != null ? _a : this.prior(key).value);
+    for (let i = 0; i < features.length; i++) {
+      const feature = features[i];
+      result += feature[1] * ((_a = this.values.get(feature[0])) != null ? _a : this.prior(feature[0]).value);
     }
     return result;
   }
@@ -251,7 +292,7 @@ class WallModel {
         }
       }
     }
-    const keys = [...new Set(rows.flatMap((r) => [...r.features.keys()]))];
+    const keys = [...new Set(rows.flatMap((r) => r.features.map((f) => f[0])))];
     if (!keys.length) {
       return;
     }
@@ -309,7 +350,7 @@ class WallModel {
       return (s == null ? void 0 : s.heard) ? s.rssi - this.sum(this.features(receiver, [p.x, p.y], this.floorOf(p))) : 0;
     });
     const solve = cholesky(K);
-    this.fields.set(receiver.id, { points: known, weights: solve(errors), solve });
+    this.fields.set(receiver.id, { spots, weights: solve(errors), solve });
   }
   /**
    * Expected signal strengths at a place.
@@ -327,10 +368,16 @@ class WallModel {
       let variance = FIELD_SD ** 2;
       const field = this.fields.get(receiver.id);
       if (field) {
-        const k = field.points.map((p) => this.similarity(spot, this.spotOf(p)));
-        rssi += k.reduce((sum, v, i) => sum + v * field.weights[i], 0);
+        const k = field.spots.map((s) => this.similarity(spot, s));
         const reduced = field.solve(k);
-        variance -= k.reduce((sum, v, i) => sum + v * reduced[i], 0);
+        let learned = 0;
+        let explained = 0;
+        for (let i = 0; i < k.length; i++) {
+          learned += k[i] * field.weights[i];
+          explained += k[i] * reduced[i];
+        }
+        rssi += learned;
+        variance -= explained;
       }
       variance = Math.max(variance, 0);
       result[receiver.id] = { rssi, variance, hidden: (HIDDEN_SD / FIELD_SD) ** 2 * variance };

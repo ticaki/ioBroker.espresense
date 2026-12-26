@@ -256,8 +256,8 @@ class Learning {
     this.options = options;
   }
   data = emptyData();
-  /** what the switches for all devices allow: the learned points, and the walks if they are used */
-  chosen = {
+  /** see chosen; undefined: something changed, it is made again when it is needed */
+  built = {
     walkPoints: [],
     points: [],
     enough: false,
@@ -332,11 +332,6 @@ class Learning {
         `The walk in ${this.data.walking.room} was interrupted by a restart and is lost, please repeat it`
       );
     }
-    if (this.data.points.length) {
-      this.host.log.info(
-        `${this.data.points.length} learned points in ${new Set(this.data.points.map((p) => p.room)).size} rooms, ${this.active ? "used for rooms and positions" : "not used"}`
-      );
-    }
     if (this.waitingFollow) {
       this.followPlan(this.waitingFollow);
       this.waitingFollow = void 0;
@@ -380,6 +375,15 @@ class Learning {
   get active() {
     return !!this.usedFor("");
   }
+  /** Tell in the log what is used. Only once everything is loaded: the model has to be made for it. */
+  logUse() {
+    const { points } = this.data;
+    if (points.length) {
+      this.host.log.info(
+        `${points.length} learned points in ${new Set(points.map((p) => p.room)).size} rooms, ${this.active ? "used for rooms and positions" : "not used"}`
+      );
+    }
+  }
   useOf(device) {
     var _a;
     return (_a = this.data.devices) == null ? void 0 : _a.find((d) => d.device === device);
@@ -421,12 +425,22 @@ class Learning {
       return this.chosen;
     }
     if (!this.everything) {
+      const { chosen } = this;
       const receivers = this.modelReceivers;
       const walkPoints = this.placesOfWalks();
-      this.everything = walkPoints.length ? this.compareWith(walkPoints) : this.chosen;
+      this.everything = walkPoints.length ? this.compareWith(walkPoints) : chosen;
       this.modelReceivers = receivers;
     }
     return this.everything;
+  }
+  /**
+   * What the switches for all devices allow: the learned points, and the walks if they are used. Several changes in a
+   * row, as at the start, make it only once.
+   */
+  get chosen() {
+    var _a;
+    (_a = this.built) != null ? _a : this.built = this.compareWith(this.data.useWalks ? this.placesOfWalks() : []);
+    return this.built;
   }
   compareWith(walkPoints) {
     const points = [...this.groupedPoints, ...walkPoints];
@@ -512,7 +526,7 @@ class Learning {
    */
   decide(device, byDistance) {
     var _a, _b;
-    if ((this.openFloor || this.withoutPoints && !this.pointsEnough) && this.tracker.receiverIds.length !== this.modelReceivers) {
+    if (this.built && (this.openFloor || this.withoutPoints && !this.pointsEnough) && this.tracker.receiverIds.length !== this.modelReceivers) {
       this.rebuild();
     }
     const from = this.usedFor(device);
@@ -1067,7 +1081,7 @@ class Learning {
     }
   }
   rebuild() {
-    this.chosen = this.compareWith(this.data.useWalks ? this.placesOfWalks() : []);
+    this.built = void 0;
     this.everything = void 0;
     this.outside = void 0;
     this.pointsEnough = enough(this.groupedPoints);
@@ -1414,8 +1428,8 @@ class Learning {
     if (!this.ready) {
       return;
     }
-    this.rebuild();
     if (!house) {
+      this.rebuild();
       return;
     }
     let changed = false;

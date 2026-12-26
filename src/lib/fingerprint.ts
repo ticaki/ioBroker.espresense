@@ -259,7 +259,16 @@ export class FingerprintModel {
                 ...(p.placeless ? { placeless: true } : {}),
                 parts: [[p, 1]],
             }));
-        this.references.push(...single, ...places.map(p => this.fromPlace(p)));
+        const inRoom = new Map<string, LearnedPoint[]>();
+        for (const { room } of places) {
+            if (!inRoom.has(room)) {
+                inRoom.set(
+                    room,
+                    points.filter(p => p.room === room && !p.walk),
+                );
+            }
+        }
+        this.references.push(...single, ...places.map(p => this.fromPlace(p, inRoom.get(p.room) ?? [])));
         this.rooms = new Set(this.references.map(r => r.room));
         // the places of a walk lie close together already
         const apart = single.filter(r => !r.dense);
@@ -273,11 +282,15 @@ export class FingerprintModel {
         }
     }
 
-    private fromPlace(place: ExpectedPlace): Reference {
+    /**
+     * @param place expected signals at a place
+     * @param points learned points of its room, without those of walks
+     * @returns the place for comparing
+     */
+    private fromPlace(place: ExpectedPlace, points: LearnedPoint[]): Reference {
         const expected = this.receivers.map(r => place.expected[r]);
         // only to explain a result: the learned points nearby
-        const near = this.points
-            .filter(p => p.room === place.room && !p.walk)
+        const near = points
             .map((p): [LearnedPoint, number] => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)])
             .sort((a, b) => b[1] - a[1])
             .slice(0, 2);

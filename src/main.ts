@@ -563,6 +563,7 @@ export class Espresense extends utils.Adapter {
         for (const room of this.learning.learnRooms) {
             this.roomEnums.register(room.id);
         }
+        this.learning.logUse();
     }
 
     private async writeRoomEnum(

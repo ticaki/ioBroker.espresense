@@ -113,7 +113,19 @@ class FingerprintModel {
       ...p.placeless ? { placeless: true } : {},
       parts: [[p, 1]]
     }));
-    this.references.push(...single, ...places.map((p) => this.fromPlace(p)));
+    const inRoom = /* @__PURE__ */ new Map();
+    for (const { room } of places) {
+      if (!inRoom.has(room)) {
+        inRoom.set(
+          room,
+          points.filter((p) => p.room === room && !p.walk)
+        );
+      }
+    }
+    this.references.push(...single, ...places.map((p) => {
+      var _a;
+      return this.fromPlace(p, (_a = inRoom.get(p.room)) != null ? _a : []);
+    }));
     this.rooms = new Set(this.references.map((r) => r.room));
     const apart = single.filter((r) => !r.dense);
     for (let i = 0; i < apart.length; i++) {
@@ -134,9 +146,14 @@ class FingerprintModel {
   rooms;
   /** factor of the uncertainty, found by leaving out each learned point once (see Learning) */
   uncertaintyScale = 1;
-  fromPlace(place) {
+  /**
+   * @param place expected signals at a place
+   * @param points learned points of its room, without those of walks
+   * @returns the place for comparing
+   */
+  fromPlace(place, points) {
     const expected = this.receivers.map((r) => place.expected[r]);
-    const near = this.points.filter((p) => p.room === place.room && !p.walk).map((p) => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)]).sort((a, b) => b[1] - a[1]).slice(0, 2);
+    const near = points.map((p) => [p, 1 / (0.25 + (p.x - place.x) ** 2 + (p.y - place.y) ** 2)]).sort((a, b) => b[1] - a[1]).slice(0, 2);
     const total = near.reduce((sum, [, w]) => sum + w, 0);
     return {
       room: place.room,

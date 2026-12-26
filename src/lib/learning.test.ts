@@ -670,6 +670,26 @@ describe('learning', () => {
         expect(learning.calibration).to.equal('due');
     });
 
+    it('changes in a row, as at the start, make the model only once and only if it is needed', () => {
+        const w = new World();
+        w.learnAll();
+        w.send('learnEnable', { enabled: true });
+        const learning = w.learning as any;
+        const create = learning.createModel.bind(learning);
+        let made = 0;
+        learning.createModel = (...args: unknown[]): unknown => {
+            made++;
+            return create(...args);
+        };
+        learning.load(learning.data);
+        w.learning.houseChanged();
+        w.learning.houseChanged();
+        expect(made).to.equal(0);
+        w.learning.logUse();
+        expect(w.learning.active).to.equal(true);
+        expect(made).to.equal(1);
+    });
+
     it('a base: the points of the other device are converted, a real measurement wins', () => {
         const w = new World();
         w.learnAll();

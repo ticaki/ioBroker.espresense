@@ -81,35 +81,39 @@ export type WalkHead = Omit<Walk, 'samples' | 'decisions'> & {
 };
 
 /**
- * Reports of a time span. A long walk has thousands of reports and hundreds of windows, so they are not all looked at.
+ * Place of the first report of a time span. A long walk has thousands of reports and hundreds of windows, so they are
+ * neither all looked at nor copied: a span is the reports from one place up to another.
  *
  * @param list reports in the order of time
- * @param from first ms
- * @param to end, not included
- * @returns the reports in between
+ * @param ms start of the span
+ * @returns index of the first report at that time or later
  */
-function between(list: WalkSample[], from: number, to: number): WalkSample[] {
-    const first = (ms: number): number => {
-        let [low, high] = [0, list.length];
-        while (low < high) {
-            const mid = (low + high) >> 1;
-            if (list[mid][0] < ms) {
-                low = mid + 1;
-            } else {
-                high = mid;
-            }
+function firstOf(list: WalkSample[], ms: number): number {
+    let low = 0;
+    let high = list.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (list[mid][0] < ms) {
+            low = mid + 1;
+        } else {
+            high = mid;
         }
-        return low;
-    };
-    return list.slice(first(from), first(to));
+    }
+    return low;
 }
 
 function profileOf(walk: Walk, from: number, to: number): Profile {
     const profile: Profile = {};
-    for (const [receiver, list] of Object.entries(walk.samples)) {
-        const own = between(list, from, to);
-        if (own.length >= 2) {
-            profile[receiver] = own.reduce((sum, [, rssi]) => sum + rssi, 0) / own.length;
+    for (const receiver of Object.keys(walk.samples)) {
+        const list = walk.samples[receiver];
+        const first = firstOf(list, from);
+        const end = firstOf(list, to);
+        if (end - first >= 2) {
+            let sum = 0;
+            for (let i = first; i < end; i++) {
+                sum += list[i][1];
+            }
+            profile[receiver] = sum / (end - first);
         }
     }
     return profile;
@@ -213,31 +217,46 @@ function along(path: Place[], share: number): Place {
     return [mix(0), mix(1)];
 }
 
-function heard(reports: WalkSample[], minSd: number): Signals[string] {
-    const packets = reports.reduce((sum, [, , n]) => sum + n, 0);
-    const mean = reports.reduce((sum, [, rssi, n]) => sum + rssi * n, 0) / packets;
-    const sd = Math.sqrt(reports.reduce((sum, [, rssi, n]) => sum + n * (rssi - mean) ** 2, 0) / packets);
+/**
+ * @param list reports of a receiver
+ * @param first index of the first one
+ * @param end index after the last one
+ * @param minSd deviation at least
+ * @returns what they say together
+ */
+function heard(list: WalkSample[], first: number, end: number, minSd: number): Signals[string] {
+    let packets = 0;
+    let sum = 0;
+    for (let i = first; i < end; i++) {
+        packets += list[i][2];
+        sum += list[i][1] * list[i][2];
+    }
+    const mean = sum / packets;
+    let squares = 0;
+    for (let i = first; i < end; i++) {
+        squares += list[i][2] * (list[i][1] - mean) ** 2;
+    }
     return {
         heard: true,
         rssi: Math.round(mean * 10) / 10,
-        sd: Math.round(Math.max(sd, minSd) * 10) / 10,
-        n: reports.length,
+        sd: Math.round(Math.max(Math.sqrt(squares / packets), minSd) * 10) / 10,
+        n: end - first,
     };
 }
 
 function signalsOf(walk: Walk, receivers: string[], from: number, to: number): (Signals[string] | undefined)[] {
     return receivers.map(receiver => {
         const list = walk.samples[receiver] ?? [];
-        const within = (margin: number): WalkSample[] => between(list, from - margin, to + margin);
-        const own = within(0);
-        const around = own.length ? [] : within(AROUND_MS);
-        return own.length
-            ? heard(own, MIN_SD)
-            : around.length
-              ? heard(around, MIN_SD_AROUND)
-              : walk.working.includes(receiver)
-                ? { heard: false }
-                : undefined;
+        const within = (margin: number, minSd: number): Signals[string] | undefined => {
+            const first = firstOf(list, from - margin);
+            const end = firstOf(list, to + margin);
+            return end > first ? heard(list, first, end, minSd) : undefined;
+        };
+        return (
+            within(0, MIN_SD) ??
+            within(AROUND_MS, MIN_SD_AROUND) ??
+            (walk.working.includes(receiver) ? { heard: false } : undefined)
+        );
     });
 }
 
