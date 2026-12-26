@@ -10,6 +10,7 @@ import {
     type HousePlacement,
 } from '../../src/lib/house-plan';
 import { iconUri } from '../../src/lib/device-looks';
+import { NOT_HOME } from '../../src/lib/room-assignment';
 import FloorplanCanvas, {
     type CanvasDevice,
     type CanvasNode,
@@ -560,6 +561,7 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
             // room is the nearest receiver by distance, roomName what was recognised
             const room = text('room');
             const roomName = text('roomName');
+            const shown = roomName ?? room;
             return {
                 id,
                 name,
@@ -568,7 +570,7 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
                 named: configured.has(id) || (name !== id && cleanId(name) !== id),
                 pos: parsePosition(this.values[`${prefix}${id}.position`]),
                 quality: this.num(`devices.${id}.positionQuality`),
-                room: roomName ?? room,
+                room: shown === NOT_HOME ? this.tr('prAway') : shown,
                 floor: this.floorOfDevice(text('roomId'), roomName, room),
                 distances,
             };
@@ -722,7 +724,7 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
             return typeof val === 'string' && val ? val : undefined;
         };
         const nearest = value('room');
-        if (!nearest || nearest === 'not_home') {
+        if (!nearest || nearest === NOT_HOME) {
             return undefined;
         }
         return (learn?.devices.some(d => d.device === device && d.on) && value('roomName')) || this.roomName(nearest);

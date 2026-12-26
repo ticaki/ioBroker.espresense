@@ -38,7 +38,6 @@ import {
 } from './learn';
 import HouseBar from './HouseBar';
 import { elevationOf } from '../../src/lib/house-plan';
-import { NOT_HOME } from '../../src/lib/room-assignment';
 import { groupMarks } from '../../src/lib/same-mark';
 import { PointHeight } from './HeightField';
 import LearnWizard from './LearnWizard';
@@ -968,9 +967,7 @@ export default class Floorplan extends PlanBase {
                                     src={d.icon}
                                 />
                             }
-                            label={[d.name, d.room === NOT_HOME ? t('prAway') : d.room, this.floorName(d.floor)]
-                                .filter(Boolean)
-                                .join(' · ')}
+                            label={[d.name, d.room, this.floorName(d.floor)].filter(Boolean).join(' · ')}
                             color={d.id === this.state.selectedDevice ? 'primary' : 'default'}
                             variant={d.pos ? 'filled' : 'outlined'}
                             onClick={() => {
