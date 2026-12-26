@@ -23,6 +23,12 @@ const FORMER_NAMES: { [state: string]: string[] } = {
     ],
 };
 
+/** Earlier roles by the last part of the id */
+const FORMER_ROLES: { [state: string]: string } = {
+    // deprecated, and an absent phone was reported as an unreachable device
+    presense: 'indicator.reachable',
+};
+
 const lastPart = (id: string): string => id.slice(id.lastIndexOf('.') + 1);
 const texts = (name: ioBroker.StringOrTranslated): string[] =>
     typeof name === 'string' ? [name] : Object.values<string>(name);
@@ -56,4 +62,17 @@ export function newName(
         return undefined;
     }
     return has.length === wanted.length && has.every(text => wanted.includes(text)) ? undefined : current;
+}
+
+/**
+ * New role of an existing object. It cannot wait for the next value: a device that is away does not report any.
+ *
+ * @param id id of the state
+ * @param role role of the object
+ * @param current role the adapter gives new objects
+ * @returns the new role, undefined if the object keeps its own: it is up to date or was given by the user
+ */
+export function newRole(id: string, role: string | undefined, current: string | undefined): string | undefined {
+    const former = FORMER_ROLES[lastPart(id)];
+    return former !== undefined && role === former && current !== former ? current : undefined;
 }

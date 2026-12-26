@@ -140,6 +140,47 @@ describe('library: a state got a new name', () => {
     });
 });
 
+describe('library: a state got a new role', () => {
+    it('at the start, also for a device that is away; one of the user stays', async () => {
+        const { library } = setup();
+        const objects: Record<string, ioBroker.StateObject> = {};
+        for (const [id, role] of [
+            ['devices.phone.presense', 'indicator.reachable'],
+            ['devices.phone.flur.presense', 'indicator.reachable'],
+            ['devices.tag.presense', 'indicator'],
+            ['panels.a0b1.online', 'indicator.reachable'],
+        ]) {
+            objects[id] = { ...number(), common: { ...number().common, type: 'boolean', role, name: 'My name' } };
+        }
+        const changes: string[] = [];
+        const adapter = (library as unknown as { adapter: Record<string, unknown> }).adapter;
+        adapter.getObjectAsync = (id: string) => Promise.resolve(objects[id]);
+        adapter.extendObject = (id: string, change: ioBroker.Object) => {
+            changes.push(id);
+            Object.assign(objects[id].common, change.common);
+            return Promise.resolve();
+        };
+        const start = (): Promise<void> =>
+            library.initStates(
+                Object.fromEntries(
+                    Object.keys(objects).map(id => [`espresense.0.${id}`, { val: false, ts: 1, ack: true }]),
+                ),
+            );
+        await library.init(I18n);
+        // nothing is written: the device does not report
+        await start();
+        await start();
+        expect(Object.values(objects).map(o => o.common.role)).to.deep.equal([
+            'sensor.presence',
+            'sensor.presence',
+            'indicator',
+            'indicator.reachable',
+        ]);
+        expect(Object.values(objects).every(o => o.common.name === 'My name')).to.equal(true);
+        expect(changes).to.deep.equal(['devices.phone.presense', 'devices.phone.flur.presense']);
+    });
+});
+
 describe('library: states are loaded twice at the start', () => {
     it('the objects are read once, the values are up to date, what was removed or written meanwhile is not kept', async () => {
         const { library } = setup();

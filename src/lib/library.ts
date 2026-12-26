@@ -6,7 +6,7 @@ import type { statesObjectsType } from './definition';
 import { genericStateObjects, statesObjects } from './definition';
 import type { Espresense } from '../main';
 import { maskIrk } from './ble-identify';
-import { isRenamed, newName } from './state-names';
+import { isRenamed, newName, newRole } from './state-names';
 import { WriteThrottle, type WriteRule } from './write-throttle';
 
 // only change this for other adapters
@@ -645,7 +645,7 @@ export class Library extends BaseClass {
     }
 
     /**
-     * Give a state from an earlier version its new name, unless the user named it.
+     * Give a state from an earlier version its new name and role, unless the user changed them.
      *
      * @param dp id of the state
      * @param obj its object, is changed
@@ -663,9 +663,11 @@ export class Library extends BaseClass {
             obj.common.name,
             typeof current === 'string' ? this.getTranslationObj(current) : current,
         );
-        if (name) {
-            obj.common.name = name;
-            await this.adapter.extendObject(dp, { common: { name } });
+        const role = newRole(dp, obj.common.role, definition.common.role);
+        if (name || role) {
+            const common = { ...(name ? { name } : {}), ...(role ? { role } : {}) };
+            Object.assign(obj.common, common);
+            await this.adapter.extendObject(dp, { common });
         }
     }
 

@@ -582,7 +582,7 @@ class Library extends BaseClass {
     }
   }
   /**
-   * Give a state from an earlier version its new name, unless the user named it.
+   * Give a state from an earlier version its new name and role, unless the user changed them.
    *
    * @param dp id of the state
    * @param obj its object, is changed
@@ -598,9 +598,11 @@ class Library extends BaseClass {
       obj.common.name,
       typeof current === "string" ? this.getTranslationObj(current) : current
     );
-    if (name) {
-      obj.common.name = name;
-      await this.adapter.extendObject(dp, { common: { name } });
+    const role = (0, import_state_names.newRole)(dp, obj.common.role, definition.common.role);
+    if (name || role) {
+      const common = { ...name ? { name } : {}, ...role ? { role } : {} };
+      Object.assign(obj.common, common);
+      await this.adapter.extendObject(dp, { common });
     }
   }
   /**

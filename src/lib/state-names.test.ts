@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { isRenamed, newName } from './state-names';
+import { isRenamed, newName, newRole } from './state-names';
 
 const ID = 'devices.phone.presense';
 const NEW = { en: 'Received', de: 'Empfangen' };
@@ -31,5 +31,16 @@ describe('names of states that changed', () => {
         expect(isRenamed('devices.phone.room')).to.equal(false);
         expect(isRenamed('devices.phone.toString')).to.equal(false);
         expect(newName('devices.phone.room', 'x', NEW)).to.equal(undefined);
+    });
+});
+
+describe('roles of states that changed', () => {
+    it('only the old role is replaced, one of the user and other states stay', () => {
+        const role = 'sensor.presence';
+        expect(newRole(ID, 'indicator.reachable', role)).to.equal(role);
+        expect(newRole(ID, role, role)).to.equal(undefined);
+        expect(newRole(ID, 'indicator', role)).to.equal(undefined);
+        expect(newRole(ID, undefined, role)).to.equal(undefined);
+        expect(newRole('panels.a0b1.online', 'indicator.reachable', role)).to.equal(undefined);
     });
 });

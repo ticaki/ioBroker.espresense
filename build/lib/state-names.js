@@ -19,7 +19,8 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var state_names_exports = {};
 __export(state_names_exports, {
   isRenamed: () => isRenamed,
-  newName: () => newName
+  newName: () => newName,
+  newRole: () => newRole
 });
 module.exports = __toCommonJS(state_names_exports);
 const FORMER_NAMES = {
@@ -39,6 +40,10 @@ const FORMER_NAMES = {
     "\u5728\u573A"
   ]
 };
+const FORMER_ROLES = {
+  // deprecated, and an absent phone was reported as an unreachable device
+  presense: "indicator.reachable"
+};
 const lastPart = (id) => id.slice(id.lastIndexOf(".") + 1);
 const texts = (name) => typeof name === "string" ? [name] : Object.values(name);
 const isRenamed = (id) => Object.hasOwn(FORMER_NAMES, lastPart(id));
@@ -54,9 +59,14 @@ function newName(id, name, current) {
   }
   return has.length === wanted.length && has.every((text) => wanted.includes(text)) ? void 0 : current;
 }
+function newRole(id, role, current) {
+  const former = FORMER_ROLES[lastPart(id)];
+  return former !== void 0 && role === former && current !== former ? current : void 0;
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   isRenamed,
-  newName
+  newName,
+  newRole
 });
 //# sourceMappingURL=state-names.js.map
