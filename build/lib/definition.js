@@ -84,7 +84,7 @@ const genericStateObjects = {
     common: {
       name: "genericStateObjects.presense",
       type: "boolean",
-      role: "indicator.reachable",
+      role: "sensor.presence",
       def: false,
       read: true,
       write: false

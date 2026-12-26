@@ -558,7 +558,7 @@ replaced.
 
 | State | Type | Unit | Writable | Description |
 |---|---|---|---|---|
-| `presense` | boolean | | – | `true` while at least one node reports the device (within `max_distance_ioBroker` if set); reset to `false` after unseenTime. Role `indicator.reachable`, kept for compatibility — use `room` / `home` for new setups. |
+| `presense` | boolean | | – | `true` while at least one node reports the device (within `max_distance_ioBroker` if set); reset to `false` after unseenTime. Role `sensor.presence`, kept for compatibility — use `room` / `home` for new setups. |
 | `room` | string | | – | Nearest node (ESPresense node or NSPanel) by distance, its id below `rooms.*`, or `not_home`; as in 1.0, also with learned points. The room of the device is in `roomId`/`roomName` |
 | `roomId` | string | | – | Current [ioBroker room](#rooms-of-iobroker) (`enum.rooms.…`), `not_home`, or empty if the room has none. Recommended |
 | `roomName` | string | | – | Name of the current room in the language of the system; empty if `not_home`. Recommended |
@@ -785,6 +785,9 @@ the final test show the values of yours.
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (ticaki) `presense` of the devices has the role `sensor.presence` instead of the deprecated `indicator.reachable`: a phone that left is away, not unreachable
+
 ### 2.0.0 (2026-12-26)
 - (ticaki) **BREAKING** for scripts: the single values per receiver below `devices.<id>.<receiver>` (`distance`, `distanceConverted`, `rssi`, `rawRssi`, `rssiVar`, `var`, `int`) are only written every 10 minutes now. To get distances and signal levels on change again (at most every 4 seconds), choose *Current* under *Write the single values per receiver* in the tab *Advanced*. Room, position and presence do not depend on them
 - (ticaki) New tab *Setup*: leads step by step from the connection over the devices to learned rooms and a final test, on a phone or a computer. A map is optional: none, a picture or the plan of the adapter home3d (3D Home)
