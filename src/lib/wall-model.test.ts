@@ -2,7 +2,7 @@ import { expect } from 'chai';
 import { FingerprintModel, type LearnedPoint, type Signals } from './fingerprint';
 import { insidePolygon, placeHouse, readHouse, type House, type Point } from './house-plan';
 import { testPlan } from './house-plan.test';
-import { defaultLevel, gridOf, WallModel, type ObstacleLevel, type ReceiverPlace } from './wall-model';
+import { defaultLevel, gridOf, planCache, WallModel, type ObstacleLevel, type ReceiverPlace } from './wall-model';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { Radio, random, randomFlat, asPlan } = require('../../test/radio-simulation.js');
@@ -61,6 +61,21 @@ describe('wall-model', () => {
         const far = model.expected([9, 1]);
         expect(far.a.variance).to.be.greaterThan(4 * near.a.variance);
         expect(far.a.hidden).to.be.greaterThan(4 * near.a.hidden);
+    });
+
+    it('models of the same plan share what they calculated, a receiver that hangs elsewhere is calculated again', () => {
+        const rooms = house.rooms.map(room => ({ id: room.id, room }));
+        const cells = (x: number, cache = planCache()): unknown =>
+            new WallModel(house, [at('a', x, 5), at('b', 9.9, 5)], [], {}, cache).cells(rooms);
+        const shared = planCache();
+        for (const x of [0.1, 0.1, 3, 0.1]) {
+            expect(cells(x, shared)).to.deep.equal(cells(x));
+        }
+        expect(cells(3, shared)).to.not.deep.equal(cells(0.1, shared));
+        for (const [room, sizes] of shared.grids) {
+            // the second receiver never moved
+            expect(sizes.get(0.5)?.features.size, room.id).to.equal(3);
+        }
     });
 
     it('few or contradictory points do not produce nonsense', () => {

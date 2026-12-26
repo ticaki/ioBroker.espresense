@@ -270,8 +270,8 @@ class Learning {
   outside;
   /** the learned points alone are enough to compare rooms */
   pointsEnough = false;
-  /** influences of the walls, valid for one plan */
-  features = /* @__PURE__ */ new Map();
+  /** what does not change as long as the plan stays, with and without its walls */
+  planCaches = { walls: (0, import_wall_model.planCache)(), open: (0, import_wall_model.planCache)() };
   /** receivers the model without points was made for */
   modelReceivers = 0;
   /** there is a floor without learned points: receivers that appear there change the model */
@@ -1424,7 +1424,7 @@ class Learning {
     var _a;
     const house = this.host.house();
     this.revision++;
-    this.features = /* @__PURE__ */ new Map();
+    this.planCaches = { walls: (0, import_wall_model.planCache)(), open: (0, import_wall_model.planCache)() };
     if (!this.ready) {
       return;
     }
@@ -1531,7 +1531,7 @@ class Learning {
       receivers.filter((r) => r.place || measured.length),
       measured,
       this.host.houseOptions().levels,
-      walls ? this.features : /* @__PURE__ */ new Map()
+      walls ? this.planCaches.walls : this.planCaches.open
     );
     return new import_fingerprint.FingerprintModel(points, model.cells(rooms, size), withoutPoints, floorOf);
   }

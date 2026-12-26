@@ -20,7 +20,7 @@ import {
 import { pointsFor } from './extrapolate';
 import type { HouseOptions } from './house-source';
 import type { PlanFollow } from './plan-follow';
-import { WallModel, type FeatureCache, type ReceiverPlace } from './wall-model';
+import { planCache, WallModel, type ReceiverPlace } from './wall-model';
 import {
     clampIntoRoom,
     nearestOnPolygon,
@@ -659,8 +659,8 @@ export class Learning {
     private outside: Pick<Comparison, 'points' | 'models'> | null | undefined;
     /** the learned points alone are enough to compare rooms */
     private pointsEnough = false;
-    /** influences of the walls, valid for one plan */
-    private features: FeatureCache = new Map();
+    /** what does not change as long as the plan stays, with and without its walls */
+    private planCaches = { walls: planCache(), open: planCache() };
     /** receivers the model without points was made for */
     private modelReceivers = 0;
     /** there is a floor without learned points: receivers that appear there change the model */
@@ -1930,7 +1930,7 @@ export class Learning {
     houseChanged(): void {
         const house = this.host.house();
         this.revision++;
-        this.features = new Map();
+        this.planCaches = { walls: planCache(), open: planCache() };
         if (!this.ready) {
             return;
         }
@@ -2059,7 +2059,7 @@ export class Learning {
             receivers.filter(r => r.place || measured.length),
             measured,
             this.host.houseOptions().levels,
-            walls ? this.features : new Map(),
+            walls ? this.planCaches.walls : this.planCaches.open,
         );
         return new FingerprintModel(points, model.cells(rooms, size), withoutPoints, floorOf);
     }

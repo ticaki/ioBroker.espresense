@@ -20,7 +20,8 @@ var wall_model_exports = {};
 __export(wall_model_exports, {
   WallModel: () => WallModel,
   defaultLevel: () => defaultLevel,
-  gridOf: () => gridOf
+  gridOf: () => gridOf,
+  planCache: () => planCache
 });
 module.exports = __toCommonJS(wall_model_exports);
 var import_house_plan = require("./house-plan");
@@ -47,6 +48,7 @@ const POINT_SD = 2;
 const HIDDEN_SD = 8;
 const CELL_SIZE = 0.5;
 const METAL = /fridge|freezer|water_heater|boiler|battery|server|rack|meter|oven|safe|aquarium/i;
+const planCache = () => ({ grids: /* @__PURE__ */ new Map(), features: /* @__PURE__ */ new Map() });
 function defaultLevel(type) {
   return METAL.test(type) ? "full" : "normal";
 }
@@ -74,9 +76,9 @@ function cholesky(A) {
       A[i][j] = i === j ? Math.sqrt(Math.max(sum, 1e-9)) : sum / A[j][j];
     }
   }
-  return (b) => {
-    const x = b.slice();
+  return (b, x = []) => {
     for (let i = 0; i < n; i++) {
+      x[i] = b[i];
       for (let k = 0; k < i; k++) {
         x[i] -= A[i][k] * x[k];
       }
@@ -97,24 +99,27 @@ class WallModel {
    * @param receivers receivers with a known position
    * @param points learned points, may be empty
    * @param levels furniture that was classified by the user
-   * @param cache influences calculated before for the same plan and the same receivers
+   * @param cache what was calculated before for the same plan
    */
-  constructor(house, receivers, points, levels = {}, cache = /* @__PURE__ */ new Map()) {
+  constructor(house, receivers, points, levels = {}, cache = planCache()) {
     this.house = house;
     this.receivers = receivers;
     this.levels = levels;
     this.cache = cache;
+    this.keys = receivers.map(({ id, place: p }) => `${id} ${p == null ? void 0 : p.x} ${p == null ? void 0 : p.y} ${p == null ? void 0 : p.z} ${p == null ? void 0 : p.floor}`);
     for (const p of points) {
       this.roomOf.set(p, this.room([p.x, p.y], this.floorOf(p)));
     }
     this.fit(points);
-    for (const receiver of receivers) {
-      this.learnField(receiver, points);
-    }
+    receivers.forEach((_, r) => this.learnField(r, points));
   }
   /** estimated value per property, the prior where nothing was learned */
   values = /* @__PURE__ */ new Map();
   fields = /* @__PURE__ */ new Map();
+  /** only used within expectedAt(), which runs for every place and receiver */
+  scratch = { similar: [], solved: [] };
+  /** receiver and where it hangs, for the cache */
+  keys;
   plans = /* @__PURE__ */ new Map();
   priors = /* @__PURE__ */ new Map();
   roomOf = /* @__PURE__ */ new Map();
@@ -173,17 +178,44 @@ class WallModel {
   /**
    * Everything that has an influence on the signal between a receiver and a place.
    *
-   * @param receiver the receiver
+   * @param r index of the receiver
    * @param place the place
    * @param floor its floor
-   * @returns property -> factor
+   * @returns properties with their factors
    */
-  features(receiver, place, floor) {
-    const key = `${receiver.id} ${place[0]} ${place[1]} ${floor != null ? floor : ""}`;
-    let result = this.cache.get(key);
+  features(r, place, floor) {
+    const key = `${this.keys[r]} ${place[0]} ${place[1]} ${floor != null ? floor : ""}`;
+    let result = this.cache.features.get(key);
     if (!result) {
-      result = this.calculate(receiver, place, floor);
-      this.cache.set(key, result);
+      result = this.calculate(this.receivers[r], place, floor);
+      this.cache.features.set(key, result);
+    }
+    return result;
+  }
+  gridIn(room, size) {
+    var _a;
+    const sizes = (_a = this.cache.grids.get(room)) != null ? _a : /* @__PURE__ */ new Map();
+    this.cache.grids.set(room, sizes);
+    let grid = sizes.get(size);
+    if (!grid) {
+      const spots = gridOf(room, size).map(([x, y]) => ({ x, y, floor: room.floor, room }));
+      grid = { spots, features: /* @__PURE__ */ new Map() };
+      sizes.set(size, grid);
+    }
+    return grid;
+  }
+  /**
+   * The same as features() for all places of a room.
+   *
+   * @param r index of the receiver
+   * @param grid the places
+   * @returns the influences per place
+   */
+  featuresIn(r, grid) {
+    let result = grid.features.get(this.keys[r]);
+    if (!result) {
+      result = grid.spots.map((s) => this.calculate(this.receivers[r], [s.x, s.y], s.floor));
+      grid.features.set(this.keys[r], result);
     }
     return result;
   }
@@ -284,13 +316,13 @@ class WallModel {
   fit(points) {
     const rows = [];
     for (const p of points) {
-      for (const receiver of this.receivers) {
-        const s = p.signals[receiver.id];
+      this.receivers.forEach(({ id }, r) => {
+        const s = p.signals[id];
         if (s == null ? void 0 : s.heard) {
-          const features = this.features(receiver, [p.x, p.y], this.floorOf(p));
+          const features = this.features(r, [p.x, p.y], this.floorOf(p));
           rows.push({ features, error: s.rssi - this.sum(features) });
         }
-      }
+      });
     }
     const keys = [...new Set(rows.flatMap((r) => r.features.map((f) => f[0])))];
     if (!keys.length) {
@@ -332,13 +364,14 @@ class WallModel {
   /**
    * What the properties do not explain at the learned points also applies to their surroundings.
    *
-   * @param receiver the receiver
+   * @param r index of the receiver
    * @param points learned points
    */
-  learnField(receiver, points) {
+  learnField(r, points) {
+    const { id } = this.receivers[r];
     const known = points.filter((p) => {
       var _a;
-      return (_a = p.signals[receiver.id]) == null ? void 0 : _a.heard;
+      return (_a = p.signals[id]) == null ? void 0 : _a.heard;
     });
     if (!known.length) {
       return;
@@ -346,11 +379,11 @@ class WallModel {
     const spots = known.map((p) => this.spotOf(p));
     const K = spots.map((p, i) => spots.map((q, j) => this.similarity(p, q) + (i === j ? POINT_SD ** 2 : 0)));
     const errors = known.map((p) => {
-      const s = p.signals[receiver.id];
-      return (s == null ? void 0 : s.heard) ? s.rssi - this.sum(this.features(receiver, [p.x, p.y], this.floorOf(p))) : 0;
+      const s = p.signals[id];
+      return (s == null ? void 0 : s.heard) ? s.rssi - this.sum(this.features(r, [p.x, p.y], this.floorOf(p))) : 0;
     });
     const solve = cholesky(K);
-    this.fields.set(receiver.id, { spots, weights: solve(errors), solve });
+    this.fields.set(id, { spots, weights: solve(errors), solve });
   }
   /**
    * Expected signal strengths at a place.
@@ -361,20 +394,27 @@ class WallModel {
    */
   expected(place, room = this.room(place, this.house.base)) {
     const floor = room ? room.floor : this.house.base;
-    const spot = { x: place[0], y: place[1], floor, room };
+    return this.expectedAt({ x: place[0], y: place[1], floor, room }, (r) => this.features(r, place, floor));
+  }
+  expectedAt(spot, featuresOf) {
     const result = {};
-    for (const receiver of this.receivers) {
-      let rssi = this.sum(this.features(receiver, place, floor));
+    for (let r = 0; r < this.receivers.length; r++) {
+      const receiver = this.receivers[r];
+      let rssi = this.sum(featuresOf(r));
       let variance = FIELD_SD ** 2;
       const field = this.fields.get(receiver.id);
       if (field) {
-        const k = field.spots.map((s) => this.similarity(spot, s));
-        const reduced = field.solve(k);
+        const { similar, solved } = this.scratch;
+        const n = field.spots.length;
+        for (let i = 0; i < n; i++) {
+          similar[i] = this.similarity(spot, field.spots[i]);
+        }
+        field.solve(similar, solved);
         let learned = 0;
         let explained = 0;
-        for (let i = 0; i < k.length; i++) {
-          learned += k[i] * field.weights[i];
-          explained += k[i] * reduced[i];
+        for (let i = 0; i < n; i++) {
+          learned += similar[i] * field.weights[i];
+          explained += similar[i] * solved[i];
         }
         rssi += learned;
         variance -= explained;
@@ -392,9 +432,16 @@ class WallModel {
    * @returns the places with their expected signals
    */
   cells(rooms, size = CELL_SIZE) {
-    return rooms.flatMap(
-      ({ id, room }) => gridOf(room, size).map(([x, y]) => ({ room: id, x, y, expected: this.expected([x, y], room) }))
-    );
+    return rooms.flatMap(({ id, room }) => {
+      const grid = this.gridIn(room, size);
+      const features = this.receivers.map((_, r) => this.featuresIn(r, grid));
+      return grid.spots.map((spot, i) => ({
+        room: id,
+        x: spot.x,
+        y: spot.y,
+        expected: this.expectedAt(spot, (r) => features[r][i])
+      }));
+    });
   }
   /** Estimated properties for the log and tests. */
   get properties() {
@@ -417,6 +464,7 @@ function gridOf(room, size = CELL_SIZE) {
 0 && (module.exports = {
   WallModel,
   defaultLevel,
-  gridOf
+  gridOf,
+  planCache
 });
 //# sourceMappingURL=wall-model.js.map

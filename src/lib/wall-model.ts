@@ -80,9 +80,19 @@ type FloorPlan = {
     obstacles: House['obstacles'];
     elevation: number;
 };
+type Solve = (b: number[], x?: number[]) => number[];
 type Spot = { x: number; y: number; floor: string | undefined; room: HouseRoom | undefined };
-/** Influences per receiver and place. They only depend on the plan, so several models can share them. */
-export type FeatureCache = Map<string, Features>;
+/** Places spread over a room, and the influences at each of them per receiver */
+type Grid = { spots: Spot[]; features: Map<string, Features[]> };
+/** What only depends on the plan and where the receivers hang: all models for the same plan can share it. */
+export type PlanCache = {
+    /** per room and distance of the places */
+    grids: Map<HouseRoom, Map<number, Grid>>;
+    /** influences at other places, per receiver and place */
+    features: Map<string, Features>;
+};
+
+export const planCache = (): PlanCache => ({ grids: new Map(), features: new Map() });
 
 /**
  * Usual class of a piece of furniture.
@@ -121,9 +131,9 @@ function crossing(a: Point, b: Point, c: Point, d: Point): [number, number] | un
  * Solve a symmetric positive definite system by Cholesky decomposition.
  *
  * @param A matrix, is overwritten with the decomposition
- * @returns function that solves A x = b
+ * @returns function that solves A x = b; x is filled with the result, missing: a new list
  */
-function cholesky(A: number[][]): (b: number[]) => number[] {
+function cholesky(A: number[][]): Solve {
     const n = A.length;
     for (let i = 0; i < n; i++) {
         for (let j = 0; j <= i; j++) {
@@ -134,9 +144,9 @@ function cholesky(A: number[][]): (b: number[]) => number[] {
             A[i][j] = i === j ? Math.sqrt(Math.max(sum, 1e-9)) : sum / A[j][j];
         }
     }
-    return b => {
-        const x = b.slice();
+    return (b, x = []) => {
         for (let i = 0; i < n; i++) {
+            x[i] = b[i];
             for (let k = 0; k < i; k++) {
                 x[i] -= A[i][k] * x[k];
             }
@@ -155,7 +165,11 @@ function cholesky(A: number[][]): (b: number[]) => number[] {
 export class WallModel {
     /** estimated value per property, the prior where nothing was learned */
     private readonly values = new Map<string, number>();
-    private readonly fields = new Map<string, { spots: Spot[]; weights: number[]; solve: (b: number[]) => number[] }>();
+    private readonly fields = new Map<string, { spots: Spot[]; weights: number[]; solve: Solve }>();
+    /** only used within expectedAt(), which runs for every place and receiver */
+    private readonly scratch = { similar: [] as number[], solved: [] as number[] };
+    /** receiver and where it hangs, for the cache */
+    private readonly keys: string[];
     private readonly plans = new Map<string | undefined, FloorPlan>();
     private readonly priors = new Map<string, Prior>();
     private readonly roomOf = new Map<LearnedPoint, HouseRoom | undefined>();
@@ -165,22 +179,21 @@ export class WallModel {
      * @param receivers receivers with a known position
      * @param points learned points, may be empty
      * @param levels furniture that was classified by the user
-     * @param cache influences calculated before for the same plan and the same receivers
+     * @param cache what was calculated before for the same plan
      */
     constructor(
         private readonly house: House,
         private readonly receivers: ReceiverPlace[],
         points: LearnedPoint[],
         private readonly levels: { [obstacle: string]: ObstacleLevel } = {},
-        private readonly cache: FeatureCache = new Map(),
+        private readonly cache: PlanCache = planCache(),
     ) {
+        this.keys = receivers.map(({ id, place: p }) => `${id} ${p?.x} ${p?.y} ${p?.z} ${p?.floor}`);
         for (const p of points) {
             this.roomOf.set(p, this.room([p.x, p.y], this.floorOf(p)));
         }
         this.fit(points);
-        for (const receiver of receivers) {
-            this.learnField(receiver, points);
-        }
+        receivers.forEach((_, r) => this.learnField(r, points));
     }
 
     private floorOf(p: { floor?: string }): string | undefined {
@@ -247,17 +260,45 @@ export class WallModel {
     /**
      * Everything that has an influence on the signal between a receiver and a place.
      *
-     * @param receiver the receiver
+     * @param r index of the receiver
      * @param place the place
      * @param floor its floor
-     * @returns property -> factor
+     * @returns properties with their factors
      */
-    private features(receiver: ReceiverPlace, place: Point, floor: string | undefined): Features {
-        const key = `${receiver.id} ${place[0]} ${place[1]} ${floor ?? ''}`;
-        let result = this.cache.get(key);
+    private features(r: number, place: Point, floor: string | undefined): Features {
+        const key = `${this.keys[r]} ${place[0]} ${place[1]} ${floor ?? ''}`;
+        let result = this.cache.features.get(key);
         if (!result) {
-            result = this.calculate(receiver, place, floor);
-            this.cache.set(key, result);
+            result = this.calculate(this.receivers[r], place, floor);
+            this.cache.features.set(key, result);
+        }
+        return result;
+    }
+
+    private gridIn(room: HouseRoom, size: number): Grid {
+        const sizes = this.cache.grids.get(room) ?? new Map<number, Grid>();
+        this.cache.grids.set(room, sizes);
+        let grid = sizes.get(size);
+        if (!grid) {
+            const spots = gridOf(room, size).map(([x, y]): Spot => ({ x, y, floor: room.floor, room }));
+            grid = { spots, features: new Map() };
+            sizes.set(size, grid);
+        }
+        return grid;
+    }
+
+    /**
+     * The same as features() for all places of a room.
+     *
+     * @param r index of the receiver
+     * @param grid the places
+     * @returns the influences per place
+     */
+    private featuresIn(r: number, grid: Grid): Features[] {
+        let result = grid.features.get(this.keys[r]);
+        if (!result) {
+            result = grid.spots.map(s => this.calculate(this.receivers[r], [s.x, s.y], s.floor));
+            grid.features.set(this.keys[r], result);
         }
         return result;
     }
@@ -363,13 +404,13 @@ export class WallModel {
     private fit(points: LearnedPoint[]): void {
         const rows: { features: Features; error: number }[] = [];
         for (const p of points) {
-            for (const receiver of this.receivers) {
-                const s = p.signals[receiver.id];
+            this.receivers.forEach(({ id }, r) => {
+                const s = p.signals[id];
                 if (s?.heard) {
-                    const features = this.features(receiver, [p.x, p.y], this.floorOf(p));
+                    const features = this.features(r, [p.x, p.y], this.floorOf(p));
                     rows.push({ features, error: s.rssi - this.sum(features) });
                 }
-            }
+            });
         }
         const keys = [...new Set(rows.flatMap(r => r.features.map(f => f[0])))];
         if (!keys.length) {
@@ -415,22 +456,23 @@ export class WallModel {
     /**
      * What the properties do not explain at the learned points also applies to their surroundings.
      *
-     * @param receiver the receiver
+     * @param r index of the receiver
      * @param points learned points
      */
-    private learnField(receiver: ReceiverPlace, points: LearnedPoint[]): void {
-        const known = points.filter(p => p.signals[receiver.id]?.heard);
+    private learnField(r: number, points: LearnedPoint[]): void {
+        const { id } = this.receivers[r];
+        const known = points.filter(p => p.signals[id]?.heard);
         if (!known.length) {
             return;
         }
         const spots = known.map(p => this.spotOf(p));
         const K = spots.map((p, i) => spots.map((q, j) => this.similarity(p, q) + (i === j ? POINT_SD ** 2 : 0)));
         const errors = known.map(p => {
-            const s = p.signals[receiver.id];
-            return s?.heard ? s.rssi - this.sum(this.features(receiver, [p.x, p.y], this.floorOf(p))) : 0;
+            const s = p.signals[id];
+            return s?.heard ? s.rssi - this.sum(this.features(r, [p.x, p.y], this.floorOf(p))) : 0;
         });
         const solve = cholesky(K);
-        this.fields.set(receiver.id, { spots, weights: solve(errors), solve });
+        this.fields.set(id, { spots, weights: solve(errors), solve });
     }
 
     /**
@@ -442,20 +484,28 @@ export class WallModel {
      */
     expected(place: Point, room = this.room(place, this.house.base)): Expected {
         const floor = room ? room.floor : this.house.base;
-        const spot: Spot = { x: place[0], y: place[1], floor, room };
+        return this.expectedAt({ x: place[0], y: place[1], floor, room }, r => this.features(r, place, floor));
+    }
+
+    private expectedAt(spot: Spot, featuresOf: (r: number) => Features): Expected {
         const result: Expected = {};
-        for (const receiver of this.receivers) {
-            let rssi = this.sum(this.features(receiver, place, floor));
+        for (let r = 0; r < this.receivers.length; r++) {
+            const receiver = this.receivers[r];
+            let rssi = this.sum(featuresOf(r));
             let variance = FIELD_SD ** 2;
             const field = this.fields.get(receiver.id);
             if (field) {
-                const k = field.spots.map(s => this.similarity(spot, s));
-                const reduced = field.solve(k);
+                const { similar, solved } = this.scratch;
+                const n = field.spots.length;
+                for (let i = 0; i < n; i++) {
+                    similar[i] = this.similarity(spot, field.spots[i]);
+                }
+                field.solve(similar, solved);
                 let learned = 0;
                 let explained = 0;
-                for (let i = 0; i < k.length; i++) {
-                    learned += k[i] * field.weights[i];
-                    explained += k[i] * reduced[i];
+                for (let i = 0; i < n; i++) {
+                    learned += similar[i] * field.weights[i];
+                    explained += similar[i] * solved[i];
                 }
                 rssi += learned;
                 variance -= explained;
@@ -474,9 +524,16 @@ export class WallModel {
      * @returns the places with their expected signals
      */
     cells(rooms: { id: string; room: HouseRoom }[], size = CELL_SIZE): Cell[] {
-        return rooms.flatMap(({ id, room }) =>
-            gridOf(room, size).map(([x, y]): Cell => ({ room: id, x, y, expected: this.expected([x, y], room) })),
-        );
+        return rooms.flatMap(({ id, room }) => {
+            const grid = this.gridIn(room, size);
+            const features = this.receivers.map((_, r) => this.featuresIn(r, grid));
+            return grid.spots.map((spot, i): Cell => ({
+                room: id,
+                x: spot.x,
+                y: spot.y,
+                expected: this.expectedAt(spot, r => features[r][i]),
+            }));
+        });
     }
 
     /** Estimated properties for the log and tests. */

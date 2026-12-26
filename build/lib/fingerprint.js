@@ -63,6 +63,28 @@ const MAX_SPAN = 6;
 const PRIOR = 1;
 const SHARPNESS = 2;
 const LOUDEST_DB = 8;
+const walkReferences = /* @__PURE__ */ new WeakMap();
+const both = {
+  n: 0,
+  diff: [],
+  weight: [],
+  /** weight if the signal is weaker than expected */
+  weaker: [],
+  vague: []
+};
+const oneSide = { n: 0, value: [], floor: [], sign: [] };
+function costOf(offset, sigma) {
+  let sum = 0;
+  for (let i = 0; i < both.n; i++) {
+    const error = both.diff[i] - offset;
+    sum += Math.min(error ** 2 * (error < 0 ? both.weaker[i] : both.weight[i]), MAX_DEVIATION ** 2) + both.vague[i];
+  }
+  for (let i = 0; i < oneSide.n; i++) {
+    const above = Math.max(oneSide.value[i] - oneSide.sign[i] * offset - oneSide.floor[i], 0);
+    sum += Math.min((above / SIGMA_DB) ** 2, MAX_DEVIATION ** 2);
+  }
+  return sum + (offset / sigma) ** 2;
+}
 function trustOf(deviation) {
   return Math.min(Math.max((DEVIATION_BAD - deviation) / (DEVIATION_BAD - DEVIATION_GOOD), 0), 1);
 }
@@ -92,27 +114,8 @@ class FingerprintModel {
       });
       return Math.min(Math.max(values.length ? Math.min(...values) : FLOOR_MIN, FLOOR_MIN), FLOOR_MAX);
     });
-    const single = points.filter((p) => p.walk || !spread.has(p.room)).map((p) => ({
-      room: p.room,
-      x: p.x,
-      y: p.y,
-      rssi: this.receivers.map((r) => {
-        const s = p.signals[r];
-        return s === void 0 ? void 0 : s.heard ? s.rssi : NaN;
-      }),
-      variance: this.receivers.map((r) => {
-        const s = p.signals[r];
-        return (s == null ? void 0 : s.heard) ? s.sd ** 2 / Math.max(s.n, 1) : 0;
-      }),
-      ...Object.values(p.signals).some((v) => v.floor !== void 0) ? { floor: this.receivers.map((r) => {
-        var _a;
-        return (_a = p.signals[r]) == null ? void 0 : _a.floor;
-      }) } : {},
-      ...p.walk ? { dense: true } : {},
-      ...p.vague ? { vague: true } : {},
-      ...p.placeless ? { placeless: true } : {},
-      parts: [[p, 1]]
-    }));
+    const names = this.receivers.join(" ");
+    const single = points.filter((p) => p.walk || !spread.has(p.room)).map((p) => this.fromPoint(p, names));
     const inRoom = /* @__PURE__ */ new Map();
     for (const { room } of places) {
       if (!inRoom.has(room)) {
@@ -146,6 +149,42 @@ class FingerprintModel {
   rooms;
   /** factor of the uncertainty, found by leaving out each learned point once (see Learning) */
   uncertaintyScale = 1;
+  /**
+   * @param p learned point or place of a walk
+   * @param names all receivers of this model
+   * @returns the point for comparing
+   */
+  fromPoint(p, names) {
+    const before = p.walk ? walkReferences.get(p) : void 0;
+    if ((before == null ? void 0 : before.names) === names) {
+      return before.reference;
+    }
+    const reference = {
+      room: p.room,
+      x: p.x,
+      y: p.y,
+      rssi: this.receivers.map((r) => {
+        const s = p.signals[r];
+        return s === void 0 ? void 0 : s.heard ? s.rssi : NaN;
+      }),
+      variance: this.receivers.map((r) => {
+        const s = p.signals[r];
+        return (s == null ? void 0 : s.heard) ? s.sd ** 2 / Math.max(s.n, 1) : 0;
+      }),
+      ...Object.values(p.signals).some((v) => v.floor !== void 0) ? { floor: this.receivers.map((r) => {
+        var _a;
+        return (_a = p.signals[r]) == null ? void 0 : _a.floor;
+      }) } : {},
+      ...p.walk ? { dense: true } : {},
+      ...p.vague ? { vague: true } : {},
+      ...p.placeless ? { placeless: true } : {},
+      parts: [[p, 1]]
+    };
+    if (p.walk) {
+      walkReferences.set(p, { names, reference });
+    }
+    return reference;
+  }
   /**
    * @param place expected signals at a place
    * @param points learned points of its room, without those of walks
@@ -230,49 +269,38 @@ class FingerprintModel {
    * @returns deviation and number of compared receivers
    */
   compare(reference, live, limits) {
-    var _a, _b, _c, _d;
-    const heard = [];
-    const oneSided = [];
+    var _a, _b, _c;
+    both.n = 0;
+    oneSide.n = 0;
     let used = 0;
     for (let r = 0; r < live.length; r++) {
-      const [now, then] = [live[r], reference.rssi[r]];
+      const now = live[r];
+      const then = reference.rssi[r];
       if (now === void 0 || then === void 0) {
         continue;
       }
       used++;
-      if (!Number.isNaN(now) && !Number.isNaN(then)) {
+      const silent = Number.isNaN(then);
+      if (!Number.isNaN(now) && !silent) {
         const variance = SIGMA_DB ** 2 + reference.variance[r];
         const hidden = (_b = (_a = reference.hidden) == null ? void 0 : _a[r]) != null ? _b : 0;
-        heard.push({
-          diff: now - then,
-          weight: 1 / variance,
-          weaker: 1 / (variance + hidden),
-          // a vague expectation fits nearly everything: that makes the place less likely, not more
-          // (width of the two halves of the distribution)
-          vague: 2 * Math.log((Math.sqrt(variance) + Math.sqrt(variance + hidden)) / 2 / SIGMA_DB)
-        });
-      } else if (!Number.isNaN(now)) {
-        oneSided.push([now, this.floorAt(r, limits[r], (_c = reference.floor) == null ? void 0 : _c[r]), 1]);
-      } else if (!Number.isNaN(then)) {
-        oneSided.push([then, this.floorAt(r, limits[r], (_d = reference.floor) == null ? void 0 : _d[r]), -1]);
+        const i = both.n++;
+        both.diff[i] = now - then;
+        both.weight[i] = 1 / variance;
+        both.weaker[i] = 1 / (variance + hidden);
+        both.vague[i] = 2 * Math.log((Math.sqrt(variance) + Math.sqrt(variance + hidden)) / 2 / SIGMA_DB);
+      } else if (!Number.isNaN(now) || !silent) {
+        const i = oneSide.n++;
+        oneSide.value[i] = silent ? now : then;
+        oneSide.floor[i] = this.floorAt(r, limits[r], (_c = reference.floor) == null ? void 0 : _c[r]);
+        oneSide.sign[i] = silent ? 1 : -1;
       }
     }
-    const [sigma, max] = reference.dense ? [WALK_OFFSET_SIGMA_DB, WALK_OFFSET_MAX_DB] : [OFFSET_SIGMA_DB, OFFSET_MAX_DB];
-    const cost = (offset) => {
-      let sum = 0;
-      for (const { diff, weight, weaker, vague } of heard) {
-        const error = diff - offset;
-        sum += Math.min(error ** 2 * (error < 0 ? weaker : weight), MAX_DEVIATION ** 2) + vague;
-      }
-      for (const [value, floor, sign] of oneSided) {
-        const above = Math.max(value - sign * offset - floor, 0);
-        sum += Math.min((above / SIGMA_DB) ** 2, MAX_DEVIATION ** 2);
-      }
-      return sum + (offset / sigma) ** 2;
-    };
-    let best = cost(0);
+    const sigma = reference.dense ? WALK_OFFSET_SIGMA_DB : OFFSET_SIGMA_DB;
+    const max = reference.dense ? WALK_OFFSET_MAX_DB : OFFSET_MAX_DB;
+    let best = costOf(0, sigma);
     for (let offset = 1; offset <= max; offset++) {
-      best = Math.min(best, cost(offset), cost(-offset));
+      best = Math.min(best, costOf(offset, sigma), costOf(-offset, sigma));
     }
     return { deviation: Math.sqrt((best + PRIOR) / (used + PRIOR)), used };
   }
