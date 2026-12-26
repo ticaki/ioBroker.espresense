@@ -23,7 +23,7 @@ __export(learned_room_exports, {
 module.exports = __toCommonJS(learned_room_exports);
 var import_fingerprint = require("./fingerprint");
 var import_room_assignment = require("./room-assignment");
-const SLOW_SHARE = 0.75;
+const SLOW_SHARE = 0.85;
 const SLOW_FACTOR = 12;
 const SLOW_MIN_MS = 6e4;
 const MAX_GAP_MS = 1e4;
