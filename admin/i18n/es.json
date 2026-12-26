@@ -857,5 +857,6 @@
     "suNotDrawn": "Esta habitación no está en el plano, por eso el adaptador aquí solo aprende la habitación.",
     "suPress": "Pulsa «{button}».",
     "suPressBack": "Cuando vuelvas al punto, pulsa «{button}».",
-    "suSpoiled": "Desde este recorrido la prueba ya no encaja aquí: {rooms}. Casi siempre ayuda recorrer también esa habitación una vez más."
+    "suSpoiled": "Desde este recorrido la prueba ya no encaja aquí: {rooms}. Casi siempre ayuda recorrer también esa habitación una vez más.",
+    "prDoorSilent": "Ha enmudecido poco después de cerrarse la puerta. Enseguida cuenta como fuera."
 }

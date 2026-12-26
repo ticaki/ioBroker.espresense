@@ -857,5 +857,6 @@
     "suNotDrawn": "Tego pomieszczenia nie ma na planie, dlatego adapter uczy się tu tylko pomieszczenia.",
     "suPress": "Naciśnij „{button}”.",
     "suPressBack": "Gdy wrócisz do punktu, naciśnij „{button}”.",
-    "suSpoiled": "Od tego obchodu test już tu nie pasuje: {rooms}. Zwykle pomaga jeszcze jeden obchód także tam."
+    "suSpoiled": "Od tego obchodu test już tu nie pasuje: {rooms}. Zwykle pomaga jeszcze jeden obchód także tam.",
+    "prDoorSilent": "Zamilkło krótko po zamknięciu drzwi. Zaraz będzie uznane za nieobecne."
 }

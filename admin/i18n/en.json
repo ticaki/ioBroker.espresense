@@ -857,5 +857,6 @@
     "suNotDrawn": "This room is not on the map, so the adapter only learns the room here.",
     "suPress": "Press “{button}”.",
     "suPressBack": "When you are back at the point, press “{button}”.",
-    "suSpoiled": "Since this walk the test does not fit here any more: {rooms}. Usually it helps to walk around there once more, too."
+    "suSpoiled": "Since this walk the test does not fit here any more: {rooms}. Usually it helps to walk around there once more, too.",
+    "prDoorSilent": "Fell silent shortly after the door was closed. Counts as away in a moment."
 }

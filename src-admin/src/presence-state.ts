@@ -11,7 +11,12 @@ export const INSIDE_RANGE = [10, 600] as const;
 
 export type EntranceDraft = Entrance;
 export type HomeStateDraft = HomeState;
-type DeviceStatus = HomeStatus['devices'][number] & { name: string; roomName?: string };
+type DeviceStatus = HomeStatus['devices'][number] & {
+    name: string;
+    roomName?: string;
+    /** just after a door with a sensor was closed: falling silent counts as leaving, whatever the room; missing: not so */
+    atDoor?: boolean;
+};
 
 /** Answer to presenceGet */
 export type HomeInfo = { active: boolean; entrances: HomeStatus['entrances']; devices: DeviceStatus[] };

@@ -1,15 +1,12 @@
 import React from 'react';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { LookIcon } from './parts';
+import { homeReason, isSilent, NOW_S, type Status } from './presence-reason';
 import { ago, clock, type HomeInfo } from './presence-state';
 import type { PresenceModel } from './PresenceModel';
 
-/** Received within so many seconds: it is there right now */
-const NOW_S = 20;
 /** Seen outside so long ago it still is (ms) */
 const OUTSIDE_MS = 20_000;
-
-type Status = HomeInfo['devices'][number];
 
 /**
  * When and where the device was received last.
@@ -42,27 +39,21 @@ function heardText(m: PresenceModel, d: Status, outside: boolean): string {
  */
 function reasons(m: PresenceModel, d: Status, outside: boolean): string[] {
     const { t } = m;
-    // a time to stay may be left from before the start of the adapter
-    const silent = d.heard === undefined ? d.marker !== 'none' : d.heard >= NOW_S;
-    // while it is silent the time runs towards leaving, not towards staying
-    const stays =
-        silent || d.markerLeft === undefined ? '' : ` ${t('prStaysIn', { n: Math.max(1, Math.round(d.markerLeft)) })}`;
     const byState = d.state?.value === d.home && d.reason.includes(d.state.id);
     // set by hand, and the state says something else than what is shown
     const ignored = d.overridden && typeof d.state?.value === 'boolean' && d.state.value !== d.home;
-    const settled = d.home && d.own && !d.waiting;
     return [
         (d.untilGone || ignored) &&
             [t('prByHand'), d.untilGone && t('prUntilGone'), ignored && t('prOverridden')].filter(Boolean).join(' '),
         d.waiting && t(d.waiting === 'left' ? 'prWaitingLeft' : 'prWaitingArrived'),
         byState && t('prByState'),
-        !d.home && !silent && !byState && !d.untilGone && !d.waiting && d.heard !== undefined && t('prArrives'),
-        // while it is seen outside its time to stay starts again and again
-        settled &&
-            d.marker === 'running' &&
-            (silent ? t('prLeaving') : outside ? t('prStillOutside') : `${t('prRunning')}${stays}`),
-        settled && d.marker === 'paused' && !silent && `${t('prPaused')}${stays}`,
-        settled && d.marker !== 'running' && silent && t('prSilent'),
+        !d.home && !isSilent(d) && !byState && !d.untilGone && !d.waiting && d.heard !== undefined && t('prArrives'),
+        d.home &&
+            d.own &&
+            !d.waiting &&
+            homeReason(d, outside)
+                .map(({ key, n }) => t(key, n === undefined ? {} : { n }))
+                .join(' '),
     ].filter((text): text is string => !!text);
 }
 

@@ -857,5 +857,6 @@
     "suNotDrawn": "Cette pièce n’est pas sur le plan, l’adaptateur n’apprend donc ici que la pièce.",
     "suPress": "Appuyez sur « {button} ».",
     "suPressBack": "De retour au point, appuyez sur « {button} ».",
-    "suSpoiled": "Depuis ce parcours, le test ne convient plus ici : {rooms}. En général, il suffit d’y refaire aussi un parcours."
+    "suSpoiled": "Depuis ce parcours, le test ne convient plus ici : {rooms}. En général, il suffit d’y refaire aussi un parcours.",
+    "prDoorSilent": "Est devenu muet peu après la fermeture de la porte. Compte bientôt comme absent."
 }

@@ -857,5 +857,6 @@
     "suNotDrawn": "Dieser Raum ist nicht auf der Karte, deshalb lernt der Adapter hier nur den Raum.",
     "suPress": "Drück „{button}“.",
     "suPressBack": "Bist du zurück am Punkt, drück „{button}“.",
-    "suSpoiled": "Seit diesem Rundgang passt der Test hier nicht mehr: {rooms}. Meistens hilft es, auch dort noch einmal herumzugehen."
+    "suSpoiled": "Seit diesem Rundgang passt der Test hier nicht mehr: {rooms}. Meistens hilft es, auch dort noch einmal herumzugehen.",
+    "prDoorSilent": "Ist kurz nach dem Schließen der Tür verstummt. Gilt gleich als abwesend."
 }

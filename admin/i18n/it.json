@@ -857,5 +857,6 @@
     "suNotDrawn": "Questa stanza non è sulla pianta, quindi qui l’adattatore impara solo la stanza.",
     "suPress": "Premi «{button}».",
     "suPressBack": "Quando sei di nuovo al punto, premi «{button}».",
-    "suSpoiled": "Da questo percorso il test non va più bene qui: {rooms}. Di solito aiuta fare un altro percorso anche lì."
+    "suSpoiled": "Da questo percorso il test non va più bene qui: {rooms}. Di solito aiuta fare un altro percorso anche lì.",
+    "prDoorSilent": "Ha taciuto poco dopo la chiusura della porta. Tra poco vale come fuori casa."
 }

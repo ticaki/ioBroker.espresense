@@ -857,5 +857,6 @@
     "suNotDrawn": "Deze ruimte staat niet op de plattegrond, daarom leert de adapter hier alleen de ruimte.",
     "suPress": "Druk op ‘{button}’.",
     "suPressBack": "Ben je terug bij het punt, druk dan op ‘{button}’.",
-    "suSpoiled": "Sinds deze rondgang klopt de test hier niet meer: {rooms}. Meestal helpt het om ook daar nog eens rond te lopen."
+    "suSpoiled": "Sinds deze rondgang klopt de test hier niet meer: {rooms}. Meestal helpt het om ook daar nog eens rond te lopen.",
+    "prDoorSilent": "Viel stil kort na het sluiten van de deur. Geldt zo als afwezig."
 }

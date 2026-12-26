@@ -857,5 +857,6 @@
     "suNotDrawn": "Esta divisão não está na planta, por isso o adaptador aqui só aprende a divisão.",
     "suPress": "Prima «{button}».",
     "suPressBack": "Quando voltar ao ponto, prima «{button}».",
-    "suSpoiled": "Desde este percurso, o teste já não está certo aqui: {rooms}. Normalmente ajuda fazer também aí mais um percurso."
+    "suSpoiled": "Desde este percurso, o teste já não está certo aqui: {rooms}. Normalmente ajuda fazer também aí mais um percurso.",
+    "prDoorSilent": "Calou-se pouco depois do fecho da porta. Daqui a pouco conta como fora."
 }
