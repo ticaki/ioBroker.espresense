@@ -3,6 +3,19 @@
     "name": "espresense",
     "version": "2.0.0",
     "news": {
+      "2.1.0": {
+        "en": "New: widget “Device map” for vis and vis-2 shows the map with the devices at their places, with a choice of the floor\nThe tab “NSPanels” is only shown when the adapter nspanel-lovelace-ui is installed, and tells that the panels need a special Tasmota firmware (ask ticaki)\nFixed: “presense” of the devices has the role sensor.presence, so a phone that left no longer counts as an unreachable device",
+        "de": "Neu: Widget „Device map“ für vis und vis-2 zeigt die Karte mit den Geräten an ihrem Platz, mit Etagenauswahl\nDer Reiter „NSPanels“ erscheint nur noch, wenn der Adapter nspanel-lovelace-ui installiert ist, und weist darauf hin, dass die Panels eine besondere Tasmota-Firmware brauchen (bei ticaki nachfragen)\nBehoben: „presense“ der Geräte hat die Rolle sensor.presence, ein Handy, das gegangen ist, gilt nicht mehr als unerreichbares Gerät",
+        "ru": "Новое: виджет «Device map» для vis и vis-2 показывает карту с устройствами на их местах, с выбором этажа\nВкладка «NSPanels» показывается только при установленном адаптере nspanel-lovelace-ui и сообщает, что панелям нужна особая прошивка Tasmota (спросите у ticaki)\nИсправлено: «presense» устройств имеет роль sensor.presence, ушедший телефон больше не считается недоступным устройством",
+        "pt": "Novo: o widget “Device map” para vis e vis-2 mostra o mapa com os dispositivos nos seus lugares, com escolha do piso\nO separador “NSPanels” só aparece quando o adaptador nspanel-lovelace-ui está instalado e indica que os painéis precisam de um firmware Tasmota especial (peça ao ticaki)\nCorrigido: “presense” dos dispositivos tem a função sensor.presence, um telemóvel que saiu já não conta como dispositivo inacessível",
+        "nl": "Nieuw: widget “Device map” voor vis en vis-2 toont de kaart met de apparaten op hun plaats, met keuze van de verdieping\nHet tabblad “NSPanels” wordt alleen getoond als de adapter nspanel-lovelace-ui is geïnstalleerd en meldt dat de panelen speciale Tasmota-firmware nodig hebben (vraag ticaki)\nOpgelost: “presense” van de apparaten heeft de rol sensor.presence, een telefoon die vertrokken is telt niet meer als onbereikbaar apparaat",
+        "fr": "Nouveau : le widget « Device map » pour vis et vis-2 affiche la carte avec les appareils à leur place, avec le choix de l’étage\nL’onglet « NSPanels » n’apparaît que si l’adaptateur nspanel-lovelace-ui est installé et indique que les panneaux ont besoin d’un firmware Tasmota spécial (demandez à ticaki)\nCorrigé : « presense » des appareils a le rôle sensor.presence, un téléphone parti ne compte plus comme appareil injoignable",
+        "it": "Novità: il widget “Device map” per vis e vis-2 mostra la mappa con i dispositivi al loro posto, con scelta del piano\nLa scheda “NSPanels” viene mostrata solo se l’adattatore nspanel-lovelace-ui è installato e segnala che i pannelli richiedono un firmware Tasmota speciale (chiedi a ticaki)\nCorretto: “presense” dei dispositivi ha il ruolo sensor.presence, un telefono che è uscito non conta più come dispositivo irraggiungibile",
+        "es": "Nuevo: el widget “Device map” para vis y vis-2 muestra el mapa con los dispositivos en su sitio, con selección de planta\nLa pestaña “NSPanels” solo se muestra si el adaptador nspanel-lovelace-ui está instalado e indica que los paneles necesitan un firmware Tasmota especial (pregunta a ticaki)\nCorregido: “presense” de los dispositivos tiene el rol sensor.presence, un teléfono que se ha ido ya no cuenta como dispositivo inaccesible",
+        "pl": "Nowość: widżet „Device map” dla vis i vis-2 pokazuje mapę z urządzeniami na ich miejscach, z wyborem piętra\nZakładka „NSPanels” jest widoczna tylko wtedy, gdy zainstalowany jest adapter nspanel-lovelace-ui, i informuje, że panele potrzebują specjalnego firmware’u Tasmota (zapytaj ticaki)\nNaprawiono: „presense” urządzeń ma rolę sensor.presence, telefon, który wyszedł, nie liczy się już jako urządzenie nieosiągalne",
+        "uk": "Нове: віджет «Device map» для vis і vis-2 показує карту з пристроями на їхніх місцях, з вибором поверху\nВкладка «NSPanels» показується лише тоді, коли встановлено адаптер nspanel-lovelace-ui, і повідомляє, що панелям потрібна особлива прошивка Tasmota (запитайте в ticaki)\nВиправлено: «presense» пристроїв має роль sensor.presence, телефон, який пішов, більше не вважається недосяжним пристроєм",
+        "zh-cn": "新增：适用于 vis 和 vis-2 的小部件“Device map”，显示地图及设备所在位置，可选择楼层\n“NSPanels”选项卡仅在安装了适配器 nspanel-lovelace-ui 时显示，并提示面板需要专用的 Tasmota 固件（请向 ticaki 索取）\n修复：设备的“presense”角色改为 sensor.presence，离开的手机不再被视为无法访问的设备"
+      },
       "2.0.0": {
         "en": "BREAKING: the single values per receiver (distance, rssi ... below devices.<id>.<receiver>) are only written every 10 minutes now. Scripts that use them: choose “Current” in the tab “Advanced”\nNew tab “Setup”: step by step from the connection to learned rooms and a final test, with or without a map\nNew: learned rooms, one walk through every room is enough, also for rooms without a receiver\nNew tab “Presence”: entrances with rooms and door sensors tell who came home and who left\nNew: NSPanels as receivers, rooms of ioBroker, floor plan with several floors\nNew: rooms.<receiver>.unreach tells that a receiver has failed\nFixed: a node restart switched the room of devices; the internal MQTT server lost stored messages",
         "de": "BREAKING: Die Einzelwerte je Empfänger (distance, rssi ... unter devices.<id>.<receiver>) werden nur noch alle 10 Minuten geschrieben. Für Skripte, die sie nutzen: im Reiter „Erweitert“ auf „Aktuell“ stellen\nNeuer Reiter „Einrichtung“: Schritt für Schritt von der Verbindung bis zu eingelernten Räumen und Abschlusstest, mit oder ohne Karte\nNeu: Räume einlernen, ein Rundgang durch jeden Raum genügt, auch für Räume ohne Empfänger\nNeuer Reiter „Anwesenheit“: Eingänge mit Räumen und Türsensoren erkennen, wer kommt und wer geht\nNeu: NSPanels als Empfänger, Räume von ioBroker, Grundriss mit mehreren Etagen\nNeu: rooms.<receiver>.unreach zeigt, dass ein Empfänger ausgefallen ist\nBehoben: Der Neustart eines Boards wechselte den Raum von Geräten; der interne MQTT-Server verlor gespeicherte Nachrichten",
@@ -80,19 +93,6 @@
         "pl": "Proste wykrywanie pomieszczenia zintegrowane\nPrzyjazna nazwa pokoju dodana do urządzeń\nglobalne komendy działają.\nDodano punkt danych var.",
         "uk": "Проста система виявлення приміщення\nІм'я одного номера до пристроїв\nглобальні команди зараз працюють.\nДодано точку даних вар.",
         "zh-cn": "简易房间综合检测\n在设备中添加友好房间名称\n全球指令现在起作用.\n数据点 var 添加."
-      },
-      "0.4.8": {
-        "en": "Devices can be renamed in the configuration.\nRemoving devices works now!",
-        "de": "Geräte können in der Konfiguration umbenannt werden.\nEntfernen von Geräten funktioniert jetzt!",
-        "ru": "Устройства могут быть переименованы в конфигурацию.\nУдаление устройств работает сейчас.",
-        "pt": "Os dispositivos podem ser renomeados na configuração.\nRemover dispositivos funciona agora!.",
-        "nl": "Apparaten kunnen hernoemd worden in de configuratie.\nApparaat verwijderen werkt nu!.",
-        "fr": "Les appareils peuvent être renommés dans la configuration.\nSuppression des appareils fonctionne maintenant!.",
-        "it": "I dispositivi possono essere rinominati nella configurazione.\nRimuovere i dispositivi funziona ora!.",
-        "es": "Los dispositivos pueden ser renombrados en la configuración.\nRemoving devices works now!.",
-        "pl": "W konfiguracji można zmienić nazwę urządzeń.\nUsuwanie urządzeń działa teraz!.",
-        "uk": "Пристрої можуть бути перейменовані в конфігурації.\nЗнімання пристроїв працює зараз.",
-        "zh-cn": "设备可以在配置中重新命名.\n拆除设备现在起作用了."
       }
     },
     "titleLang": {
