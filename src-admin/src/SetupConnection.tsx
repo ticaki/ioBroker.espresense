@@ -179,13 +179,16 @@ export default function SetupConnection(props: { model: SetupModel }): React.JSX
                     </Typography>
                 </Box>
             )}
-            <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{ mt: 2 }}
-            >
-                {t('suPanelsToo')}
-            </Typography>
+            {m.panelsTab && (
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ mt: 2 }}
+                    data-testid="setup-panels-hint"
+                >
+                    {t('suPanelsToo')}
+                </Typography>
+            )}
         </>
     );
 }

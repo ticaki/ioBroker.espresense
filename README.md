@@ -812,6 +812,7 @@ the final test show the values of yours.
 ### **WORK IN PROGRESS**
 - (ticaki) New widget *Device map* for vis and vis-2: the map with the devices at their places, without receivers; with several floors the floor can be chosen
 - (ticaki) `presense` of the devices has the role `sensor.presence` instead of the deprecated `indicator.reachable`: a phone that left is away, not unreachable
+- (ticaki) The tab *NSPanels* is only shown when the adapter nspanel-lovelace-ui is installed (needs admin 8.4 or newer, older versions show it always)
 
 ### 2.0.0 (2026-12-26)
 - (ticaki) **BREAKING** for scripts: the single values per receiver below `devices.<id>.<receiver>` (`distance`, `distanceConverted`, `rssi`, `rawRssi`, `rssiVar`, `var`, `int`) are only written every 10 minutes now. To get distances and signal levels on change again (at most every 4 seconds), choose *Current* under *Write the single values per receiver* in the tab *Advanced*. Room, position and presence do not depend on them

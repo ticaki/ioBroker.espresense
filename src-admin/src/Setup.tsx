@@ -14,8 +14,22 @@ import SetupSteps from './SetupSteps';
 /** The nearest receiver of a device is shown even if nothing else asks for the devices */
 const DEVICES_EVERY = 5;
 
+/** Adapter that brings the NSPanels, without it their tab is hidden */
+const PANEL_ADAPTER = 'nspanel-lovelace-ui';
+
 /** Guided setup: from the connection to the final test. What is done is seen from what the adapter knows. */
 export default class Setup extends PlanBase {
+    async componentDidMount(): Promise<void> {
+        await super.componentDidMount();
+        try {
+            // the tab of the NSPanels is only shown with their adapter, see showByAdapters in jsonConfig.json
+            const adapter = await this.socket.getObject(`system.adapter.${PANEL_ADAPTER}`);
+            this.setState({ panelsTab: !!adapter });
+        } catch {
+            // not known: the hint stays
+        }
+    }
+
     protected get watching(): boolean {
         return true;
     }
@@ -159,6 +173,7 @@ export default class Setup extends PlanBase {
             facts: this.facts(use),
             learn,
             loaded: !!state.loaded,
+            panelsTab: state.panelsTab !== false,
             busy: state.learnBusy,
             error: state.error,
             clearError: () => this.setState({ error: undefined }),

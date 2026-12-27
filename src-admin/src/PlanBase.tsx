@@ -61,6 +61,8 @@ export interface PlanState extends ConfigGenericState {
     revision: number;
     /** receivers and devices are read; before that some of them are known already, but not their places */
     loaded?: boolean;
+    /** false = the adapter of the NSPanels is not installed, so there is no tab for them */
+    panelsTab?: boolean;
     /** connected with the MQTT broker, undefined = the adapter did not answer yet */
     connected?: boolean;
     /** devices the adapter knows, chosen or not */

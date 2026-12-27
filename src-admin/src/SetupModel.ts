@@ -30,6 +30,8 @@ export interface SetupModel {
     learn?: LearnStatus;
     /** receivers and their places are read */
     loaded: boolean;
+    /** the tab of the NSPanels is there, it needs their adapter */
+    panelsTab: boolean;
     busy: boolean;
     /** why the last command failed */
     error?: string;
