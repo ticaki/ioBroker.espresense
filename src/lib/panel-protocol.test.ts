@@ -1,6 +1,6 @@
 /**
- * The protocol nlui-ble, version 1, as it goes over the wire. Firmware of others is built against the description in
- * the README: whatever fails here changes the protocol. Do not adapt these tests to the code, but ask whether the
+ * The protocol nlui-ble, version 1, as it goes over the wire. Firmware of others is built against the specification
+ * docs/protocol-nlui-ble.md: whatever fails here changes the protocol. Do not adapt these tests to the code, but ask whether the
  * change is wanted, and whether it needs a new version.
  */
 import { expect } from 'chai';
@@ -17,6 +17,9 @@ import {
     type PanelOptions,
 } from './panel-manager';
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { formOf } = require('../../test/scanner-form.js') as { formOf: (hex: string) => string };
+
 const MAC = 'd8132a4b26cc';
 const START = 1_800_000_000_000;
 const EPOCH = START / 1000;
@@ -28,10 +31,10 @@ const ad = (type: number, data: string): string =>
 const IBEACON = ad(0xff, `4c000215${'00112233445566778899aabbccddeeff'}00010002c5`);
 const IBEACON_ID = 'iBeacon:00112233-4455-6677-8899-aabbccddeeff-1-2';
 
-/** The examples of the README, character by character */
+/** The examples of the specification, character by character */
 const EXAMPLE = {
     info: '{"v":1,"mac":"d8132a4b26cc","ip":"192.168.1.112","name":"Hall","model":"my-speaker","lwt":"speaker_hall/tele/LWT","fw":"1.0.0","boot":1734600000,"slots":128}',
-    new: '{"e":7,"d":[["4c11223344551",-67,"02011a1aff4c000215…"]]}',
+    new: '{"e":7,"d":[["4c11223344551",-67,"02011a1aff4c00021500112233445566778899aabbccddeeff00010002c5"]]}',
     rssi: '{"e":7,"iv":1000,"d":[["4c11223344551",9,-67,120]]}',
     stat: '{"up":86400,"heap":92000,"adv":5321,"lost":0,"used":41,"rep":5,"on":1,"e":7}',
     cfg: '{"v":1,"e":7,"on":1,"win":75,"iv":1000,"quiet":3000,"minrssi":-95,"hits":2,"forget":150}',
@@ -171,7 +174,7 @@ describe('protocol nlui-ble version 1: what the adapter sends', () => {
         expect(entries).to.deep.include([STRANGER, 0, 3600]);
     });
 
-    it('rule: the form of the README, and never more than 1000 bytes per message', () => {
+    it('rule: the form of the specification, and never more than 1000 bytes per message', () => {
         expect(
             buildRuleMessages(7, [
                 ['4c11223344551', 1, 0],
@@ -203,7 +206,7 @@ describe('protocol nlui-ble version 1: what the adapter sends', () => {
 });
 
 describe('protocol nlui-ble version 1: what the adapter accepts', () => {
-    it('info of the README: name, address and firmware, and the kind of the device', async () => {
+    it('info of the specification: name, address and firmware, and the kind of the device', async () => {
         const w = new Wire();
         await w.receive('info', EXAMPLE.info);
         expect(w.states[`${MAC}.name`]).to.equal('Hall');
@@ -239,7 +242,7 @@ describe('protocol nlui-ble version 1: what the adapter accepts', () => {
         expect(reading).to.include({ id: IBEACON_ID, rssi: -67 });
     });
 
-    it('stat of the README: the fields arrive as telemetry of the receiver', async () => {
+    it('stat of the specification: the fields arrive as telemetry of the receiver', async () => {
         const w = new Wire();
         await w.receive('info', EXAMPLE.info);
         await w.receive('stat', EXAMPLE.stat);
@@ -284,38 +287,89 @@ describe('protocol nlui-ble version 1: what the adapter accepts', () => {
     });
 });
 
-describe('protocol nlui-ble version 1: the description in the README', () => {
-    const readme = readFileSync(join(__dirname, '..', '..', 'README.md'), 'utf8');
-    const section = readme.slice(
-        readme.indexOf('## Protocol for receivers with their own firmware'),
-        readme.indexOf('## Changelog'),
-    );
-
-    it('has the section, marked with the version it needs', () => {
-        expect(section.length).to.be.greaterThan(1000);
-        expect(section).to.include('Needs a version of this adapter newer than 2.1.x');
-        expect(section).to.include('version 1 of the protocol');
-    });
+describe('protocol nlui-ble version 1: the specification docs/protocol-nlui-ble.md', () => {
+    const root = join(__dirname, '..', '..');
+    const spec = readFileSync(join(root, 'docs', 'protocol-nlui-ble.md'), 'utf8');
+    /**
+     * The code block that follows a marker.
+     *
+     * @param marker text of the comment in front of the block, e.g. example:info
+     * @returns the content of the block
+     */
+    const block = (marker: string): string => {
+        const match = new RegExp(`<!-- ${marker} -->\\n\`\`\`\\w*\\n([\\s\\S]*?)\\n\`\`\``).exec(spec);
+        expect(match, `block ${marker}`).to.not.equal(null);
+        return match![1];
+    };
 
     it('shows exactly the examples these tests use', () => {
-        const blocks = [...section.matchAll(/```json\n([\s\S]*?)\n```/g)].map(m => m[1]);
-        expect(blocks).to.deep.equal([
-            EXAMPLE.info,
-            EXAMPLE.new,
-            EXAMPLE.rssi,
-            EXAMPLE.stat,
-            EXAMPLE.cfg,
-            EXAMPLE.rule,
-        ]);
+        for (const kind of Object.keys(EXAMPLE) as (keyof typeof EXAMPLE)[]) {
+            expect(block(`example:${kind}`), kind).to.equal(EXAMPLE[kind]);
+        }
+        // and no example that is not checked
+        expect([...spec.matchAll(/<!-- example:(\w+) -->/g)].map(m => m[1])).to.deep.equal(Object.keys(EXAMPLE));
     });
 
-    it('lists every field of cfg the adapter sends, and no other', async () => {
+    it('lists every field of cfg the adapter sends, in its order, and no other', async () => {
         const w = new Wire({ beaconS: 30 });
         await w.receive('info', { ...JSON.parse(EXAMPLE.info), adv: 1 });
-        const sent = Object.keys(JSON.parse(w.of('cfg')[0])).filter(k => k !== 'v' && k !== 'e');
-        const table = section.slice(section.indexOf('| Field | Default | Range |'), section.indexOf('A missing field'));
-        const listed = [...table.matchAll(/^\| `(\w+)` \|/gm)].map(m => m[1]);
-        expect(listed).to.deep.equal(sent);
+        const sent = Object.keys(JSON.parse(w.of('cfg')[0]));
+        const table = spec.slice(
+            spec.indexOf('<!-- table:cfg -->'),
+            spec.indexOf('Rules for the scanner', spec.indexOf('<!-- table:cfg -->')),
+        );
+        expect([...table.matchAll(/^\| `(\w+)` \|/gm)].map(m => m[1])).to.deep.equal(sent);
+    });
+
+    it('the defaults of cfg in the table are the values the adapter sends', async () => {
+        const w = new Wire();
+        await w.receive('info', EXAMPLE.info);
+        const sent = JSON.parse(w.of('cfg')[0]) as Record<string, number>;
+        const table = spec.slice(spec.indexOf('<!-- table:cfg -->'));
+        for (const key of ['win', 'iv', 'quiet', 'minrssi', 'hits', 'forget']) {
+            const row = new RegExp(`^\\| \`${key}\` \\| integer \\| (-?\\d+) \\|`, 'm').exec(table);
+            expect(Number(row?.[1]), key).to.equal(sent[key]);
+        }
+    });
+
+    it('the form of a packet: the reference passes all test vectors', () => {
+        const vectors = JSON.parse(block('vectors:form')) as { a: string; b: string; same: boolean; why: string }[];
+        expect(vectors.length).to.be.at.least(18);
+        for (const v of vectors) {
+            expect(formOf(v.a) === formOf(v.b), `${v.why}: ${v.a} / ${v.b}`).to.equal(v.same);
+        }
+    });
+
+    it('prints the reference for the form as it is in test/scanner-form.js', () => {
+        const file = readFileSync(join(root, 'test', 'scanner-form.js'), 'utf8');
+        expect(file).to.include(block('code:form'));
+    });
+
+    it('the example of a session is what the adapter really answers', async () => {
+        type Step = { at: number; from: 'scanner' | 'adapter'; kind: string; retained?: boolean; payload: object };
+        const steps = JSON.parse(block('vectors:session')) as Step[];
+        const w = new Wire();
+        const answers: Step[] = [];
+        let seen = 0;
+        for (const step of steps.filter(s => s.from === 'scanner')) {
+            await w.seconds(step.at - (w.time - START) / 1000);
+            await w.receive(step.kind, step.payload);
+            for (const sent of w.sent.slice(seen)) {
+                answers.push({
+                    at: step.at,
+                    from: 'adapter',
+                    kind: sent.topic.split('/')[2],
+                    retained: sent.retain,
+                    payload: JSON.parse(sent.payload),
+                });
+            }
+            seen = w.sent.length;
+        }
+        // compared as text: the order of the fields is part of what is shown
+        expect(answers.map(a => JSON.stringify(a))).to.deep.equal(
+            steps.filter(s => s.from === 'adapter').map(s => JSON.stringify(s)),
+        );
+        expect(steps[1].payload).to.deep.include({ e: EPOCH });
     });
 
     it('names the limits the code has', () => {
@@ -323,9 +377,26 @@ describe('protocol nlui-ble version 1: the description in the README', () => {
             'at most 1000 bytes per message',
             '150 s without a message',
             'QoS 0',
-            '`Online` and `Offline`',
+            'exactly `Online` and `Offline`',
+            'after 10, 20, 40',
+            'at most 32 characters',
         ]) {
-            expect(section, text).to.include(text);
+            expect(spec, text).to.include(text);
         }
+    });
+});
+
+describe('protocol nlui-ble version 1: the README', () => {
+    const readme = readFileSync(join(__dirname, '..', '..', 'README.md'), 'utf8');
+    const section = readme.slice(
+        readme.indexOf('## Protocol for receivers with their own firmware'),
+        readme.indexOf('## Changelog'),
+    );
+
+    it('tells the version it needs and leads to the specification', () => {
+        expect(section).to.include('Needs a version of this adapter newer than 2.1.x');
+        expect(section).to.include('docs/protocol-nlui-ble.md');
+        // the details are in one place only
+        expect(section).to.not.include('```json');
     });
 });
