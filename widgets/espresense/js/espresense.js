@@ -9,6 +9,19 @@
 
 // names of the attributes in the editor
 $.extend(true, systemDictionary, {
+    instance: {
+        en: 'Instance',
+        de: 'Instanz',
+        ru: 'Экземпляр',
+        pt: 'Instância',
+        nl: 'Instantie',
+        fr: 'Instance',
+        it: 'Istanza',
+        es: 'Instancia',
+        pl: 'Instancja',
+        uk: 'Екземпляр',
+        'zh-cn': '实例',
+    },
     floor: {
         en: 'Floor (name, empty: base floor)',
         de: 'Etage (Name, leer: Basisetage)',
