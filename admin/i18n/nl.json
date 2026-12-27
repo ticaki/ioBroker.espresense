@@ -324,6 +324,7 @@
     "panelsBeaconHelp": "De ontvangers meten hiermee onderling het signaalniveau, de adapter schrijft daaruit uurwaarden per traject. Aanbevolen: 30. De panelen hebben hiervoor firmware nodig die kan zenden.",
     "panelsEnabled": "Verbinden met de NSPanels",
     "panelsFetch": "Toegang ophalen",
+    "panelsFirmware": "De panelen hebben hiervoor speciale Tasmota-firmware met de BLE-driver nodig. Wil je dit gebruiken, vraag er dan bij ticaki naar, bijvoorbeeld op het forum: https://forum.iobroker.net/topic/71189/test-adapter-espresense",
     "panelsIntro": "NSPanels met een BLE-image kunnen net als ESPresense-knooppunten als ontvanger dienen: elk paneel wordt een ruimte. De eerste MQTT-verbinding (tabblad ‘Inrichten’) blijft nodig.",
     "panelsIp": "Adres van de MQTT-broker van de panelen",
     "panelsIrks": "Extra identity resolving keys (IRK)",

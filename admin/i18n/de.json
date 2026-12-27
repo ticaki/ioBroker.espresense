@@ -324,6 +324,7 @@
     "panelsBeaconHelp": "Die Empfänger messen damit den Pegel untereinander, der Adapter schreibt daraus Stundenwerte je Strecke. Empfohlen: 30. Die Panels brauchen dafür eine Firmware, die das Senden beherrscht.",
     "panelsEnabled": "Mit den NSPanels verbinden",
     "panelsFetch": "Zugang holen",
+    "panelsFirmware": "Die Panels brauchen dafür eine besondere Tasmota-Firmware mit BLE-Treiber. Wer das nutzen möchte, fragt bitte bei ticaki danach, z. B. im Forum: https://forum.iobroker.net/topic/71189/test-adapter-espresense",
     "panelsIntro": "NSPanels mit BLE-Image können wie ESPresense-Nodes als Empfänger dienen: Jedes Panel wird ein Raum. Die erste MQTT-Verbindung (Reiter „Einrichtung“) bleibt erforderlich.",
     "panelsIp": "Adresse des MQTT-Brokers der Panels",
     "panelsIrks": "Zusätzliche Identity Resolving Keys (IRK)",

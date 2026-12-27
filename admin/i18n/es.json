@@ -324,6 +324,7 @@
     "panelsBeaconHelp": "Con ella los receptores miden el nivel entre sí y el adaptador escribe valores por hora para cada trayecto. Recomendado: 30. Los paneles necesitan un firmware capaz de emitir.",
     "panelsEnabled": "Conectar con los NSPanel",
     "panelsFetch": "Obtener acceso",
+    "panelsFirmware": "Los paneles necesitan un firmware Tasmota especial con el controlador BLE. Si quieres usar esto, pídeselo a ticaki, por ejemplo en el foro: https://forum.iobroker.net/topic/71189/test-adapter-espresense",
     "panelsIntro": "Los NSPanel con imagen BLE pueden servir de receptores como los nodos ESPresense: cada panel se convierte en una habitación. La primera conexión MQTT (pestaña «Puesta en marcha») sigue siendo necesaria.",
     "panelsIp": "Dirección del broker MQTT de los paneles",
     "panelsIrks": "Claves de identidad adicionales (IRK)",

@@ -324,6 +324,7 @@
     "panelsBeaconHelp": "Odbiorniki mierzą w ten sposób poziom sygnału między sobą, a adapter zapisuje wartości godzinowe dla każdego łącza. Zalecane: 30. Panele potrzebują do tego oprogramowania, które potrafi nadawać.",
     "panelsEnabled": "Połącz z panelami NSPanel",
     "panelsFetch": "Pobierz dostęp",
+    "panelsFirmware": "Panele potrzebują do tego specjalnego firmware’u Tasmota ze sterownikiem BLE. Jeśli chcesz z tego korzystać, zapytaj o niego ticaki, np. na forum: https://forum.iobroker.net/topic/71189/test-adapter-espresense",
     "panelsIntro": "Panele NSPanel z obrazem BLE mogą działać jako odbiorniki, tak jak węzły ESPresense: każdy panel staje się pomieszczeniem. Pierwsze połączenie MQTT (karta „Konfiguracja krok po kroku”) jest nadal wymagane.",
     "panelsIp": "Adres brokera MQTT paneli",
     "panelsIrks": "Dodatkowe klucze tożsamości (IRK)",

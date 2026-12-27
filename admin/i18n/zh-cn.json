@@ -324,6 +324,7 @@
     "panelsBeaconHelp": "接收器借此测量彼此之间的信号强度，适配器据此为每条链路写入每小时数值。建议值：30。面板需要支持发送功能的固件。",
     "panelsEnabled": "连接到 NSPanel",
     "panelsFetch": "获取访问凭据",
+    "panelsFirmware": "面板为此需要带 BLE 驱动的专用 Tasmota 固件。如果想使用此功能，请向 ticaki 索取，例如在论坛中：https://forum.iobroker.net/topic/71189/test-adapter-espresense",
     "panelsIntro": "带有 BLE 固件的 NSPanel 可以像 ESPresense 节点一样作为接收器：每个面板成为一个房间。仍然需要第一个 MQTT 连接（“分步设置”选项卡）。",
     "panelsIp": "面板 MQTT 代理的地址",
     "panelsIrks": "附加身份解析密钥 (IRK)",
