@@ -833,7 +833,7 @@ the final test show the values of yours.
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.1.0 (2026-12-27)
 - (ticaki) New widget *Device map* for vis and vis-2: the map with the devices at their places, without receivers; with several floors the floor can be chosen
 - (ticaki) `presense` of the devices has the role `sensor.presence` instead of the deprecated `indicator.reachable`: a phone that left is away, not unreachable
 - (ticaki) The tab *NSPanels* is only shown when the adapter nspanel-lovelace-ui is installed (needs admin 8.4 or newer, older versions show it always). It now tells that the panels need a special Tasmota firmware and whom to ask for it
@@ -887,9 +887,6 @@ the final test show the values of yours.
 
 ### 0.6.1 (2025-02-06)
 * (ticaki) downgrade level to 8.0.1
-
-### 0.6.0 (2025-02-05)
-* (ticaki) Position determination with permitted massive deviation added.
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

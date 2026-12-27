@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "espresense",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "news": {
       "2.1.0": {
         "en": "New: widget “Device map” for vis and vis-2 shows the map with the devices at their places, with a choice of the floor\nThe tab “NSPanels” is only shown when the adapter nspanel-lovelace-ui is installed, and tells that the panels need a special Tasmota firmware (ask ticaki)\nFixed: “presense” of the devices has the role sensor.presence, so a phone that left no longer counts as an unreachable device",

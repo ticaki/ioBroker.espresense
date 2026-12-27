@@ -1,4 +1,7 @@
 # Older changes
+## 0.6.0 (2025-02-05)
+* (ticaki) Position determination with permitted massive deviation added.
+
 ## 0.5.0 (2025-01-28)
 * (ticaki) Simple room detection integrated
 * (ticaki) Friendly room name added to devices
