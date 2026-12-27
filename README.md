@@ -16,6 +16,9 @@ This adapter connects ioBroker to [ESPresense](https://espresense.com). ESPresen
 ("nodes"): each node scans for Bluetooth Low Energy (BLE) devices such as phones, watches and beacons, estimates
 their distance from the signal strength (RSSI), and publishes the results via MQTT.
 
+**Hardware:** ordinary ESP32 boards are all you need, e.g. a plain ESP32 dev board for a few euros with the ESPresense
+firmware on it. Every board that ESPresense supports works. NSPanels are an optional extra kind of receiver, not a requirement.
+
 The adapter:
 
 - receives the ESPresense MQTT data (`espresense/rooms/#`, `espresense/devices/#`, `espresense/settings/#`),
@@ -51,10 +54,11 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 ## Requirements
 
 - Node.js >= 22.19, js-controller >= 6.0.11, admin >= 7.6.20
-- At least one ESP32 node running the [ESPresense firmware](https://espresense.com/firmware/) **v5 or newer** (tested with
+- At least one ordinary ESP32 board (a "node") running the [ESPresense firmware](https://espresense.com/firmware/) **v5 or newer** (tested with
   v5.0.1). Older nodes still report data, but settings, calibration and inputs/outputs follow the v5 API; the adapter logs
   a warning for nodes with an older firmware.
   One node is enough to start. To learn rooms or get a position you need at least 3 nodes, but not one in every room.
+  Everything in this adapter works with ESP32 nodes alone: rooms, presence, position, learning and the widget.
 - An MQTT broker: the one built into this adapter or an existing one (Mosquitto, the ioBroker MQTT adapter, ...).
 
 ## Setup
@@ -506,6 +510,9 @@ Then select the device in the tab *Setup*, step *Devices*.
 
 ## NSPanels as receivers
 
+This part is optional and only for those who have NSPanels anyway; the adapter does not need them. Its tab *NSPanels* is
+only shown when the adapter nspanel-lovelace-ui is installed.
+
 NSPanels running a Tasmota image with the BLE driver (`nlui-ble`) can be used as receivers next to or instead of
 additional ESPresense nodes. Every panel becomes a room. The panels only deliver raw values; the adapter recognises the
 devices and calculates the distance, with the same device ids as the ESPresense nodes. This is a second, optional MQTT
@@ -556,6 +563,11 @@ The widget *Device map* (widget set `espresense`) shows the map of the tab *Floo
 picture or the plan of home3d with the devices at their places. Receivers are not shown. The devices are those with an
 icon, i.e. the ones chosen in the settings, with the same icons, colours and names.
 
+![Two widgets in a view: with the choice of the floor, and fixed to one floor with furniture and dark colours](img/widget-map.png)
+
+*Left: the choice of the floor with the number of devices per floor. Right: a second widget fixed to one floor, only one
+device, with furniture and dark colours.*
+
 With a plan that has several floors one of them is shown; buttons above the map choose another one and tell how many
 devices are on each floor. A device whose floor is not known is shown on all of them.
 
@@ -568,6 +580,11 @@ devices are on each floor. A device whose floor is not known is shown on all of 
 | Names of the rooms / of the devices | labels in the map |
 | Furniture | outlines of the furniture of home3d |
 | Dark colours | for a dark background; the background itself is set with the CSS settings of the widget |
+
+![The widget in the editor of vis-2 with its attributes](img/widget-editor.png)
+
+*The widget in the editor of vis-2: widget set `espresense` in the palette, the attributes on the right. In vis 1 it looks
+the same.*
 
 The widget asks the adapter every 2 seconds while its view is visible, it does not need any states. The user of vis
 therefore needs the right to send messages (`sendTo`), which is the default. After installing or updating the adapter,
@@ -683,6 +700,10 @@ a value sends it to **all** nodes. Node-local values (`positionsArray`, `max_dis
 `enroll`, `output`) have no global state. See also the *retained* option.
 
 ## Troubleshooting / FAQ
+
+**Does it work with ordinary ESP32 boards, or do I need NSPanels?**
+Ordinary ESP32 boards with the ESPresense firmware are the normal case and enough for everything. NSPanels are only an
+additional kind of receiver for those who own them.
 
 **All distances are too short (or too long).**
 The rssi@1m of the device does not match. Use `calibrate2m` (or set `settings.<id>.config.rssi_at_1m`). If distances
