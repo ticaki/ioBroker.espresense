@@ -43,6 +43,7 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 - [Calibration](#calibration)
 - [iPhones and other Apple devices](#iphones-and-other-apple-devices)
 - [NSPanels as receivers](#nspanels-as-receivers)
+- [Widget for vis and vis-2](#widget-for-vis-and-vis-2)
 - [States](#states)
 - [Troubleshooting / FAQ](#troubleshooting--faq)
 - [Background: learning](#background-learning)
@@ -549,6 +550,29 @@ log level *debug* shows for every device which id, distance and room was chosen 
 | `panels.<mac>.scannerRequested` | The scanner was switched on by this adapter |
 | `panels.<mac>.lost` | BLE packets lost since the last report |
 
+## Widget for vis and vis-2
+
+The widget *Device map* (widget set `espresense`) shows the map of the tab *Floorplan* in a view of vis or vis-2: the
+picture or the plan of home3d with the devices at their places. Receivers are not shown. The devices are those with an
+icon, i.e. the ones chosen in the settings, with the same icons, colours and names.
+
+With a plan that has several floors one of them is shown; buttons above the map choose another one and tell how many
+devices are on each floor. A device whose floor is not known is shown on all of them.
+
+| Attribute | Meaning |
+| --- | --- |
+| Instance | number of the adapter instance, `0` for `espresense.0` |
+| Floor | name of the floor shown first; empty: the base floor of the plan |
+| Choose the floor | show the buttons for the floors. Without them the widget stays on the floor named above, e.g. one widget per floor |
+| Only these devices | names of the devices to show, comma separated; empty: all |
+| Names of the rooms / of the devices | labels in the map |
+| Furniture | outlines of the furniture of home3d |
+| Dark colours | for a dark background; the background itself is set with the CSS settings of the widget |
+
+The widget asks the adapter every 2 seconds while its view is visible, it does not need any states. The user of vis
+therefore needs the right to send messages (`sendTo`), which is the default. After installing or updating the adapter,
+vis and vis-2 are restarted to take over the widget; if it is missing, run `iobroker upload vis` or `iobroker upload vis-2`.
+
 ## States
 
 `<id>` is the ESPresense device id and `<node>` the node (room) name; characters not allowed in ioBroker ids are
@@ -786,6 +810,7 @@ the final test show the values of yours.
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (ticaki) New widget *Device map* for vis and vis-2: the map with the devices at their places, without receivers; with several floors the floor can be chosen
 - (ticaki) `presense` of the devices has the role `sensor.presence` instead of the deprecated `indicator.reachable`: a phone that left is away, not unreachable
 
 ### 2.0.0 (2026-12-26)

@@ -18,7 +18,7 @@ import {
 } from './geometry';
 import { formatNumber, type Translate } from './learn';
 import PlanLegend, { PLAN_COLORS, qualityColor } from './PlanLegend';
-import { insidePolygon, nearestOnLine, suggestPlaces } from '../../src/lib/house-plan';
+import { insidePolygon, nearestOnLine, roomCentre } from '../../src/lib/house-plan';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
 export interface CanvasNode {
@@ -188,15 +188,6 @@ type Interaction =
           /** corner (±1, ±1) = resize */
           grip: 'move' | 'rotate' | [number, number];
       };
-
-/** A point inside the room for its name, the plan may contain L-shaped rooms. */
-function roomCentre(points: [number, number][]): [number, number] {
-    const n = points.length;
-    const centre: [number, number] = [0, 1].map(k => points.reduce((s, p) => s + p[k], 0) / n) as [number, number];
-    return insidePolygon(centre, points)
-        ? centre
-        : (suggestPlaces({ id: '', name: '', area: 0, points }, 1)[0] ?? centre);
-}
 
 /** Radius of the pie of several points at one place, and from how many on it is simply a rainbow */
 const PIE_RADIUS = 7;

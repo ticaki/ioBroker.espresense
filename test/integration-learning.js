@@ -618,6 +618,21 @@ tests.integration(path.join(__dirname, '..'), {
                     expect(y).to.be.within(0, 8);
                     expect(z).to.be.within(0, 2.5);
                     expect((await ctx.send('learnGet')).points.map(p => p.floor)).to.deep.equal(['og', 'og', 'og']);
+                    // the widget for vis: both floors, the device on its floor; the plan is only sent once
+                    const map = await ctx.send('widgetMap', { rev: '' });
+                    expect(map.plan.floors.map(f => f.id)).to.deep.equal(['eg', 'og']);
+                    expect(map.plan.rooms.map(r => r.floor)).to.include.members(['eg', 'og']);
+                    expect(map.looks.map(l => l.id)).to.deep.equal(['phone_tim']);
+                    expect(map.looks[0].icon).to.include('<svg');
+                    const [shown] = map.devices;
+                    expect(shown).to.include({ id: 'phone_tim', floor: 'eg' });
+                    expect(shown.x).to.be.within(4, 8);
+                    expect(shown.y).to.be.within(0, 8);
+                    const again = await ctx.send('widgetMap', { rev: map.rev });
+                    expect(again.rev).to.equal(map.rev);
+                    expect(again).to.not.have.property('plan');
+                    expect(again).to.not.have.property('looks');
+                    expect(again.devices).to.have.length(1);
                 });
 
                 it('away: the position stays on its floor, also if the plan changes', async function () {

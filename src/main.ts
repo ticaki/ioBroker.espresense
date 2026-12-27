@@ -53,6 +53,7 @@ import { DeviceList } from './lib/device-list.js';
 import { clampIntoRoom, elevationOf } from './lib/house-plan.js';
 import { DEVICE_ICONS, DeviceLooks, LOOK_COLORS, lookChange, parseLooks, type LookFor } from './lib/device-looks.js';
 import { HouseSource, parseHouseData } from './lib/house-source.js';
+import { parseSketch, WidgetMap, type WidgetDevice, type WidgetSketch } from './lib/widget-map.js';
 import type { PlanFollow } from './lib/plan-follow.js';
 
 /** Extra age a reading may have when its node was restarted by the adapter (restart takes ~6 s). */
@@ -68,6 +69,10 @@ const LOOKS_FILE = 'learning/devices';
 /** Report interval of the nodes during a walk */
 const WALK_SKIP_MS = 500;
 const HOUSE_FILE = 'floorplan/house';
+/** written by the admin, see src-admin/src/sketch.ts */
+const SKETCH_FILE = 'floorplan/sketch.json';
+/** the picture behind the plan changes rarely: the widgets ask every few seconds */
+const SKETCH_READ_MS = 30_000;
 /** Who is at home and who may be leaving, only with entrances */
 const HOME_FILE = 'presence/home';
 /** Read the plan of home3d again at the latest after this time, in case a change was not reported. */
@@ -141,6 +146,8 @@ export class Espresense extends utils.Adapter {
     /** Floor plan of home3d, if one was chosen */
     house: HouseSource;
     private houseLoaded = false;
+    private widgetMap = new WidgetMap(Date.now().toString(36));
+    private widgetSketch: { at: number; sketch?: WidgetSketch } | undefined;
     private houseWatched: { instance: string; file: string } | undefined;
     /** Room assignment per cleaned device id. */
     private roomAssignments: { [device: string]: GroupedRoomAssignment } = Object.create(null);
@@ -999,6 +1006,78 @@ export class Espresense extends utils.Adapter {
             d => this.library.cleandp(d.id, false, true) === device,
         );
         return selected?.name || this.namedDevices[this.rawDeviceIds[device] ?? device];
+    }
+
+    /** Picture behind the plan as the admin stored it; read again only now and then. */
+    private async readSketch(): Promise<WidgetSketch | undefined> {
+        const now = Date.now();
+        if (this.widgetSketch && now - this.widgetSketch.at < SKETCH_READ_MS) {
+            return this.widgetSketch.sketch;
+        }
+        // before reading: several widgets ask at the same time
+        const read: { at: number; sketch?: WidgetSketch } = (this.widgetSketch = {
+            at: now,
+            sketch: this.widgetSketch?.sketch,
+        });
+        try {
+            read.sketch = (await this.fileExistsAsync(this.namespace, SKETCH_FILE))
+                ? parseSketch(
+                      JSON.parse((await this.readFileAsync(this.namespace, SKETCH_FILE))?.file?.toString() ?? ''),
+                  )
+                : undefined;
+        } catch (e) {
+            read.sketch = undefined;
+            this.log.debug(`${SKETCH_FILE}: ${String(e)}`);
+        }
+        return read.sketch;
+    }
+
+    /** Where the devices with an icon are, for the widget: the same as the admin shows. */
+    private widgetDevices(): WidgetDevice[] {
+        return this.looks.list.map(({ device }) => {
+            const value = (state: string): ioBroker.StateValue | undefined =>
+                this.library.readdb(`devices.${device}.${state}`)?.val;
+            let place: unknown;
+            try {
+                place = JSON.parse(String(value('position')));
+            } catch {
+                // no position yet
+            }
+            const [x, y] = Array.isArray(place) ? (place as unknown[]) : [];
+            const quality = value('positionQuality');
+            // below 0 there is no position, the state keeps the last one
+            const placed =
+                typeof x === 'number' && typeof y === 'number' && !(typeof quality === 'number' && quality < 0);
+            const room = value('roomName');
+            const floor = this.lastFloor(device);
+            return {
+                id: device,
+                ...(placed ? { x, y } : {}),
+                ...(floor ? { floor } : {}),
+                ...(typeof room === 'string' && room ? { room } : {}),
+            };
+        });
+    }
+
+    /**
+     * A widget of vis asks for the map. It asks every few seconds: plan and icons are only sent if they changed.
+     *
+     * @param obj message of the widget
+     */
+    private async onWidgetMessage(obj: ioBroker.Message): Promise<void> {
+        if (!obj.callback) {
+            return;
+        }
+        const { rev } = (obj.message ?? {}) as { rev?: unknown };
+        const answer = this.widgetMap.answer(
+            rev,
+            this.houseLoaded ? this.house.house : undefined,
+            await this.readSketch(),
+            this.looksLoaded ? this.looks.list : [],
+            device => this.nameOf(device) || device,
+            this.looksLoaded ? this.widgetDevices() : [],
+        );
+        this.sendTo(obj.from, obj.command, answer as ioBroker.MessagePayload, obj.callback);
     }
 
     /**
@@ -2909,6 +2988,10 @@ export class Espresense extends utils.Adapter {
                 if (obj.callback) {
                     this.sendTo(obj.from, obj.command, this.homeStatus as ioBroker.MessagePayload, obj.callback);
                 }
+                return;
+            }
+            if (obj.command === 'widgetMap') {
+                this.onWidgetMessage(obj).catch(e => this.log.warn(`${obj.command}: ${e}`));
                 return;
             }
             if (/^house[A-Z]/.test(obj.command)) {

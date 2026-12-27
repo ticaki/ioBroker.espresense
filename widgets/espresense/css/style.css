@@ -1,0 +1,65 @@
+/* ioBroker.espresense: device map */
+.espresense-map {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
+    font-family: inherit;
+    color: #333;
+}
+.espresense-map.espresense-map-dark {
+    color: #eee;
+}
+.espresense-map-floors {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 0 0 4px 0;
+}
+.espresense-map-floor {
+    min-height: 32px;
+    padding: 4px 12px;
+    border: 1px solid rgba(128, 128, 128, 0.6);
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.6);
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.espresense-map-dark .espresense-map-floor {
+    background: rgba(40, 40, 40, 0.6);
+}
+.espresense-map-floor.espresense-map-active {
+    border-color: #1e88e5;
+    background: #1e88e5;
+    color: #fff;
+}
+.espresense-map-plan {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+.espresense-map-plan svg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+}
+.espresense-map-plan text {
+    font-family: inherit;
+    pointer-events: none;
+}
+.espresense-map-device {
+    transition: transform 1.5s ease;
+}
+.espresense-map-note {
+    flex: 0 0 auto;
+    padding: 4px 0 0 0;
+    font-size: 12px;
+    opacity: 0.8;
+}

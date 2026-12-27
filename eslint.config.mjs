@@ -33,5 +33,20 @@ export default [
             'jsdoc/require-jsdoc': 'off',
         },
     },
+
+    {
+        // the widgets for vis are plain browser scripts without type information
+        files: ['widgets/**/*.js'],
+        languageOptions: {
+            globals: { document: 'readonly', ResizeObserver: 'readonly' },
+        },
+        rules: {
+            '@typescript-eslint/require-await': 'off',
+            // written for the old browsers of wall tablets
+            'prefer-template': 'off',
+            'no-var': 'off',
+            'jsdoc/require-param': 'off',
+        },
+    },
     
 ];

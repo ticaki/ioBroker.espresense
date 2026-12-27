@@ -23,6 +23,8 @@ __export(house_plan_exports, {
   floorView: () => floorView,
   houseChoices: () => houseChoices,
   insidePolygon: () => insidePolygon,
+  middleOfOpening: () => middleOfOpening,
+  middleOfWall: () => middleOfWall,
   nearestOnLine: () => nearestOnLine,
   nearestOnPolygon: () => nearestOnPolygon,
   originOf: () => originOf,
@@ -31,6 +33,7 @@ __export(house_plan_exports, {
   polygonArea: () => polygonArea,
   readHouse: () => readHouse,
   roomAt: () => roomAt,
+  roomCentre: () => roomCentre,
   suggestPlaces: () => suggestPlaces,
   toHome3d: () => toHome3d
 });
@@ -482,6 +485,49 @@ function suggestPlaces(room, count, existing = []) {
   }
   return chosen;
 }
+function middleOfWall(wall, rooms) {
+  const { a, b, thickness, exterior } = wall;
+  const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (!exterior || !(length > 0)) {
+    return [a, b];
+  }
+  const [ux, uy] = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+  const at = (from, along, across) => [
+    from[0] + ux * along - uy * across,
+    from[1] + uy * along + ux * across
+  ];
+  const inRoom = (p) => rooms.some((r) => insidePolygon(p, r));
+  const left = inRoom(at(a, length / 2, 0.05));
+  if (left === inRoom(at(a, length / 2, -0.05))) {
+    return [a, b];
+  }
+  const out = (left ? -1 : 1) * thickness / 2;
+  const longer = (from, direction) => inRoom(at(from, direction * 0.05, out)) || inRoom(at(from, direction * 0.05, -Math.sign(out) * 0.05)) ? 0 : direction * thickness;
+  return [at(a, longer(a, -1), out), at(b, longer(b, 1), out)];
+}
+function middleOfOpening(opening, walls, rooms) {
+  const { a, b } = opening;
+  const centre = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  const wall = walls.find((w) => {
+    const [x, y] = nearestOnLine(centre, w.a, w.b);
+    return w.exterior && Math.hypot(x - centre[0], y - centre[1]) < 0.05;
+  });
+  if (!wall) {
+    return [a, b];
+  }
+  const [start, end] = middleOfWall(wall, rooms);
+  const length = Math.hypot(wall.b[0] - wall.a[0], wall.b[1] - wall.a[1]);
+  const [nx, ny] = [-(wall.b[1] - wall.a[1]) / length, (wall.b[0] - wall.a[0]) / length];
+  const across = ((start[0] + end[0]) / 2 - wall.a[0]) * nx + ((start[1] + end[1]) / 2 - wall.a[1]) * ny;
+  const move = (p) => [p[0] + nx * across, p[1] + ny * across];
+  return [move(a), move(b)];
+}
+function roomCentre(points) {
+  var _a;
+  const n = points.length;
+  const centre = [points.reduce((s, p) => s + p[0], 0) / n, points.reduce((s, p) => s + p[1], 0) / n];
+  return insidePolygon(centre, points) ? centre : (_a = suggestPlaces({ id: "", name: "", area: 0, points }, 1)[0]) != null ? _a : centre;
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   clampIntoRoom,
@@ -489,6 +535,8 @@ function suggestPlaces(room, count, existing = []) {
   floorView,
   houseChoices,
   insidePolygon,
+  middleOfOpening,
+  middleOfWall,
   nearestOnLine,
   nearestOnPolygon,
   originOf,
@@ -497,6 +545,7 @@ function suggestPlaces(room, count, existing = []) {
   polygonArea,
   readHouse,
   roomAt,
+  roomCentre,
   suggestPlaces,
   toHome3d
 });

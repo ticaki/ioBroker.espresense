@@ -158,6 +158,10 @@
       }
     ],
     "messagebox": true,
+    "restartAdapters": [
+      "vis",
+      "vis-2"
+    ],
     "declareUsedResources": true
   },
   "protectedNative": [

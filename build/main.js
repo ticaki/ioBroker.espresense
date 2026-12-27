@@ -63,6 +63,7 @@ var import_device_list = require("./lib/device-list.js");
 var import_house_plan = require("./lib/house-plan.js");
 var import_device_looks = require("./lib/device-looks.js");
 var import_house_source = require("./lib/house-source.js");
+var import_widget_map = require("./lib/widget-map.js");
 const RESTART_BONUS_MS = 15e3;
 const LEARN_FILE = "learning/points";
 const WALK_DIR = "learning/walks";
@@ -70,6 +71,8 @@ const TEST_DIR = "learning/tests";
 const LOOKS_FILE = "learning/devices";
 const WALK_SKIP_MS = 500;
 const HOUSE_FILE = "floorplan/house";
+const SKETCH_FILE = "floorplan/sketch.json";
+const SKETCH_READ_MS = 3e4;
 const HOME_FILE = "presence/home";
 const HOME3D_FILE = "data.json";
 const OCCUPANCY_RESET_MS = 6e4;
@@ -134,6 +137,8 @@ class Espresense extends utils.Adapter {
   /** Floor plan of home3d, if one was chosen */
   house;
   houseLoaded = false;
+  widgetMap = new import_widget_map.WidgetMap(Date.now().toString(36));
+  widgetSketch;
   houseWatched;
   /** Room assignment per cleaned device id. */
   roomAssignments = /* @__PURE__ */ Object.create(null);
@@ -935,6 +940,73 @@ class Espresense extends utils.Adapter {
       (d) => this.library.cleandp(d.id, false, true) === device
     );
     return (selected == null ? void 0 : selected.name) || this.namedDevices[(_a = this.rawDeviceIds[device]) != null ? _a : device];
+  }
+  /** Picture behind the plan as the admin stored it; read again only now and then. */
+  async readSketch() {
+    var _a, _b, _c, _d;
+    const now = Date.now();
+    if (this.widgetSketch && now - this.widgetSketch.at < SKETCH_READ_MS) {
+      return this.widgetSketch.sketch;
+    }
+    const read = this.widgetSketch = {
+      at: now,
+      sketch: (_a = this.widgetSketch) == null ? void 0 : _a.sketch
+    };
+    try {
+      read.sketch = await this.fileExistsAsync(this.namespace, SKETCH_FILE) ? (0, import_widget_map.parseSketch)(
+        JSON.parse((_d = (_c = (_b = await this.readFileAsync(this.namespace, SKETCH_FILE)) == null ? void 0 : _b.file) == null ? void 0 : _c.toString()) != null ? _d : "")
+      ) : void 0;
+    } catch (e) {
+      read.sketch = void 0;
+      this.log.debug(`${SKETCH_FILE}: ${String(e)}`);
+    }
+    return read.sketch;
+  }
+  /** Where the devices with an icon are, for the widget: the same as the admin shows. */
+  widgetDevices() {
+    return this.looks.list.map(({ device }) => {
+      const value = (state) => {
+        var _a;
+        return (_a = this.library.readdb(`devices.${device}.${state}`)) == null ? void 0 : _a.val;
+      };
+      let place;
+      try {
+        place = JSON.parse(String(value("position")));
+      } catch {
+      }
+      const [x, y] = Array.isArray(place) ? place : [];
+      const quality = value("positionQuality");
+      const placed = typeof x === "number" && typeof y === "number" && !(typeof quality === "number" && quality < 0);
+      const room = value("roomName");
+      const floor = this.lastFloor(device);
+      return {
+        id: device,
+        ...placed ? { x, y } : {},
+        ...floor ? { floor } : {},
+        ...typeof room === "string" && room ? { room } : {}
+      };
+    });
+  }
+  /**
+   * A widget of vis asks for the map. It asks every few seconds: plan and icons are only sent if they changed.
+   *
+   * @param obj message of the widget
+   */
+  async onWidgetMessage(obj) {
+    var _a;
+    if (!obj.callback) {
+      return;
+    }
+    const { rev } = (_a = obj.message) != null ? _a : {};
+    const answer = this.widgetMap.answer(
+      rev,
+      this.houseLoaded ? this.house.house : void 0,
+      await this.readSketch(),
+      this.looksLoaded ? this.looks.list : [],
+      (device) => this.nameOf(device) || device,
+      this.looksLoaded ? this.widgetDevices() : []
+    );
+    this.sendTo(obj.from, obj.command, answer, obj.callback);
   }
   /**
    * Requests of the admin for icon and colour of the devices.
@@ -2683,6 +2755,10 @@ class Espresense extends utils.Adapter {
         if (obj.callback) {
           this.sendTo(obj.from, obj.command, this.homeStatus, obj.callback);
         }
+        return;
+      }
+      if (obj.command === "widgetMap") {
+        this.onWidgetMessage(obj).catch((e) => this.log.warn(`${obj.command}: ${e}`));
         return;
       }
       if (/^house[A-Z]/.test(obj.command)) {
