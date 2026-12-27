@@ -42,6 +42,8 @@ var import_node_net = require("node:net");
 class MQTTClientClass extends import_library.BaseClass {
   client;
   data = {};
+  /** messages outside espresense/: the BLE scanners that use this connection */
+  other;
   constructor(adapter, ip, port, username, password) {
     super(adapter, "mqttClient");
     this.client = import_mqtt.default.connect(`mqtt://${ip}:${port}`, {
@@ -74,8 +76,13 @@ class MQTTClientClass extends import_library.BaseClass {
       });
       this.log.info(`Connection is closed.`);
     });
-    this.client.on("message", (topic, message) => {
+    this.client.on("message", (topic, message, packet) => {
+      var _a;
       const raw = message.toString();
+      if (!topic.startsWith("espresense/")) {
+        (_a = this.other) == null ? void 0 : _a.call(this, topic, raw, packet.retain);
+        return;
+      }
       let value;
       try {
         value = JSON.parse(raw);

@@ -28,7 +28,8 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 var panel_mqtt_exports = {};
 __export(panel_mqtt_exports, {
-  PanelConnection: () => PanelConnection
+  PanelConnection: () => PanelConnection,
+  SharedPanelLink: () => SharedPanelLink
 });
 module.exports = __toCommonJS(panel_mqtt_exports);
 var import_mqtt = __toESM(require("mqtt"));
@@ -95,6 +96,9 @@ class PanelConnection {
   connected = false;
   errorLogged = false;
   timers = /* @__PURE__ */ new Set();
+  get isConnected() {
+    return this.connected;
+  }
   publish(topic, payload, retain) {
     if (!this.connected) {
       return;
@@ -155,8 +159,114 @@ class PanelConnection {
     this.client.end();
   }
 }
+class SharedPanelLink {
+  /**
+   * @param client the client of the first connection
+   * @param events callbacks
+   */
+  constructor(client, events) {
+    this.client = client;
+    this.events = events;
+    client.on("connect", this.onConnect);
+    client.on("close", this.onClose);
+    if (client.connected) {
+      const timer = setTimeout(() => {
+        this.timers.delete(timer);
+        if (client.connected && !this.connected) {
+          this.onConnect();
+        }
+      }, 0);
+      this.timers.add(timer);
+    }
+  }
+  lwtTopics = /* @__PURE__ */ new Set();
+  connected = false;
+  timers = /* @__PURE__ */ new Set();
+  onConnect = () => {
+    this.connected = true;
+    this.events.onConnected();
+    this.subscribe("nlui-ble/+/+", true);
+    for (const topic of this.lwtTopics) {
+      this.subscribe(topic);
+    }
+  };
+  onClose = () => {
+    if (this.connected) {
+      this.connected = false;
+      this.events.onDisconnected();
+    }
+  };
+  get isConnected() {
+    return this.connected;
+  }
+  /**
+   * Message of the client that is not one of the ESPresense nodes.
+   *
+   * @param topic the topic
+   * @param payload the raw payload
+   * @param retained delivered from the memory of the broker
+   */
+  receive(topic, payload, retained) {
+    if (topic.startsWith("nlui-ble/") || this.lwtTopics.has(topic)) {
+      this.events.onMessage(topic, payload, retained);
+    }
+  }
+  publish(topic, payload, retain) {
+    if (!this.connected) {
+      return;
+    }
+    this.client.publish(topic, payload, { qos: 0, retain }, (err) => {
+      if (err) {
+        this.events.log.debug(`Publishing ${topic} failed: ${err.message}`);
+      }
+    });
+  }
+  watchLwt(topic) {
+    if (this.lwtTopics.size >= 100 || this.lwtTopics.has(topic) || topic.startsWith("espresense/")) {
+      return;
+    }
+    this.lwtTopics.add(topic);
+    this.subscribe(topic);
+  }
+  requestInfo(mac) {
+    const topic = `nlui-ble/${mac}/info`;
+    this.subscribe(topic);
+    const timer = setTimeout(() => {
+      this.timers.delete(timer);
+      if (this.connected) {
+        this.client.unsubscribe(topic, () => {
+        });
+      }
+    }, 5e3);
+    this.timers.add(timer);
+  }
+  subscribe(topic, required = false) {
+    if (!this.connected) {
+      return;
+    }
+    this.client.subscribe(topic, { qos: 0 }, (err, granted) => {
+      if (!err && !(granted == null ? void 0 : granted.some((g) => g.qos >= 128)) || !this.connected) {
+        return;
+      }
+      if (required) {
+        this.events.log.warn(`The broker refused the subscription of ${topic}: no data from the scanners`);
+      } else {
+        this.events.log.info(`The broker refused the subscription of ${topic}, going on without it`);
+      }
+    });
+  }
+  destroy() {
+    for (const timer of this.timers) {
+      clearTimeout(timer);
+    }
+    this.timers.clear();
+    this.client.off("connect", this.onConnect);
+    this.client.off("close", this.onClose);
+  }
+}
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
-  PanelConnection
+  PanelConnection,
+  SharedPanelLink
 });
 //# sourceMappingURL=panel-mqtt.js.map

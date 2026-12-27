@@ -62,9 +62,7 @@ async function startBroker(tls, port = 0) {
             broker.sent.push({ topic: packet.topic, payload: packet.payload.toString(), retain: packet.retain });
         }
     });
-    broker.server = tls
-        ? tlsModule.createServer(tls, broker.aedes.handle)
-        : net.createServer(broker.aedes.handle);
+    broker.server = tls ? tlsModule.createServer(tls, broker.aedes.handle) : net.createServer(broker.aedes.handle);
     await new Promise(r => broker.server.listen(port, '127.0.0.1', r));
     broker.port = broker.server.address().port;
     broker.stop = async () => {
@@ -77,7 +75,7 @@ async function startBroker(tls, port = 0) {
 /**
  * Suite with both brokers and two simulated panels.
  */
-function panelSuite(suite, name, native, defineTests) {
+function panelSuite(suite, name, native, defineTests, options = {}) {
     suite(name, getHarness => {
         const ctx = { air: () => {}, port: 0 };
         ctx.connectPanels = () => {
@@ -85,7 +83,11 @@ function panelSuite(suite, name, native, defineTests) {
                 { mac: KITCHEN, name: 'NSPanel Küche', adv: true },
                 { mac: HALL, name: 'NSPanel Flur' },
             ].map(p => {
-                const client = mqtt.connect(`mqtts://127.0.0.1:${ctx.second.port}`, {
+                // devices with their own firmware use the broker of the nodes
+                const broker = options.shared
+                    ? `mqtt://127.0.0.1:${ctx.first.port}`
+                    : `mqtts://127.0.0.1:${ctx.second.port}`;
+                const client = mqtt.connect(broker, {
                     rejectUnauthorized: false,
                     reconnectPeriod: 500,
                     username: 'panel',
@@ -150,6 +152,7 @@ function panelSuite(suite, name, native, defineTests) {
                 ctx.panels.forEach(p => p.step());
             }, 1000);
             await ctx.harness.enableSendTo();
+            await options.prepare?.(ctx);
             await ctx.harness.changeAdapterConfig('espresense', {
                 common: { loglevel: 'debug' },
                 native: {
@@ -195,7 +198,7 @@ function panelSuite(suite, name, native, defineTests) {
             for (const secret of [IRK, PANEL_PASSWORD]) {
                 expect(text.includes(secret), 'secret in the log').to.equal(false);
             }
-            for (const prefix of ['panels.', 'devices.', 'rooms.', 'deviceDB', 'info.']) {
+            for (const prefix of ['scanners.', 'devices.', 'rooms.', 'deviceDB', 'info.']) {
                 for (const id of await ctx.ids(prefix)) {
                     expect(`${id} ${await ctx.state(id)}`).to.not.include(IRK);
                 }
@@ -224,7 +227,7 @@ tests.integration(path.join(__dirname, '..'), {
                         async () => (await ctx.state('devices.phone_test.room')) === 'NSPanel_Kueche',
                         'room of the phone',
                     );
-                    expect(await ctx.state('info.panelConnection')).to.equal(true);
+                    expect(await ctx.state('info.scannerConnection')).to.equal(true);
                     expect(await ctx.state('devices.phone_test.NSPanel_Kueche.distance')).to.be.closeTo(0.65, 0.05);
                     expect(await ctx.state('devices.phone_test.NSPanel_Kueche.rssi')).to.equal(-60);
                     expect(await ctx.state('devices.phone_test.NSPanel_Kueche.friendlyRoomName')).to.equal(
@@ -280,10 +283,10 @@ tests.integration(path.join(__dirname, '..'), {
                     for (const name of ['restart', 'update', 'enroll', 'telemetry.ver']) {
                         expect(names).to.not.include(name);
                     }
-                    expect(await ctx.state(`panels.${KITCHEN}.room`)).to.equal('NSPanel_Kueche');
-                    expect(await ctx.state(`panels.${KITCHEN}.scanning`)).to.equal(true);
-                    expect(await ctx.state(`panels.${KITCHEN}.configConfirmed`)).to.equal(true);
-                    expect(await ctx.state('panels.epoch')).to.equal(ctx.panels[0].cfg.e);
+                    expect(await ctx.state(`scanners.${KITCHEN}.room`)).to.equal('NSPanel_Kueche');
+                    expect(await ctx.state(`scanners.${KITCHEN}.scanning`)).to.equal(true);
+                    expect(await ctx.state(`scanners.${KITCHEN}.configConfirmed`)).to.equal(true);
+                    expect(await ctx.state('scanners.epoch')).to.equal(ctx.panels[0].cfg.e);
                 });
 
                 it('settings of the room take effect without MQTT', async function () {
@@ -334,10 +337,10 @@ tests.integration(path.join(__dirname, '..'), {
                     this.timeout(70000);
                     let config;
                     ctx.node.on('message', (_t, p) => (config = JSON.parse(p.toString())));
-                    await ctx.harness.states.setStateAsync(
-                        `${NS}.devices.phone_test.NSPanel_Kueche.calibrate2m`,
-                        { val: true, ack: false },
-                    );
+                    await ctx.harness.states.setStateAsync(`${NS}.devices.phone_test.NSPanel_Kueche.calibrate2m`, {
+                        val: true,
+                        ack: false,
+                    });
                     await sleep(1000);
                     await ctx.node.subscribeAsync('espresense/settings/+/config');
                     await ctx.until(() => config?.['rssi@1m'] !== undefined, 'rssi@1m', 60000);
@@ -366,7 +369,8 @@ tests.integration(path.join(__dirname, '..'), {
                         async () => (await ctx.state('rooms.NSPanel_Kueche.status')) === 'online',
                         'online again',
                     );
-                    const before = (await ctx.harness.states.getStateAsync(`${NS}.devices.phone_test.roomDistance`)).val;
+                    const before = (await ctx.harness.states.getStateAsync(`${NS}.devices.phone_test.roomDistance`))
+                        .val;
                     expect(before).to.be.a('number');
                 });
 
@@ -407,7 +411,7 @@ tests.integration(path.join(__dirname, '..'), {
                 sent.push(...ctx.second.sent);
                 // the list contains everything this adapter published on the broker of the panels
                 expect(sent).to.deep.equal([]);
-                expect(await ctx.state('panels.epoch')).to.equal(undefined);
+                expect(await ctx.state('scanners.epoch')).to.equal(undefined);
                 expect(ctx.panels[0].cfg.e).to.equal(5);
             });
 
@@ -466,6 +470,85 @@ tests.integration(path.join(__dirname, '..'), {
             });
         });
 
+        panelSuite(
+            suite,
+            'scanners with their own firmware on the connection of the adapter',
+            {
+                selectedDevices: [{ id: 'phone:test', name: 'Mein iPhone' }],
+                panelsEnabled: false,
+                panelsOwnFirmware: true,
+                panelsIp: '',
+            },
+            ctx => {
+                it('device appears with its room, without a second connection', async function () {
+                    this.timeout(60000);
+                    ctx.air = ([kitchen, hall]) => {
+                        kitchen.advertise(rpa('400001'), -60, APPLE);
+                        hall.advertise(rpa('400001'), -85, APPLE);
+                    };
+                    // the room of the earlier run stays, it was stored below panels.* up to 2.1
+                    await ctx.until(
+                        async () => (await ctx.state('devices.phone_test.room')) === 'Kueche_alt',
+                        'room of the phone',
+                    );
+                    expect(await ctx.state('info.scannerConnection')).to.equal(true);
+                    expect(await ctx.state(`scanners.${KITCHEN}.room`)).to.equal('Kueche_alt');
+                    expect(await ctx.state(`scanners.${HALL}.room`)).to.equal('NSPanel_Flur');
+                    await ctx.until(
+                        async () => (await ctx.state(`scanners.${KITCHEN}.configConfirmed`)) === true,
+                        'configuration confirmed',
+                    );
+                    expect(await ctx.state('scanners.epoch')).to.equal(ctx.panels[0].cfg.e);
+                    expect([...ctx.second.clients]).to.deep.equal([]);
+                });
+
+                it('the states from before 2.1 are gone', async function () {
+                    this.timeout(20000);
+                    expect(await ctx.ids('panels')).to.deep.equal([]);
+                    expect(await ctx.ids('info.panelConnection')).to.deep.equal([]);
+                    expect(await ctx.harness.objects.getObjectAsync(`${NS}.panels`)).to.be.not.ok;
+                });
+
+                it('offline by the last will on the connection of the adapter', async function () {
+                    this.timeout(40000);
+                    await ctx.until(async () => (await ctx.state(`scanners.${HALL}.online`)) === true, 'online');
+                    // no reconnect: the broker publishes the last will, and it stays
+                    ctx.panels[1].client.options.reconnectPeriod = 0;
+                    ctx.panels[1].client.stream.destroy();
+                    await ctx.until(async () => (await ctx.state(`scanners.${HALL}.online`)) === false, 'offline');
+                });
+            },
+            {
+                shared: true,
+                prepare: async ctx => {
+                    const old = {
+                        type: 'state',
+                        common: { name: 'x', type: 'string', role: 'text', read: true, write: false },
+                        native: {},
+                    };
+                    await ctx.harness.objects.setObjectAsync(`${NS}.panels`, {
+                        type: 'folder',
+                        common: { name: 'x' },
+                        native: {},
+                    });
+                    await ctx.harness.objects.setObjectAsync(`${NS}.panels.${KITCHEN}`, {
+                        type: 'device',
+                        common: { name: 'x' },
+                        native: {},
+                    });
+                    await ctx.harness.objects.setObjectAsync(`${NS}.panels.${KITCHEN}.room`, old);
+                    await ctx.harness.states.setStateAsync(`${NS}.panels.${KITCHEN}.room`, {
+                        val: 'Kueche_alt',
+                        ack: true,
+                    });
+                    await ctx.harness.objects.setObjectAsync(`${NS}.info.panelConnection`, {
+                        ...old,
+                        common: { ...old.common, type: 'boolean' },
+                    });
+                },
+            },
+        );
+
         suite('panels: connection disabled', getHarness => {
             it('nothing of the panels appears', async function () {
                 this.timeout(90000);
@@ -489,7 +572,7 @@ tests.integration(path.join(__dirname, '..'), {
                         startkey: `${NS}.`,
                         endkey: `${NS}.\u9999`,
                     });
-                    expect(res.rows.map(r => r.id).filter(id => /panel/i.test(id))).to.deep.equal([]);
+                    expect(res.rows.map(r => r.id).filter(id => /panel|scanner/i.test(id))).to.deep.equal([]);
                     expect([...broker.clients].filter(c => c.includes('panels'))).to.deep.equal([]);
                     expect(harness.didAdapterStop()).to.equal(false);
                 } finally {

@@ -62,9 +62,7 @@
         "_panels": {
             "type": "panel",
             "label": "tabPanels",
-            "showByAdapters": [
-                "nspanel-lovelace-ui"
-            ],
+            "hidden": "!data.panelsEnabled && !data.panelsOwnFirmware && !getObject('system.adapter.nspanel-lovelace-ui')",
             "items": {
                 "panelsIntro": {
                     "type": "staticText",
@@ -74,7 +72,8 @@
                     "sm": 12,
                     "md": 12,
                     "lg": 12,
-                    "xl": 12
+                    "xl": 12,
+                    "hidden": "!data.panelsEnabled && !getObject('system.adapter.nspanel-lovelace-ui')"
                 },
                 "panelsFirmware": {
                     "type": "staticText",
@@ -84,7 +83,8 @@
                     "sm": 12,
                     "md": 12,
                     "lg": 12,
-                    "xl": 12
+                    "xl": 12,
+                    "hidden": "!data.panelsEnabled && !getObject('system.adapter.nspanel-lovelace-ui')"
                 },
                 "panelsEnabled": {
                     "type": "checkbox",
@@ -95,7 +95,8 @@
                     "sm": 12,
                     "md": 12,
                     "lg": 12,
-                    "xl": 12
+                    "xl": 12,
+                    "hidden": "!data.panelsEnabled && !getObject('system.adapter.nspanel-lovelace-ui')"
                 },
                 "panelsAccessHeader": {
                     "newLine": true,
@@ -227,12 +228,23 @@
                     "lg": 6,
                     "xl": 6
                 },
+                "panelsOwnInfo": {
+                    "type": "staticText",
+                    "text": "panelsOwnInfo",
+                    "hidden": "!data.panelsOwnFirmware",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
                 "panelsScannerHeader": {
                     "newLine": true,
                     "type": "header",
                     "text": "panelsScannerHeader",
                     "size": 2,
-                    "hidden": "!data.panelsEnabled"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
                 },
                 "panelsScanner": {
                     "type": "checkbox",
@@ -240,7 +252,7 @@
                     "help": "panelsScannerHelp",
                     "default": false,
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -255,7 +267,7 @@
                     "min": 0,
                     "max": 3600,
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled || !data.panelsScanner",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware) || !data.panelsScanner",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -266,7 +278,7 @@
                     "type": "staticText",
                     "text": "panelsSelectionEmpty",
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled || (data.selectedDevices && data.selectedDevices.length > 0)",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware) || (data.selectedDevices && data.selectedDevices.length > 0)",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -281,7 +293,7 @@
                     "type": "header",
                     "text": "panelsSearchHeader",
                     "size": 2,
-                    "hidden": "!data.panelsEnabled"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
                 },
                 "_panelSearchComponent": {
                     "type": "custom",
@@ -291,7 +303,7 @@
                     "name": "EspresenseAdminComponents/Components/PanelSearch",
                     "bundlerType": "module",
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -303,13 +315,13 @@
                     "type": "header",
                     "text": "panelsRoomsHeader",
                     "size": 2,
-                    "hidden": "!data.panelsEnabled"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
                 },
                 "panelsRoomsInfo": {
                     "type": "staticText",
                     "text": "panelsRoomsInfo",
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -325,7 +337,7 @@
                     "useNative": true,
                     "timeout": 10000,
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "error": {
                         "panelError_disabled": "panelError_disabled"
                     },
@@ -338,7 +350,7 @@
                 "panels": {
                     "type": "table",
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "items": [
                         {
                             "type": "text",
@@ -371,7 +383,7 @@
                     "name": "EspresenseAdminComponents/Components/PanelRooms",
                     "bundlerType": "module",
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 12,
@@ -383,14 +395,14 @@
                     "type": "header",
                     "text": "panelsAdvancedHeader",
                     "size": 2,
-                    "hidden": "!data.panelsEnabled"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
                 },
                 "panelsIrks": {
                     "type": "password",
                     "label": "panelsIrks",
                     "help": "panelsIrksHelp",
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -401,7 +413,7 @@
                     "type": "text",
                     "label": "panelsKnownMacs",
                     "help": "panelsKnownMacsHelp",
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 6,
@@ -415,7 +427,7 @@
                     "max": -20,
                     "default": -65,
                     "newLine": true,
-                    "hidden": "!data.panelsEnabled",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
@@ -428,7 +440,7 @@
                     "min": 3000,
                     "max": 60000,
                     "default": 15000,
-                    "hidden": "!data.panelsEnabled || !!data.nodeTuning",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware) || !!data.nodeTuning",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
@@ -441,7 +453,7 @@
                     "min": 1000,
                     "max": 60000,
                     "default": 5000,
-                    "hidden": "!data.panelsEnabled || !!data.nodeTuning",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware) || !!data.nodeTuning",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
@@ -455,7 +467,7 @@
                     "max": 10,
                     "step": 0.1,
                     "default": 0.5,
-                    "hidden": "!data.panelsEnabled || !!data.nodeTuning",
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware) || !!data.nodeTuning",
                     "xs": 12,
                     "sm": 12,
                     "md": 3,
@@ -819,6 +831,24 @@
                     "default": false,
                     "label": "retainGlobal",
                     "help": "retainGlobalTip",
+                    "newLine": true,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
+                },
+                "panelsOwnHeader": {
+                    "newLine": true,
+                    "type": "header",
+                    "text": "panelsOwnHeader",
+                    "size": 2
+                },
+                "panelsOwnFirmware": {
+                    "type": "checkbox",
+                    "default": false,
+                    "label": "panelsOwnFirmware",
+                    "help": "panelsOwnFirmwareHelp",
                     "newLine": true,
                     "xs": 12,
                     "sm": 12,

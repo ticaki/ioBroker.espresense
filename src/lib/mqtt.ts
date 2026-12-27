@@ -18,6 +18,8 @@ import type { Espresense } from '../main';
 export class MQTTClientClass extends BaseClass {
     client: mqtt.MqttClient;
     data: any = {};
+    /** messages outside espresense/: the BLE scanners that use this connection */
+    other: ((topic: string, payload: string, retained: boolean) => void) | undefined;
     constructor(adapter: AdapterClassDefinition, ip: string, port: number, username: string, password: string) {
         super(adapter, 'mqttClient');
         this.client = mqtt.connect(`mqtt://${ip}:${port}`, {
@@ -49,8 +51,12 @@ export class MQTTClientClass extends BaseClass {
             this.log.info(`Connection is closed.`);
         });
 
-        this.client.on('message', (topic, message) => {
+        this.client.on('message', (topic, message, packet) => {
             const raw = message.toString();
+            if (!topic.startsWith('espresense/')) {
+                this.other?.(topic, raw, packet.retain);
+                return;
+            }
             let value: any;
             try {
                 value = JSON.parse(raw);

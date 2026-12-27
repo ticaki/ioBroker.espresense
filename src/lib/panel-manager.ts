@@ -126,7 +126,7 @@ export function panelBeaconKey(id: string): string | undefined {
         : major.toString(16).padStart(4, '0') + minor.toString(16).padStart(4, '0');
 }
 
-/** Values shown below panels.<mac> */
+/** Values shown below scanners.<mac> */
 export type PanelStateValues = {
     name: string;
     room: string;
@@ -177,6 +177,10 @@ type PanelInfo = {
     slots?: number;
     /** the panel can send its own beacon */
     adv: boolean;
+    /** kind of the device, e.g. nspanel; empty if it does not tell */
+    model: string;
+    /** the Tasmota driver of the NSPanels tells its version */
+    driver: boolean;
 };
 
 type Series = {
@@ -346,10 +350,18 @@ export class PanelManager {
         this.sendOff();
     }
 
-    onConnected(): void {
+    /**
+     * A connection is there.
+     *
+     * @param only with a second connection: the panels of the one that came
+     */
+    onConnected(only?: (mac: string) => boolean): void {
         this.connected = true;
         const now = this.now();
         for (const panel of this.panels.values()) {
+            if (only && !only(panel.mac)) {
+                continue;
+            }
             panel.lastMessage = now;
             panel.confirmed = false;
             panel.cfgTries = 0;
@@ -358,13 +370,22 @@ export class PanelManager {
         this.sendOff();
     }
 
-    onDisconnected(): void {
+    /**
+     * A connection is gone.
+     *
+     * @param only another connection is still there: the panels of the one that is gone
+     */
+    onDisconnected(only?: (mac: string) => boolean): void {
         if (!this.connected) {
             return;
         }
-        this.connected = false;
+        if (!only) {
+            this.connected = false;
+        }
         for (const panel of this.panels.values()) {
-            this.setOnline(panel, false);
+            if (!only || only(panel.mac)) {
+                this.setOnline(panel, false);
+            }
         }
     }
 
@@ -458,6 +479,8 @@ export class PanelManager {
             boot: num(message.boot),
             slots: num(message.slots),
             adv: message.adv === 1,
+            model: text(message.model).trim().slice(0, 32),
+            driver: message.drv !== undefined,
         };
         const before = panel.info;
         panel.info = info;
@@ -672,12 +695,17 @@ export class PanelManager {
         this.host.emit(`espresense/rooms/${panel.room}/telemetry`, {
             ip: panel.info?.ip ?? '',
             uptime: up ?? 0,
-            firm: 'nspanel',
+            firm: panel.info?.model || (panel.info?.driver ? 'nspanel' : 'scanner'),
             adverts: num(message.adv) ?? 0,
             seen: num(message.used) ?? 0,
             reported: num(message.rep) ?? 0,
             freeHeap: num(message.heap) ?? 0,
         });
+        // optional: tells that cfg arrived also where no device is in range
+        const epoch = num(message.e);
+        if (epoch !== undefined && on) {
+            this.checkEpoch(panel, epoch);
+        }
         if (this.options.scanner) {
             if (!on && !panel.confirmed) {
                 this.retryCfg(panel);

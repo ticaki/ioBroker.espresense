@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import { createServer, type AddressInfo, type Server } from 'node:net';
 import { fetchPanelAccess, type PanelAccessAdapter, type PanelAccessAnswer } from './panel-access';
-import { parseIrks, parseMacs, roomId } from './panel-bridge';
+import { parseIrks, parseMacs, roomId, sameBroker } from './panel-bridge';
 
 const PASSWORD = 'secret-of-the-test';
 const granted = (over = {}): Record<string, unknown> => ({
@@ -146,5 +146,15 @@ describe('panel-bridge: texts of the configuration', () => {
     });
     it('addresses', () => {
         expect([...parseMacs('AA:BB:CC:DD:EE:01 aabbccddee02,x')]).to.deep.equal(['aabbccddee01', 'aabbccddee02']);
+    });
+});
+
+describe('panel-bridge: both connections to one broker', () => {
+    it('is the same broker by address and port, whatever the spelling', () => {
+        expect(sameBroker({ host: 'Broker.lan ', port: 1883 }, { host: 'broker.lan', port: 1883 })).to.equal(true);
+        expect(sameBroker({ host: 'localhost', port: 1883 }, { host: '127.0.0.1', port: 1883 })).to.equal(true);
+        expect(sameBroker({ host: 'broker.lan', port: 8883 }, { host: 'broker.lan', port: 1883 })).to.equal(false);
+        expect(sameBroker({ host: '10.0.0.1', port: 1883 }, { host: '10.0.0.2', port: 1883 })).to.equal(false);
+        expect(sameBroker({ host: '', port: 1883 }, { host: '', port: 1883 })).to.equal(false);
     });
 });

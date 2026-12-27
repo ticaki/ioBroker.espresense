@@ -19,9 +19,11 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var panel_bridge_exports = {};
 __export(panel_bridge_exports, {
   PanelBridge: () => PanelBridge,
+  migratePanelStates: () => migratePanelStates,
   parseIrks: () => parseIrks,
   parseMacs: () => parseMacs,
-  roomId: () => roomId
+  roomId: () => roomId,
+  sameBroker: () => sameBroker
 });
 module.exports = __toCommonJS(panel_bridge_exports);
 var import_tuning = require("./tuning");
@@ -60,9 +62,62 @@ function parseMacs(text) {
     (text != null ? text : "").toLowerCase().split(/[\s,;]+/).map((m) => m.replace(/[:-]/g, "")).filter((m) => /^[0-9a-f]{12}$/.test(m))
   );
 }
+const FOLDER = "scanners";
+const CONNECTION_STATE = "info.scannerConnection";
+function sameBroker(a, b) {
+  const host = (h) => {
+    const name = h.trim().toLowerCase();
+    return name === "localhost" || name === "::1" ? "127.0.0.1" : name;
+  };
+  return Number(a.port) === Number(b.port) && !!host(a.host) && host(a.host) === host(b.host);
+}
+async function migratePanelStates(adapter) {
+  const { library } = adapter;
+  const old = library.getStates("^panels\\.");
+  for (const [id, state] of Object.entries(old)) {
+    const [, mac, key] = id.split(".");
+    const value = state == null ? void 0 : state.val;
+    if (value === void 0 || value === null) {
+      continue;
+    }
+    if (mac === "epoch" && key === void 0) {
+      await library.writedp(
+        `${FOLDER}.epoch`,
+        value,
+        library.cloneGenericObject(import_definition.panelStateObjects.epoch)
+      );
+    } else if (key === "room" || key === "scannerRequested") {
+      await library.writedp(`${FOLDER}`, void 0, import_definition.genericStateObjects.panels);
+      await library.writedp(
+        `${FOLDER}.${mac}`,
+        void 0,
+        library.cloneGenericObject(import_definition.panelStateObjects._channel)
+      );
+      await library.writedp(
+        `${FOLDER}.${mac}.${key}`,
+        value,
+        library.cloneGenericObject(import_definition.panelStateObjects[key])
+      );
+    }
+  }
+  if (Object.keys(old).length || await adapter.getObjectAsync("panels")) {
+    adapter.log.info(`The states below panels are called ${FOLDER} now, the old ones are removed`);
+    await library.deleteTree("panels");
+  }
+  if (await adapter.getObjectAsync("info.panelConnection")) {
+    await library.deleteTree("info.panelConnection");
+  }
+}
 class PanelBridge extends import_library.BaseClass {
   manager;
+  /** own connection for the NSPanels */
   connection;
+  /** the connection of the adapter, for devices with their own firmware */
+  shared;
+  /** the way the last message of a scanner came */
+  route = /* @__PURE__ */ new Map();
+  /** the way of the message that is being processed */
+  current;
   timer;
   startedAt = Date.now();
   firstConnection;
@@ -75,7 +130,7 @@ class PanelBridge extends import_library.BaseClass {
     super(adapter, "panels");
     const config = adapter.config;
     const requested = /* @__PURE__ */ new Set();
-    for (const [id, state] of Object.entries(this.library.getStates("^panels\\."))) {
+    for (const [id, state] of Object.entries(this.library.getStates(`^${FOLDER}\\.`))) {
       const [, mac, key] = id.split(".");
       if (key === "room" && typeof (state == null ? void 0 : state.val) === "string" && state.val) {
         this.rooms.set(mac, state.val);
@@ -92,22 +147,13 @@ class PanelBridge extends import_library.BaseClass {
     const positive = (value, def) => Number(value) > 0 ? Number(value) : def;
     const refRssi = Number(config.panelsRefRssi);
     const tuning = (0, import_tuning.tuningOf)(config);
-    const lastEpoch = Number((_b = (_a = this.library.readdb("panels.epoch")) == null ? void 0 : _a.val) != null ? _b : 0);
+    const lastEpoch = Number((_b = (_a = this.library.readdb(`${FOLDER}.epoch`)) == null ? void 0 : _a.val) != null ? _b : 0);
     this.manager = new import_panel_manager.PanelManager(
       {
         log: this.log,
-        publish: (topic, payload, retain) => {
-          var _a2;
-          return (_a2 = this.connection) == null ? void 0 : _a2.publish(topic, payload, retain);
-        },
-        requestInfo: (mac) => {
-          var _a2;
-          return (_a2 = this.connection) == null ? void 0 : _a2.requestInfo(mac);
-        },
-        watchLwt: (topic) => {
-          var _a2;
-          return (_a2 = this.connection) == null ? void 0 : _a2.watchLwt(topic);
-        },
+        publish: (topic, payload, retain) => this.linksOf(topic.split("/")[1]).forEach((link) => link.publish(topic, payload, retain)),
+        requestInfo: (mac) => this.linksOf(mac).forEach((link) => link.requestInfo(mac)),
+        watchLwt: (topic) => (this.current ? [this.current] : this.links).forEach((link) => link.watchLwt(topic)),
         emit: (topic, message) => {
           adapter.handleMessage(topic, message, true, true).catch((e) => this.log.error(`handleMessage ${topic}: ${e}`));
         },
@@ -115,7 +161,7 @@ class PanelBridge extends import_library.BaseClass {
         prepareRoom: (mac, name) => this.prepareRoom(mac, name),
         setPanelState: (mac, key, value) => this.writePanelState(mac, key, value),
         saveEpoch: (epoch) => {
-          this.write("panels.epoch", epoch, import_definition.panelStateObjects.epoch);
+          this.write(`${FOLDER}.epoch`, epoch, import_definition.panelStateObjects.epoch);
         }
       },
       {
@@ -145,12 +191,21 @@ class PanelBridge extends import_library.BaseClass {
   async start() {
     var _a;
     const config = this.adapter.config;
-    await this.library.writedp("info.panelConnection", false, import_definition.panelStateObjects.connection);
-    await this.library.writedp("panels", void 0, import_definition.genericStateObjects.panels);
+    await this.library.writedp(CONNECTION_STATE, false, import_definition.panelStateObjects.connection);
+    await this.library.writedp(FOLDER, void 0, import_definition.genericStateObjects.panels);
     const host = (config.panelsIp || "").trim();
     const port = Number(config.panelsPort);
-    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+    const own = config.panelsEnabled === true;
+    const ownValid = !!host && Number.isInteger(port) && port >= 1 && port <= 65535;
+    if (own && !ownValid) {
       this.log.error("The connection to the NSPanels is enabled, but address or port are missing or invalid");
+    }
+    const first = {
+      host: config.MQTTUseServer ? "127.0.0.1" : config.MQTTServerIp || "",
+      port: Number(config.MQTTServerPort)
+    };
+    const useShared = config.panelsOwnFirmware === true && !(own && ownValid && sameBroker({ host, port }, first));
+    if (!useShared && !(own && ownValid)) {
       return;
     }
     if (!((_a = config.selectedDevices) != null ? _a : []).length) {
@@ -160,7 +215,20 @@ class PanelBridge extends import_library.BaseClass {
       this.log.info("The BLE scanner of the panels is switched off: the adapter only listens");
     }
     this.timer = this.adapter.setInterval(() => this.tick(), 1e3);
-    this.connection = new import_panel_mqtt.PanelConnection(
+    const client = this.adapter.mqttClient;
+    if (useShared && client) {
+      this.log.info("Scanners with their own firmware are expected on the MQTT connection of the adapter");
+      const shared = new import_panel_mqtt.SharedPanelLink(
+        client.client,
+        this.eventsOf(() => shared)
+      );
+      this.shared = shared;
+      client.other = (topic, payload, retained) => shared.receive(topic, payload, retained);
+    }
+    if (!own || !ownValid) {
+      return;
+    }
+    const connection = new import_panel_mqtt.PanelConnection(
       {
         host,
         port,
@@ -171,25 +239,61 @@ class PanelBridge extends import_library.BaseClass {
         // differs from the first connection: a broker allows every id only once
         clientId: `${this.adapter.namespace}_panels`
       },
-      {
-        log: this.log,
-        onConnected: () => {
-          this.write("info.panelConnection", true, import_definition.panelStateObjects.connection);
-          this.manager.onConnected();
-        },
-        onDisconnected: () => {
-          this.write("info.panelConnection", false, import_definition.panelStateObjects.connection);
+      this.eventsOf(() => connection)
+    );
+    this.connection = connection;
+  }
+  get links() {
+    return [this.connection, this.shared].filter((l) => l !== void 0);
+  }
+  /**
+   * The way to a scanner, both ways if it was not heard yet.
+   *
+   * @param mac the scanner
+   * @returns one or two links
+   */
+  linksOf(mac) {
+    const link = this.route.get(mac);
+    return link ? [link] : this.links;
+  }
+  /**
+   * What a connection reports, for the manager that knows only one.
+   *
+   * @param self the link these events belong to, it does not exist yet when this is called
+   * @returns the callbacks
+   */
+  eventsOf(self) {
+    const mine = (mac) => this.route.get(mac) === self();
+    const other = () => this.links.some((l) => l !== self() && l.isConnected);
+    return {
+      log: this.log,
+      onConnected: () => {
+        this.write(CONNECTION_STATE, true, import_definition.panelStateObjects.connection);
+        this.manager.onConnected(other() ? mine : void 0);
+      },
+      onDisconnected: () => {
+        if (other()) {
+          this.manager.onDisconnected(mine);
+        } else {
+          this.write(CONNECTION_STATE, false, import_definition.panelStateObjects.connection);
           this.manager.onDisconnected();
-        },
-        onMessage: (topic, payload, retained) => {
-          try {
-            this.manager.onMessage(topic, payload, retained);
-          } catch (e) {
-            this.log.error(`Message on ${topic}: ${String(e)}`);
-          }
+        }
+      },
+      onMessage: (topic, payload, retained) => {
+        const [prefix, mac] = topic.split("/");
+        if (prefix === "nlui-ble" && mac && this.route.get(mac) !== self() && this.route.size < 1e3) {
+          this.route.set(mac, self());
+        }
+        this.current = self();
+        try {
+          this.manager.onMessage(topic, payload, retained);
+        } catch (e) {
+          this.log.error(`Message on ${topic}: ${String(e)}`);
+        } finally {
+          this.current = void 0;
         }
       }
-    );
+    };
   }
   tick() {
     var _a, _b;
@@ -206,14 +310,14 @@ class PanelBridge extends import_library.BaseClass {
     this.library.writedp(id, value, this.library.cloneGenericObject(definition)).catch((e) => this.log.warn(`Writing ${id} failed: ${e}`));
   }
   writePanelState(mac, key, value) {
-    if (!this.library.readdb(`panels.${mac}`)) {
+    if (!this.library.readdb(`${FOLDER}.${mac}`)) {
       this.library.writedp(
-        `panels.${mac}`,
+        `${FOLDER}.${mac}`,
         void 0,
         this.library.cloneGenericObject(import_definition.panelStateObjects._channel)
-      ).catch((e) => this.log.warn(`Writing panels.${mac} failed: ${e}`));
+      ).catch((e) => this.log.warn(`Writing ${FOLDER}.${mac} failed: ${e}`));
     }
-    this.write(`panels.${mac}.${key}`, value, import_definition.panelStateObjects[key]);
+    this.write(`${FOLDER}.${mac}.${key}`, value, import_definition.panelStateObjects[key]);
   }
   // ---------------------------------------------------------------- rooms
   async prepareRoom(mac, suggestedName) {
@@ -442,20 +546,24 @@ class PanelBridge extends import_library.BaseClass {
     return rows;
   }
   destroy() {
-    var _a;
     this.unload = true;
     if (this.timer) {
       this.adapter.clearInterval(this.timer);
     }
     this.manager.stopSearch();
-    (_a = this.connection) == null ? void 0 : _a.destroy();
+    if (this.adapter.mqttClient && this.shared) {
+      this.adapter.mqttClient.other = void 0;
+    }
+    this.links.forEach((link) => link.destroy());
   }
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   PanelBridge,
+  migratePanelStates,
   parseIrks,
   parseMacs,
-  roomId
+  roomId,
+  sameBroker
 });
 //# sourceMappingURL=panel-bridge.js.map

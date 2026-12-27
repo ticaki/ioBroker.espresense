@@ -22,11 +22,20 @@ export type PanelConnectionEvents = {
     onMessage(topic: string, payload: string, retained: boolean): void;
 };
 
+/** A way to the scanners: the own connection for the NSPanels or the connection of the adapter */
+export type PanelLink = {
+    readonly isConnected: boolean;
+    publish(topic: string, payload: string, retain: boolean): void;
+    watchLwt(topic: string): void;
+    requestInfo(mac: string): void;
+    destroy(): void;
+};
+
 /**
  * Second MQTT connection, only for the NSPanels. Subscribes nlui-ble/ and the last will topics of the panels,
  * has no last will of its own and never touches espresense/.
  */
-export class PanelConnection {
+export class PanelConnection implements PanelLink {
     private readonly client: mqtt.MqttClient;
     private readonly lwtTopics = new Set<string>();
     private connected = false;
@@ -95,6 +104,10 @@ export class PanelConnection {
         );
     }
 
+    get isConnected(): boolean {
+        return this.connected;
+    }
+
     publish(topic: string, payload: string, retain: boolean): void {
         if (!this.connected) {
             return;
@@ -159,5 +172,125 @@ export class PanelConnection {
         }
         this.timers.clear();
         this.client.end();
+    }
+}
+
+/**
+ * The scanners on the connection of the adapter itself (devices with their own firmware). The client belongs to the
+ * adapter: this only subscribes nlui-ble/ and the last will topics on it and never ends it.
+ */
+export class SharedPanelLink implements PanelLink {
+    private readonly lwtTopics = new Set<string>();
+    private connected = false;
+    private readonly timers = new Set<NodeJS.Timeout>();
+    private readonly onConnect = (): void => {
+        this.connected = true;
+        this.events.onConnected();
+        this.subscribe('nlui-ble/+/+', true);
+        for (const topic of this.lwtTopics) {
+            this.subscribe(topic);
+        }
+    };
+    private readonly onClose = (): void => {
+        if (this.connected) {
+            this.connected = false;
+            this.events.onDisconnected();
+        }
+    };
+
+    /**
+     * @param client the client of the first connection
+     * @param events callbacks
+     */
+    constructor(
+        private readonly client: mqtt.MqttClient,
+        private readonly events: PanelConnectionEvents,
+    ) {
+        client.on('connect', this.onConnect);
+        client.on('close', this.onClose);
+        if (client.connected) {
+            // not within the constructor: the owner does not have this object yet
+            const timer = setTimeout(() => {
+                this.timers.delete(timer);
+                if (client.connected && !this.connected) {
+                    this.onConnect();
+                }
+            }, 0);
+            this.timers.add(timer);
+        }
+    }
+
+    get isConnected(): boolean {
+        return this.connected;
+    }
+
+    /**
+     * Message of the client that is not one of the ESPresense nodes.
+     *
+     * @param topic the topic
+     * @param payload the raw payload
+     * @param retained delivered from the memory of the broker
+     */
+    receive(topic: string, payload: string, retained: boolean): void {
+        if (topic.startsWith('nlui-ble/') || this.lwtTopics.has(topic)) {
+            this.events.onMessage(topic, payload, retained);
+        }
+    }
+
+    publish(topic: string, payload: string, retain: boolean): void {
+        if (!this.connected) {
+            return;
+        }
+        this.client.publish(topic, payload, { qos: 0, retain }, err => {
+            if (err) {
+                this.events.log.debug(`Publishing ${topic} failed: ${err.message}`);
+            }
+        });
+    }
+
+    watchLwt(topic: string): void {
+        // never a second subscription below espresense/: those messages belong to the nodes
+        if (this.lwtTopics.size >= 100 || this.lwtTopics.has(topic) || topic.startsWith('espresense/')) {
+            return;
+        }
+        this.lwtTopics.add(topic);
+        this.subscribe(topic);
+    }
+
+    requestInfo(mac: string): void {
+        const topic = `nlui-ble/${mac}/info`;
+        this.subscribe(topic);
+        const timer = setTimeout(() => {
+            this.timers.delete(timer);
+            if (this.connected) {
+                this.client.unsubscribe(topic, () => {});
+            }
+        }, 5000);
+        this.timers.add(timer);
+    }
+
+    private subscribe(topic: string, required = false): void {
+        if (!this.connected) {
+            return;
+        }
+        this.client.subscribe(topic, { qos: 0 }, (err, granted) => {
+            if ((!err && !granted?.some(g => g.qos >= 128)) || !this.connected) {
+                return;
+            }
+            if (required) {
+                this.events.log.warn(`The broker refused the subscription of ${topic}: no data from the scanners`);
+            } else {
+                this.events.log.info(`The broker refused the subscription of ${topic}, going on without it`);
+            }
+        });
+    }
+
+    destroy(): void {
+        for (const timer of this.timers) {
+            clearTimeout(timer);
+        }
+        this.timers.clear();
+        this.client.off('connect', this.onConnect);
+        this.client.off('close', this.onClose);
     }
 }

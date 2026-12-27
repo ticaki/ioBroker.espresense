@@ -3,7 +3,7 @@ import type { Espresense } from '../main';
 import { genericStateObjects, panelStateObjects, statesObjects } from './definition';
 import { DeviceDirectory } from './ble-identify';
 import { BaseClass } from './library';
-import { PanelConnection } from './panel-mqtt';
+import { PanelConnection, SharedPanelLink, type PanelConnectionEvents, type PanelLink } from './panel-mqtt';
 import {
     defaultPanelOptions,
     panelBeaconS,
@@ -80,10 +80,87 @@ export function parseMacs(text: string | undefined): Set<string> {
     );
 }
 
-/** Connects the panels with the adapter: states, rooms, admin. Only exists if the panel connection is enabled. */
+/** Folder of the states, `panels` up to 2.1 */
+const FOLDER = 'scanners';
+const CONNECTION_STATE = 'info.scannerConnection';
+
+/**
+ * Do both connections lead to the same broker? Then one of them is enough, and every message arrives only once.
+ *
+ * @param a address and port of one connection
+ * @param a.host its address
+ * @param a.port its port
+ * @param b the other one
+ * @param b.host its address
+ * @param b.port its port
+ * @returns true for the same address and port
+ */
+export function sameBroker(a: { host: string; port: number }, b: { host: string; port: number }): boolean {
+    const host = (h: string): string => {
+        const name = h.trim().toLowerCase();
+        return name === 'localhost' || name === '::1' ? '127.0.0.1' : name;
+    };
+    return Number(a.port) === Number(b.port) && !!host(a.host) && host(a.host) === host(b.host);
+}
+
+/**
+ * The states were called panels.* and info.panelConnection up to 2.1: take over what the adapter needs from them
+ * (rooms, the scanner that was switched on, the number of the configuration) and remove the old objects.
+ *
+ * @param adapter the adapter
+ */
+export async function migratePanelStates(adapter: Espresense): Promise<void> {
+    const { library } = adapter;
+    const old = library.getStates('^panels\\.');
+    for (const [id, state] of Object.entries(old)) {
+        const [, mac, key] = id.split('.');
+        const value = state?.val;
+        if (value === undefined || value === null) {
+            continue;
+        }
+        if (mac === 'epoch' && key === undefined) {
+            await library.writedp(
+                `${FOLDER}.epoch`,
+                value,
+                library.cloneGenericObject(panelStateObjects.epoch) as ioBroker.StateObject,
+            );
+        } else if (key === 'room' || key === 'scannerRequested') {
+            await library.writedp(`${FOLDER}`, undefined, genericStateObjects.panels);
+            await library.writedp(
+                `${FOLDER}.${mac}`,
+                undefined,
+                library.cloneGenericObject(panelStateObjects._channel) as ioBroker.DeviceObject,
+            );
+            await library.writedp(
+                `${FOLDER}.${mac}.${key}`,
+                value,
+                library.cloneGenericObject(panelStateObjects[key]) as ioBroker.StateObject,
+            );
+        }
+    }
+    if (Object.keys(old).length || (await adapter.getObjectAsync('panels'))) {
+        adapter.log.info(`The states below panels are called ${FOLDER} now, the old ones are removed`);
+        await library.deleteTree('panels');
+    }
+    if (await adapter.getObjectAsync('info.panelConnection')) {
+        await library.deleteTree('info.panelConnection');
+    }
+}
+
+/**
+ * Connects the scanners (NSPanels and devices with their own firmware) with the adapter: states, rooms, admin. Only
+ * exists if one of their two ways is enabled.
+ */
 export class PanelBridge extends BaseClass {
     private readonly manager: PanelManager;
+    /** own connection for the NSPanels */
     private connection: PanelConnection | undefined;
+    /** the connection of the adapter, for devices with their own firmware */
+    private shared: SharedPanelLink | undefined;
+    /** the way the last message of a scanner came */
+    private readonly route = new Map<string, PanelLink>();
+    /** the way of the message that is being processed */
+    private current: PanelLink | undefined;
     private timer: ioBroker.Interval | undefined;
     private readonly startedAt = Date.now();
     private firstConnection: number | undefined;
@@ -96,7 +173,7 @@ export class PanelBridge extends BaseClass {
         super(adapter, 'panels');
         const config = adapter.config;
         const requested = new Set<string>();
-        for (const [id, state] of Object.entries(this.library.getStates('^panels\\.'))) {
+        for (const [id, state] of Object.entries(this.library.getStates(`^${FOLDER}\\.`))) {
             const [, mac, key] = id.split('.');
             if (key === 'room' && typeof state?.val === 'string' && state.val) {
                 this.rooms.set(mac, state.val);
@@ -113,13 +190,14 @@ export class PanelBridge extends BaseClass {
         const positive = (value: unknown, def: number): number => (Number(value) > 0 ? Number(value) : def);
         const refRssi = Number(config.panelsRefRssi);
         const tuning = tuningOf(config);
-        const lastEpoch = Number(this.library.readdb('panels.epoch')?.val ?? 0);
+        const lastEpoch = Number(this.library.readdb(`${FOLDER}.epoch`)?.val ?? 0);
         this.manager = new PanelManager(
             {
                 log: this.log,
-                publish: (topic, payload, retain) => this.connection?.publish(topic, payload, retain),
-                requestInfo: mac => this.connection?.requestInfo(mac),
-                watchLwt: topic => this.connection?.watchLwt(topic),
+                publish: (topic, payload, retain) =>
+                    this.linksOf(topic.split('/')[1]).forEach(link => link.publish(topic, payload, retain)),
+                requestInfo: mac => this.linksOf(mac).forEach(link => link.requestInfo(mac)),
+                watchLwt: topic => (this.current ? [this.current] : this.links).forEach(link => link.watchLwt(topic)),
                 emit: (topic, message) => {
                     adapter
                         .handleMessage(topic, message, true, true)
@@ -129,7 +207,7 @@ export class PanelBridge extends BaseClass {
                 prepareRoom: (mac, name) => this.prepareRoom(mac, name),
                 setPanelState: (mac, key, value) => this.writePanelState(mac, key, value),
                 saveEpoch: epoch => {
-                    this.write('panels.epoch', epoch, panelStateObjects.epoch);
+                    this.write(`${FOLDER}.epoch`, epoch, panelStateObjects.epoch);
                 },
             },
             {
@@ -162,12 +240,22 @@ export class PanelBridge extends BaseClass {
     /** Create the states and connect. */
     async start(): Promise<void> {
         const config = this.adapter.config;
-        await this.library.writedp('info.panelConnection', false, panelStateObjects.connection);
-        await this.library.writedp('panels', undefined, genericStateObjects.panels);
+        await this.library.writedp(CONNECTION_STATE, false, panelStateObjects.connection);
+        await this.library.writedp(FOLDER, undefined, genericStateObjects.panels);
         const host = (config.panelsIp || '').trim();
         const port = Number(config.panelsPort);
-        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+        const own = config.panelsEnabled === true;
+        const ownValid = !!host && Number.isInteger(port) && port >= 1 && port <= 65535;
+        if (own && !ownValid) {
             this.log.error('The connection to the NSPanels is enabled, but address or port are missing or invalid');
+        }
+        const first = {
+            host: config.MQTTUseServer ? '127.0.0.1' : config.MQTTServerIp || '',
+            port: Number(config.MQTTServerPort),
+        };
+        // both ways to one broker: the own connection takes it all, every message arrives once
+        const useShared = config.panelsOwnFirmware === true && !(own && ownValid && sameBroker({ host, port }, first));
+        if (!useShared && !(own && ownValid)) {
             return;
         }
         if (!(config.selectedDevices ?? []).length) {
@@ -177,7 +265,20 @@ export class PanelBridge extends BaseClass {
             this.log.info('The BLE scanner of the panels is switched off: the adapter only listens');
         }
         this.timer = this.adapter.setInterval(() => this.tick(), 1000);
-        this.connection = new PanelConnection(
+        const client = this.adapter.mqttClient;
+        if (useShared && client) {
+            this.log.info('Scanners with their own firmware are expected on the MQTT connection of the adapter');
+            const shared: SharedPanelLink = new SharedPanelLink(
+                client.client,
+                this.eventsOf((): PanelLink => shared),
+            );
+            this.shared = shared;
+            client.other = (topic, payload, retained) => shared.receive(topic, payload, retained);
+        }
+        if (!own || !ownValid) {
+            return;
+        }
+        const connection: PanelConnection = new PanelConnection(
             {
                 host,
                 port,
@@ -188,25 +289,64 @@ export class PanelBridge extends BaseClass {
                 // differs from the first connection: a broker allows every id only once
                 clientId: `${this.adapter.namespace}_panels`,
             },
-            {
-                log: this.log,
-                onConnected: () => {
-                    this.write('info.panelConnection', true, panelStateObjects.connection);
-                    this.manager.onConnected();
-                },
-                onDisconnected: () => {
-                    this.write('info.panelConnection', false, panelStateObjects.connection);
-                    this.manager.onDisconnected();
-                },
-                onMessage: (topic, payload, retained) => {
-                    try {
-                        this.manager.onMessage(topic, payload, retained);
-                    } catch (e) {
-                        this.log.error(`Message on ${topic}: ${String(e)}`);
-                    }
-                },
-            },
+            this.eventsOf((): PanelLink => connection),
         );
+        this.connection = connection;
+    }
+
+    private get links(): PanelLink[] {
+        return [this.connection, this.shared].filter(l => l !== undefined);
+    }
+
+    /**
+     * The way to a scanner, both ways if it was not heard yet.
+     *
+     * @param mac the scanner
+     * @returns one or two links
+     */
+    private linksOf(mac: string): PanelLink[] {
+        const link = this.route.get(mac);
+        return link ? [link] : this.links;
+    }
+
+    /**
+     * What a connection reports, for the manager that knows only one.
+     *
+     * @param self the link these events belong to, it does not exist yet when this is called
+     * @returns the callbacks
+     */
+    private eventsOf(self: () => PanelLink): PanelConnectionEvents {
+        const mine = (mac: string): boolean => this.route.get(mac) === self();
+        const other = (): boolean => this.links.some(l => l !== self() && l.isConnected);
+        return {
+            log: this.log,
+            onConnected: () => {
+                this.write(CONNECTION_STATE, true, panelStateObjects.connection);
+                this.manager.onConnected(other() ? mine : undefined);
+            },
+            onDisconnected: () => {
+                if (other()) {
+                    this.manager.onDisconnected(mine);
+                } else {
+                    this.write(CONNECTION_STATE, false, panelStateObjects.connection);
+                    this.manager.onDisconnected();
+                }
+            },
+            onMessage: (topic, payload, retained) => {
+                const [prefix, mac] = topic.split('/');
+                if (prefix === 'nlui-ble' && mac && this.route.get(mac) !== self() && this.route.size < 1000) {
+                    this.route.set(mac, self());
+                }
+                this.current = self();
+                try {
+                    this.manager.onMessage(topic, payload, retained);
+                } catch (e) {
+                    this.log.error(`Message on ${topic}: ${String(e)}`);
+                } finally {
+                    this.current = undefined;
+                }
+            },
+        };
     }
 
     private tick(): void {
@@ -230,16 +370,16 @@ export class PanelBridge extends BaseClass {
     }
 
     private writePanelState<K extends keyof PanelStateValues>(mac: string, key: K, value: PanelStateValues[K]): void {
-        if (!this.library.readdb(`panels.${mac}`)) {
+        if (!this.library.readdb(`${FOLDER}.${mac}`)) {
             this.library
                 .writedp(
-                    `panels.${mac}`,
+                    `${FOLDER}.${mac}`,
                     undefined,
                     this.library.cloneGenericObject(panelStateObjects._channel) as ioBroker.DeviceObject,
                 )
-                .catch(e => this.log.warn(`Writing panels.${mac} failed: ${e}`));
+                .catch(e => this.log.warn(`Writing ${FOLDER}.${mac} failed: ${e}`));
         }
-        this.write(`panels.${mac}.${key}`, value, panelStateObjects[key]);
+        this.write(`${FOLDER}.${mac}.${key}`, value, panelStateObjects[key]);
     }
 
     // ---------------------------------------------------------------- rooms
@@ -500,6 +640,9 @@ export class PanelBridge extends BaseClass {
         }
         // the panels must not go on reporting everything
         this.manager.stopSearch();
-        this.connection?.destroy();
+        if (this.adapter.mqttClient && this.shared) {
+            this.adapter.mqttClient.other = undefined;
+        }
+        this.links.forEach(link => link.destroy());
     }
 }

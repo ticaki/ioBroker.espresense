@@ -50,6 +50,7 @@ Bugs and feature requests: [GitHub issues](https://github.com/ticaki/ioBroker.es
 - [States](#states)
 - [Troubleshooting / FAQ](#troubleshooting--faq)
 - [Background: learning](#background-learning)
+- [Protocol for receivers with their own firmware](#protocol-for-receivers-with-their-own-firmware)
 
 ## Requirements
 
@@ -511,7 +512,8 @@ Then select the device in the tab *Setup*, step *Devices*.
 ## NSPanels as receivers
 
 This part is optional and only for those who have NSPanels anyway; the adapter does not need them. Its tab *NSPanels* is
-only shown when the adapter nspanel-lovelace-ui is installed.
+only shown when the adapter nspanel-lovelace-ui is installed, or when
+[receivers with their own firmware](#protocol-for-receivers-with-their-own-firmware) are switched on in the tab *Advanced*.
 
 The panels need a special Tasmota firmware with the BLE driver. If you want to use this, ask ticaki for it, e.g. in the
 [forum thread](https://forum.iobroker.net/topic/71189/test-adapter-espresense).
@@ -552,13 +554,16 @@ log level *debug* shows for every device which id, distance and room was chosen 
 
 | State | Description |
 |---|---|
-| `info.panelConnection` | Connected to the MQTT broker of the panels |
-| `panels.epoch` | Number of the last configuration sent to the panels |
-| `panels.<mac>.name`, `room`, `ip`, `firmware` | Panel and its room |
-| `panels.<mac>.online`, `scanning` | Panel reports / BLE scanner is running |
-| `panels.<mac>.configConfirmed` | The panel uses the configuration of this adapter; `false` for minutes: another program controls it |
-| `panels.<mac>.scannerRequested` | The scanner was switched on by this adapter |
-| `panels.<mac>.lost` | BLE packets lost since the last report |
+| `info.scannerConnection` | Connected to the MQTT broker of the panels (`info.panelConnection` up to 2.1) |
+| `scanners.epoch` | Number of the last configuration sent to the panels |
+| `scanners.<mac>.name`, `room`, `ip`, `firmware` | Panel and its room |
+| `scanners.<mac>.online`, `scanning` | Panel reports / BLE scanner is running |
+| `scanners.<mac>.configConfirmed` | The panel uses the configuration of this adapter; `false` for minutes: another program controls it |
+| `scanners.<mac>.scannerRequested` | The scanner was switched on by this adapter |
+| `scanners.<mac>.lost` | BLE packets lost since the last report |
+
+Up to 2.1 these states were called `panels.*`. The adapter takes over what it needs and removes the old ones. Devices with
+their own firmware (see [the protocol](#protocol-for-receivers-with-their-own-firmware)) appear here as well.
 
 ## Widget for vis and vis-2
 
@@ -828,11 +833,163 @@ Typical gain in a simulation with walls, noise and changing posture (4 receivers
 room in 76 % instead of 49 % of the cases, position error (median) 1.5 m instead of 2.3 m. Real flats differ; *Check* and
 the final test show the values of yours.
 
+## Protocol for receivers with their own firmware
+
+**Needs a version of this adapter newer than 2.1.x.** Experimental: this is version 1 of the protocol, it may still change.
+
+ESPresense nodes recognise the devices themselves. This protocol is for the opposite case: a device that can only listen
+to Bluetooth Low Energy and has MQTT, e.g. a smart speaker or a display with a custom firmware. It delivers raw values,
+the adapter does the rest: it recognises the devices (also iPhones with changing addresses, with the keys known to the
+adapter), filters, smooths and calculates the distance. No key ever goes to the device. The NSPanels (with their Tasmota
+driver) use exactly this protocol; a device that speaks it becomes a receiver with a room like they do.
+
+If your firmware can identify the devices itself, you do not need this: publish in the format of ESPresense
+(`espresense/devices/<device id>/<node>`), that works with every version.
+
+**Switching it on:** tab *Advanced* > *Receivers with their own firmware*. The devices connect to the same broker as the
+ESPresense nodes (the built-in one or yours). Their settings (scanner, rooms, device search) are in the tab *NSPanels*,
+their states below `scanners.<mac>`. The scanner must be switched on there, else the adapter only listens.
+
+### Basics
+
+- Topics: `nlui-ble/<id>/<kind>`. `<id>` is 12 lower case hex characters that never change for the device, usually its
+  Wi-Fi MAC without separators.
+- The device publishes `info`, `new`, `rssi` and `stat` and subscribes `cfg` and `rule`. With an access control list on
+  the broker it needs exactly these rights below its own `nlui-ble/<id>/`.
+- Payloads are compact JSON, **at most 1000 bytes per message** in both directions. What does not fit is split into several
+  messages.
+- QoS 0. Retained are only `info` and `cfg`.
+- **Address key `a`:** 13 characters. The BLE address as 12 lower case hex characters, most significant byte first,
+  followed by the address type: `0` public, `1` random, `2` public identity, `3` random identity.
+- **Epoch `e`:** an integer the adapter assigns. A new epoch means: ask for all decisions again.
+- Unknown fields are ignored. A message with an unknown version `v` is not processed, the adapter logs a warning.
+- Only one program may control a device. Two adapter instances on the same broker would overwrite each other's `cfg`.
+
+### Device to adapter
+
+**`info`** (retained), on every MQTT connection:
+
+```json
+{"v":1,"mac":"d8132a4b26cc","ip":"192.168.1.112","name":"Hall","model":"my-speaker","lwt":"speaker_hall/tele/LWT","fw":"1.0.0","boot":1734600000,"slots":128}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | version of the protocol, `1` |
+| `name` | name of the device, the proposal for the name of its room |
+| `model` | optional: kind of the device, shown as firmware of the receiver. The NSPanels send `drv` (version of their driver) instead |
+| `lwt` | optional: full topic of the last will of the device with the payloads `Online` and `Offline` (as Tasmota does). Without it the adapter notices an outage after 150 s without a message |
+| `fw` | version of the firmware, only shown |
+| `boot` | changes with every start of the device |
+| `slots` | size of its address table |
+| `adv` | `1` if the device can send its own beacon, see below |
+
+**`new`**: an address without a decision:
+
+```json
+{"e":7,"d":[["4c11223344551",-67,"02011a1aff4c000215…"]]}
+```
+
+Entry: `[a, rssi, payload]`, `payload` is the complete advertising packet (AD structures) as hex.
+
+- A device can send different packets in turn (e.g. an iBeacon and its name). Every new **form** is reported once, at most
+  4 forms per address and epoch, also after a decision was made.
+- Form = the list of AD types; for manufacturer data (0xFF) also the company id and the following byte, for service data
+  (0x16, 0x20, 0x21) the UUID, for an iBeacon also UUID, major and minor. Changing readings and counters are no new form.
+- Before the first report: at least `hits` packets seen and at least one of them with `minrssi` or more.
+- Without an answer the device asks again after 5, 15 and 60 seconds, then every 5 minutes. At most 10 entries per second.
+
+**`rssi`**: readings, every `iv` milliseconds:
+
+```json
+{"e":7,"iv":1000,"d":[["4c11223344551",9,-67,120]]}
+```
+
+Entry: `[a, n, median, age]`: number of packets since the last report of this address, median of their RSSI in dBm
+(integer, without any correction), milliseconds since the last packet.
+
+- Only addresses with the decision `1` and at least one new packet. Nothing is sent if `d` is empty.
+- If the median differs by at most 2 dB from the last one reported, the device may wait up to `quiet` ms.
+
+**`stat`**, every 60 seconds, and at once when `on` changes:
+
+```json
+{"up":86400,"heap":92000,"adv":5321,"lost":0,"used":41,"rep":5,"on":1,"e":7}
+```
+
+`up` seconds since the start, `heap` free memory, `adv` packets received and `lost` packets dropped since the last report,
+`used` slots in use, `rep` addresses reported, `on` 1 = scanning, 0 = paused. `e` is optional: the epoch of the `cfg` in
+use; with it the adapter knows that its configuration arrived even if no device is in range.
+
+### Adapter to device
+
+**`cfg`** (retained):
+
+```json
+{"v":1,"e":7,"on":1,"win":75,"iv":1000,"quiet":3000,"minrssi":-95,"hits":2,"forget":150}
+```
+
+| Field | Default | Range | Meaning |
+|---|---|---|---|
+| `on` | 0 | 0/1 | 0 = do not scan |
+| `win` | 75 | 50–100 | share of the time in percent the device listens |
+| `iv` | 1000 | 500–10000 | interval of the reports in ms |
+| `quiet` | 3000 | `iv`–10000 | longest interval while nothing changes |
+| `minrssi` | -95 | -100 to -40 | filter for new addresses |
+| `hits` | 2 | 1–10 | packets before a new address is reported |
+| `forget` | 150 | 30–3600 | forget an address after this many seconds without a packet |
+| `adv` | 0 | 0, 2–3600 | only for devices with `info.adv` = 1: seconds between two beacons, 0 = do not send |
+
+A missing field has its default, a value outside the range is limited. **Without `cfg` the device does not scan**; it does
+not store `cfg`, the broker delivers it after every connection.
+
+**`rule`**: decisions:
+
+```json
+{"e":7,"r":[["4c11223344551",1,0],["7a99887766551",0,3600]]}
+```
+
+Entry: `[a, action, ttl]`. Action `1` report, `0` ignore, `2` send all forms once more. `ttl` are the seconds until the
+device asks again, `0` = as long as the address is known. Entries of another epoch are dropped, a later decision replaces
+an earlier one, and the adapter may decide without being asked.
+
+### What happens when
+
+- **The adapter starts, or devices or keys change:** it sends `cfg` with a new epoch. The device keeps reporting by its old
+  decisions without a gap and asks for every address again; `rssi` carries the new epoch at once.
+- **A phone changes its address:** new address > `new` > the adapter resolves it with the key > `rule` with 1. The old
+  address disappears by itself after `forget` seconds.
+- **The adapter is offline:** the device goes on reporting by its decisions and asks less often.
+- **The device restarts:** its table is empty, `cfg` arrives retained, everything is asked again.
+- **The table is full:** first ignored, then undecided addresses are replaced, the one not seen for the longest time
+  first. Reported addresses are never replaced by undecided ones.
+
+### Own beacon (optional)
+
+A device with `info.adv` = 1 sends, every `cfg.adv` seconds (±10 %), a burst of 3 iBeacon packets about 20 ms apart: UUID
+`6e6c7569-2d62-6c65-2d70-616e656c7631`, major and minor are the last 4 bytes of its `<id>`. The other receivers hear it,
+and the adapter writes the level between the receivers from it. `stat` then also has `tx`, the bursts sent since the last
+report.
+
+### Limits of version 1
+
+- One decision and one series of readings per address: a beacon that sends several iBeacon ids under one address cannot
+  be separated.
+- Scan responses and extended advertising are not part of it, only the advertising packet itself.
+- The payloads `Online`/`Offline` of the last will and the prefix `nlui-ble` are fixed.
+- Nothing removes a device: its retained `info` and the retained `cfg` stay on the broker until someone deletes them
+  (publish an empty retained message to both topics).
+- The connection is not encrypted on this way. Keys are not sent, but the addresses and levels of your devices are.
+
 ## Changelog
 <!--
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described at the end of the README
+- (ticaki) The states of the NSPanels are called `scanners.*` and `info.scannerConnection` instead of `panels.*` and `info.panelConnection`; rooms and settings are taken over
+
 ### 2.1.0 (2026-12-27)
 - (ticaki) New widget *Device map* for vis and vis-2: the map with the devices at their places, without receivers; with several floors the floor can be chosen
 - (ticaki) `presense` of the devices has the role `sensor.presence` instead of the deprecated `indicator.reachable`: a phone that left is away, not unreachable

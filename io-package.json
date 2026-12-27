@@ -202,6 +202,7 @@
     "nodeRssiWindowMs": 8000,
     "nodeSkipDistance": 0.5,
     "panelsEnabled": false,
+    "panelsOwnFirmware": false,
     "panelsSource": "",
     "panelsIp": "",
     "panelsPort": 8883,

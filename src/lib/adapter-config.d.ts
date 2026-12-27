@@ -36,6 +36,7 @@ declare global {
             nodeRssiWindowMs: number;
             nodeSkipDistance: number;
             panelsEnabled: boolean;
+            panelsOwnFirmware: boolean;
             panelsIp: string;
             panelsPort: number;
             panelsUsername: string;

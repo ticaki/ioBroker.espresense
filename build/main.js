@@ -403,11 +403,12 @@ class Espresense extends utils.Adapter {
       }
       await this.registerPort(port);
     }
-    if (this.config.panelsEnabled === true) {
+    await (0, import_panel_bridge.migratePanelStates)(this);
+    if (this.config.panelsEnabled === true || this.config.panelsOwnFirmware === true) {
       this.panels = new import_panel_bridge.PanelBridge(this);
-    } else if (Object.values(this.library.getStates("^panels\\..*\\.scannerRequested$")).some((s) => (s == null ? void 0 : s.val) === true)) {
+    } else if (Object.values(this.library.getStates("^scanners\\..*\\.scannerRequested$")).some((s) => (s == null ? void 0 : s.val) === true)) {
       this.log.warn(
-        "The connection to the NSPanels is disabled, but their BLE scanner was not switched off before. Enable the connection, switch the scanner off and save"
+        "The connection to the NSPanels and scanners is disabled, but their BLE scanner was not switched off before. Enable the connection, switch the scanner off and save"
       );
     }
     await this.delay(200);

@@ -184,10 +184,18 @@ class PanelManager {
     }
     this.sendOff();
   }
-  onConnected() {
+  /**
+   * A connection is there.
+   *
+   * @param only with a second connection: the panels of the one that came
+   */
+  onConnected(only) {
     this.connected = true;
     const now = this.now();
     for (const panel of this.panels.values()) {
+      if (only && !only(panel.mac)) {
+        continue;
+      }
       panel.lastMessage = now;
       panel.confirmed = false;
       panel.cfgTries = 0;
@@ -195,13 +203,22 @@ class PanelManager {
     }
     this.sendOff();
   }
-  onDisconnected() {
+  /**
+   * A connection is gone.
+   *
+   * @param only another connection is still there: the panels of the one that is gone
+   */
+  onDisconnected(only) {
     if (!this.connected) {
       return;
     }
-    this.connected = false;
+    if (!only) {
+      this.connected = false;
+    }
     for (const panel of this.panels.values()) {
-      this.setOnline(panel, false);
+      if (!only || only(panel.mac)) {
+        this.setOnline(panel, false);
+      }
     }
   }
   /**
@@ -289,7 +306,9 @@ class PanelManager {
       fw: text(message.fw),
       boot: num(message.boot),
       slots: num(message.slots),
-      adv: message.adv === 1
+      adv: message.adv === 1,
+      model: text(message.model).trim().slice(0, 32),
+      driver: message.drv !== void 0
     };
     const before = panel.info;
     panel.info = info;
@@ -463,7 +482,7 @@ class PanelManager {
     }
   }
   onStat(panel, message) {
-    var _a, _b, _c, _d, _e, _f, _g;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i;
     const up = num(message.up);
     if (up !== void 0) {
       if (panel.up !== void 0 && up < panel.up) {
@@ -483,12 +502,16 @@ class PanelManager {
     this.host.emit(`espresense/rooms/${panel.room}/telemetry`, {
       ip: (_c = (_b = panel.info) == null ? void 0 : _b.ip) != null ? _c : "",
       uptime: up != null ? up : 0,
-      firm: "nspanel",
-      adverts: (_d = num(message.adv)) != null ? _d : 0,
-      seen: (_e = num(message.used)) != null ? _e : 0,
-      reported: (_f = num(message.rep)) != null ? _f : 0,
-      freeHeap: (_g = num(message.heap)) != null ? _g : 0
+      firm: ((_d = panel.info) == null ? void 0 : _d.model) || (((_e = panel.info) == null ? void 0 : _e.driver) ? "nspanel" : "scanner"),
+      adverts: (_f = num(message.adv)) != null ? _f : 0,
+      seen: (_g = num(message.used)) != null ? _g : 0,
+      reported: (_h = num(message.rep)) != null ? _h : 0,
+      freeHeap: (_i = num(message.heap)) != null ? _i : 0
     });
+    const epoch = num(message.e);
+    if (epoch !== void 0 && on) {
+      this.checkEpoch(panel, epoch);
+    }
     if (this.options.scanner) {
       if (!on && !panel.confirmed) {
         this.retryCfg(panel);

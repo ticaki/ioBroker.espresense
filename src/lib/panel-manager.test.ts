@@ -997,3 +997,44 @@ describe('panel-manager: beacons of the panels', () => {
         expect(w.rules()).to.deep.include([FOREIGN, 0, 0]);
     });
 });
+
+describe('panel-manager: two connections and devices with their own firmware', () => {
+    it('a connection that is gone takes only its own scanners offline', async () => {
+        const w = await world({ scanner: true }, 2);
+        await w.run(5);
+        expect(w.states[`${MACS[0]}.online`]).to.equal(true);
+        expect(w.states[`${MACS[1]}.online`]).to.equal(true);
+        w.manager.onDisconnected(mac => mac === MACS[0]);
+        expect(w.states[`${MACS[0]}.online`]).to.equal(false);
+        expect(w.states[`${MACS[1]}.online`]).to.equal(true);
+        // the other connection is still there
+        expect(w.manager.startSearch(30)).to.equal(undefined);
+        w.manager.onDisconnected();
+        expect(w.states[`${MACS[1]}.online`]).to.equal(false);
+        expect(w.manager.startSearch(30)).to.equal('notConnected');
+    });
+
+    it('the epoch in stat confirms the configuration where no device is in range', async () => {
+        const w = await world({ scanner: true });
+        await w.run(70);
+        const mac = MACS[0];
+        expect(w.states[`${mac}.configConfirmed`]).to.equal(false);
+        const stat = { up: 100, heap: 1, adv: 0, lost: 0, used: 0, rep: 0, on: 1, e: w.panels[0].cfg.e };
+        w.manager.onMessage(`nlui-ble/${mac}/stat`, JSON.stringify(stat));
+        expect(w.states[`${mac}.configConfirmed`]).to.equal(true);
+    });
+
+    it('tells the kind of the device as firmware of the receiver', async () => {
+        const w = await world({ scanner: true });
+        await w.run(70);
+        const firm = (): unknown =>
+            (w.emitted.filter(e => e.topic === 'espresense/rooms/Raum1/telemetry').pop()?.message as { firm?: string })
+                ?.firm;
+        // the driver of the NSPanels sends drv and no model
+        expect(firm()).to.equal('nspanel');
+        const info = { v: 1, name: 'Raum1', ip: '10.0.0.1', fw: '1.0', boot: 1, slots: 64, model: 'speaker' };
+        w.manager.onMessage(`nlui-ble/${MACS[0]}/info`, JSON.stringify(info));
+        await w.run(70);
+        expect(firm()).to.equal('speaker');
+    });
+});

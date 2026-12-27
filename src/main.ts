@@ -32,7 +32,7 @@ import {
 import { rssiToDistance } from './lib/rssi-filter.js';
 import { maskIrk } from './lib/ble-identify.js';
 import { fetchPanelAccess } from './lib/panel-access.js';
-import { PanelBridge, roomId } from './lib/panel-bridge.js';
+import { migratePanelStates, PanelBridge, roomId } from './lib/panel-bridge.js';
 import { panelBeaconKey, panelBeaconS, type PanelValue } from './lib/panel-manager.js';
 import { LinkStats, type LinkHour } from './lib/link-stats.js';
 import { nodeRangeAction } from './lib/node-range.js';
@@ -439,14 +439,15 @@ export class Espresense extends utils.Adapter {
             }
             await this.registerPort(port);
         }
-        if (this.config.panelsEnabled === true) {
+        await migratePanelStates(this);
+        if (this.config.panelsEnabled === true || this.config.panelsOwnFirmware === true) {
             // before the first connection: device settings arrive right after it
             this.panels = new PanelBridge(this);
         } else if (
-            Object.values(this.library.getStates('^panels\\..*\\.scannerRequested$')).some(s => s?.val === true)
+            Object.values(this.library.getStates('^scanners\\..*\\.scannerRequested$')).some(s => s?.val === true)
         ) {
             this.log.warn(
-                'The connection to the NSPanels is disabled, but their BLE scanner was not switched off before. Enable the connection, switch the scanner off and save',
+                'The connection to the NSPanels and scanners is disabled, but their BLE scanner was not switched off before. Enable the connection, switch the scanner off and save',
             );
         }
         await this.delay(200);
