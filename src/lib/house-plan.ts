@@ -133,8 +133,8 @@ function str(v: unknown, what: string): string {
 /**
  * z grows downwards in home3d, y upwards here
  *
- * @param v
- * @param what
+ * @param v the point as it is in the file
+ * @param what name of the value for the error message
  */
 function point(v: unknown, what: string): Point {
     const p = list(v, what, 2);

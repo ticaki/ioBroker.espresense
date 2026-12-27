@@ -97,10 +97,10 @@ export class RadioHouse {
 /**
  * Adapter around the learning with fixed signals
  *
- * @param house
- * @param receivers
- * @param data
- * @param enums
+ * @param house the plan with its floors and rooms
+ * @param receivers the receivers with their places
+ * @param data what was learned
+ * @param enums room of ioBroker per receiver
  */
 export function learningOf(
     house: House,
@@ -166,10 +166,10 @@ export function learningOf(
 /**
  * Share of the places on both floors at which the floor was found, and by the strongest receiver alone
  *
- * @param house
- * @param receivers
- * @param houses
- * @param perRoom
+ * @param house the plan with its floors and rooms
+ * @param receivers the receivers with their places
+ * @param houses how many houses with different radio conditions are tried
+ * @param perRoom learned points per room on a floor
  */
 export function rightFloor(
     house: House,

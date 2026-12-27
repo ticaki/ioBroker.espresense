@@ -7,28 +7,28 @@ const keys = (d: Partial<Status>, outside = false): string[] =>
         r => r.key,
     );
 
-describe('the sentence for a device that is at home', () => {
-    it('silent just after the door was closed: it counts as away soon, whatever the room', () => {
+void describe('the sentence for a device that is at home', () => {
+    void it('silent just after the door was closed: it counts as away soon, whatever the room', () => {
         assert.deepEqual(keys({ heard: 25, atDoor: true }), ['prDoorSilent']);
         assert.deepEqual(keys({ heard: 25, atDoor: true, marker: 'paused', markerLeft: 12 }), ['prDoorSilent']);
     });
 
-    it('says nothing more while it is still received', () => {
+    void it('says nothing more while it is still received', () => {
         assert.deepEqual(keys({ heard: 2, atDoor: true }), []);
         assert.deepEqual(keys({ heard: 19, atDoor: true }), []);
     });
 
-    it('does not promise that it stayed while falling silent still counts as leaving', () => {
+    void it('does not promise that it stayed while falling silent still counts as leaving', () => {
         assert.deepEqual(keys({ heard: 2, atDoor: true, marker: 'running', markerLeft: 12 }), ['prRunning']);
         assert.deepEqual(keys({ heard: 2, atDoor: true, marker: 'paused', markerLeft: 12 }), ['prPaused']);
     });
 
-    it('was at the entrance and is silent: that sentence stays', () => {
+    void it('was at the entrance and is silent: that sentence stays', () => {
         assert.deepEqual(keys({ heard: 25, atDoor: true, marker: 'running' }), ['prLeaving']);
         assert.deepEqual(keys({ heard: 25, marker: 'running' }), ['prLeaving']);
     });
 
-    it('without atDoor nothing changes', () => {
+    void it('without atDoor nothing changes', () => {
         assert.deepEqual(keys({ heard: 25 }), ['prSilent']);
         assert.deepEqual(keys({ heard: 25, marker: 'paused', markerLeft: 12 }), ['prSilent']);
         assert.deepEqual(keys({ heard: 2 }), []);
@@ -42,11 +42,11 @@ describe('the sentence for a device that is at home', () => {
     });
 });
 
-describe('the sentence after a button was pressed', () => {
+void describe('the sentence after a button was pressed', () => {
     const hand = (d: Partial<Status>): string[] => handReason({ home: true, own: true, reason: '', ...d } as Status);
     const state = (value: boolean): Status['state'] => ({ id: 'x.0.home', value });
 
-    it('set by hand against the state', () => {
+    void it('set by hand against the state', () => {
         assert.deepEqual(hand({ reason: 'button setHome', overridden: true, state: state(false) }), [
             'prByHand',
             'prOverridden',
@@ -57,13 +57,13 @@ describe('the sentence after a button was pressed', () => {
         ]);
     });
 
-    it('left by itself since then: not by hand, but the state is still ignored', () => {
+    void it('left by itself since then: not by hand, but the state is still ignored', () => {
         assert.deepEqual(hand({ home: false, reason: 'not received for 33 s', overridden: true, state: state(true) }), [
             'prOverridden',
         ]);
     });
 
-    it('nothing if the state agrees or there is none', () => {
+    void it('nothing if the state agrees or there is none', () => {
         assert.deepEqual(hand({ reason: 'button setHome', overridden: true, state: state(true) }), []);
         assert.deepEqual(hand({ reason: 'button setHome', overridden: true }), []);
         assert.deepEqual(hand({}), []);

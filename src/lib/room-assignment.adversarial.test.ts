@@ -16,9 +16,9 @@ function r(room: string, distance: number, ts: number, maxDistance?: number): Ro
 /**
  * Create an assignment that is already settled in `room` at t=0.
  *
- * @param room
- * @param d
- * @param o
+ * @param room the room the device is in
+ * @param d its distance to the node of that room, in metres
+ * @param o options of the assignment
  */
 function settled(room: string, d = 2, o: RoomAssignmentOptions = opts): RoomAssignment {
     const a = new RoomAssignment(o);

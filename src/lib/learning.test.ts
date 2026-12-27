@@ -145,9 +145,9 @@ class World {
     /**
      * let the time pass with the device at a place
      *
-     * @param place
-     * @param seconds
-     * @param shift
+     * @param place name of the place with its signal levels
+     * @param seconds how long
+     * @param shift added to every signal level, in dB
      * @param device the device that is there
      */
     stay(place: string, seconds: number, shift = 0, device = 'phone'): void {
