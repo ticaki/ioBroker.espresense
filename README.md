@@ -835,7 +835,7 @@ the final test show the values of yours.
 
 ## Protocol for receivers with their own firmware
 
-**Needs a version of this adapter newer than 2.1.x.** Experimental: version 1 of the protocol may still change.
+**Needs version 2.2.0 of this adapter or newer.** Experimental: version 1 of the protocol may still change.
 
 ESPresense nodes recognise the devices themselves. This protocol is for the opposite case: a device that can only listen
 to Bluetooth Low Energy and has MQTT, e.g. a smart speaker or a display with a custom firmware. It delivers raw values,
@@ -858,6 +858,7 @@ No key ever goes to the device. The NSPanels with their Tasmota driver use the s
 -->
 ### **WORK IN PROGRESS**
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`
+- (ticaki) The protocol tells what was open for a second firmware: the share of listening as a hint, behaviour after a lost connection, the median, the own beacon on older Bluetooth controllers. fixed #247
 - (ticaki) The states of the NSPanels are called `scanners.*` and `info.scannerConnection` instead of `panels.*` and `info.panelConnection`; rooms and settings are taken over
 
 ### 2.1.0 (2026-12-27)

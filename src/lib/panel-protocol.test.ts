@@ -394,7 +394,7 @@ describe('protocol nlui-ble version 1: the README', () => {
     );
 
     it('tells the version it needs and leads to the specification', () => {
-        expect(section).to.include('Needs a version of this adapter newer than 2.1.x');
+        expect(section).to.include('Needs version 2.2.0 of this adapter or newer');
         expect(section).to.include('docs/protocol-nlui-ble.md');
         // the details are in one place only
         expect(section).to.not.include('```json');
