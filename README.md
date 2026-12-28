@@ -842,6 +842,9 @@ to Bluetooth Low Energy and has MQTT, e.g. a smart speaker or a display with a c
 the adapter recognises the devices (also iPhones with changing addresses), filters, smooths and calculates the distance.
 No key ever goes to the device. The NSPanels with their Tasmota driver use the same protocol.
 
+**An iPhone still needs one ESPresense node:** a phone is enrolled at a node, and its key comes from there. Without
+an enrolled phone such a receiver sees only devices with a fixed identity, e.g. beacons. One node is enough.
+
 - **Specification:** [docs/protocol-nlui-ble.md](https://github.com/ticaki/ioBroker.espresense/blob/main/docs/protocol-nlui-ble.md).
   It stands for itself, with all fields, the behaviour expected of the device, test vectors and a checklist, so that a
   firmware can be written from it alone, by a person or by an AI.

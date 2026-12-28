@@ -19,7 +19,9 @@ The words MUST, SHOULD and MAY are meant as in RFC 2119.
 | **scanner** | the device with your firmware | listens to BLE advertising, counts and reports raw signal levels per address |
 | **adapter** | ioBroker.espresense | decides which addresses are reported, recognises the devices behind them, filters, smooths, calculates distances and rooms |
 
-The scanner never needs to know what a device is. It gets no keys. If your firmware can identify devices itself, you do
+The scanner never needs to know what a device is. It gets no keys. The keys of phones with changing addresses (iPhones)
+come from enrolling them at an ESPresense node: an installation with scanners alone recognises only devices with a
+fixed identity, e.g. beacons. If your firmware can identify devices itself, you do
 not need this protocol: publish `espresense/devices/<device id>/<node>` as an ESPresense node does.
 
 ## 2. Transport
