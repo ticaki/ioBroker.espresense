@@ -1,4 +1,7 @@
 # Older changes
+## 0.6.1 (2025-02-06)
+* (ticaki) downgrade level to 8.0.1
+
 ## 0.6.0 (2025-02-05)
 * (ticaki) Position determination with permitted massive deviation added.
 

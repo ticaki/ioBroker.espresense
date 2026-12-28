@@ -1,7 +1,7 @@
 {
   "common": {
     "name": "espresense",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "news": {
       "2.2.0": {
         "en": "New: receivers with their own firmware. Any device that delivers raw Bluetooth readings over MQTT can be a receiver; switch it on in the tab “Advanced”, the protocol is in docs/protocol-nlui-ble.md\nThe states of the NSPanels are called scanners.* and info.scannerConnection instead of panels.* and info.panelConnection; rooms and settings are taken over",
@@ -93,19 +93,6 @@
         "pl": "Określenie położenia z dopuszczalnym masywnym odchyleniem.",
         "uk": "Визначення позиції з дозволеним масовим відхиленням.",
         "zh-cn": "增加了允许大规模偏移的位置确定."
-      },
-      "0.5.0": {
-        "en": "Simple room detection integrated\nFriendly room name added to devices\nglobal commands now work.\nData point var added.",
-        "de": "Einfache Raumerkennung integriert\nFreundlicher Zimmername zu Geräten hinzugefügt\nglobale Befehle funktionieren jetzt(wieder?).\nDatenpunkt var hinzugefügt.",
-        "ru": "Простое обнаружение помещений интегрировано\nДружественное название комнаты добавлено к устройствам\nглобальные команды теперь работают.\nДобавлена точка данных.",
-        "pt": "Detecção simples integrada\nNome de quarto amigável adicionado a dispositivos\ncomandos globais agora funcionam.\nData point var adicionado.",
-        "nl": "Eenvoudige kamerdetectie geïntegreerd\nVriendelijke kamernaam toegevoegd aan apparaten\nglobale commando's werken nu.\nGegevenspunt var toegevoegd.",
-        "fr": "Détection de locaux simple intégrée\nNom de chambre amical ajouté aux appareils\nles commandes globales fonctionnent maintenant.\nPoint de données var ajouté.",
-        "it": "Semplice rilevamento della camera integrata\nNome della camera amichevole aggiunto ai dispositivi\ncomandi globali ora funzionano.\nScheda tecnica var aggiunto.",
-        "es": "Detección de habitación simple integrada\nNombre de habitación amistoso añadido a dispositivos\nlos comandos globales ahora funcionan.\nPunto de datos añadido.",
-        "pl": "Proste wykrywanie pomieszczenia zintegrowane\nPrzyjazna nazwa pokoju dodana do urządzeń\nglobalne komendy działają.\nDodano punkt danych var.",
-        "uk": "Проста система виявлення приміщення\nІм'я одного номера до пристроїв\nглобальні команди зараз працюють.\nДодано точку даних вар.",
-        "zh-cn": "简易房间综合检测\n在设备中添加友好房间名称\n全球指令现在起作用.\n数据点 var 添加."
       }
     },
     "titleLang": {

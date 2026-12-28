@@ -856,7 +856,7 @@ No key ever goes to the device. The NSPanels with their Tasmota driver use the s
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.2.0 (2026-12-28)
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`
 - (ticaki) The protocol tells what was open for a second firmware: the share of listening as a hint, behaviour after a lost connection, the median, the own beacon on older Bluetooth controllers. fixed #247
 - (ticaki) The states of the NSPanels are called `scanners.*` and `info.scannerConnection` instead of `panels.*` and `info.panelConnection`; rooms and settings are taken over
@@ -912,9 +912,6 @@ No key ever goes to the device. The NSPanels with their Tasmota driver use the s
 
 ### 0.6.3 (2025-02-06)
 * (ticaki) Position quality added. 0 is best value
-
-### 0.6.1 (2025-02-06)
-* (ticaki) downgrade level to 8.0.1
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 
