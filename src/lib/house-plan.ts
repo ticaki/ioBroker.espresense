@@ -86,6 +86,8 @@ const SAME = 0.02;
 const DEFAULT_EXTERIOR = 0.24;
 const DEFAULT_INTERIOR = 0.12;
 const DEFAULT_HEIGHT = 2.5;
+/** A thicker free wall is no wall: neighbouring houses and garages are drawn like this (m). */
+const MAX_THICKNESS = 2;
 /** Lower furniture does not stand between a receiver at the wall and a device (m). */
 const OBSTACLE_HEIGHT = 1.2;
 const OBSTACLE_AREA = 0.2;
@@ -357,10 +359,14 @@ function readFloor(floor: Json, settings: unknown): House {
     const walls = wallsOf(rooms, exterior, interior);
     for (const w of list(floor.walls, 'walls', MAX_ITEMS, true)) {
         const wall = record(w, 'wall');
+        if (typeof wall.thickness === 'number' && wall.thickness > MAX_THICKNESS) {
+            continue;
+        }
         walls.push({
             a: point(wall.a, 'wall'),
             b: point(wall.b, 'wall'),
-            thickness: typeof wall.thickness === 'number' ? num(wall.thickness, 'thickness', 0, 2) : interior,
+            thickness:
+                typeof wall.thickness === 'number' ? num(wall.thickness, 'thickness', 0, MAX_THICKNESS) : interior,
             exterior: false,
         });
     }

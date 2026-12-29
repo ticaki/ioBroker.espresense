@@ -219,6 +219,17 @@ describe('house-plan', () => {
         expect(wall(5, 2.5)).to.have.length(1);
     });
 
+    it('a building drawn as a very thick wall is left out, the plan stays readable', () => {
+        const plan = testPlan();
+        const { walls = [] } = plan.plans.main.building.floors[0];
+        plan.plans.main.building.floors[0].walls = [
+            ...walls,
+            { id: 'garage', a: [19, 5], b: [19, 11], thickness: 3 },
+            { id: 'neighbour', a: [26, 0], b: [26, 11], thickness: 8.367 },
+        ];
+        expect(readHouse(plan, 'main', 'eg').walls).to.deep.equal(house.walls);
+    });
+
     it('doors, windows and tall furniture', () => {
         expect(house.openings).to.have.length(2);
         expect(house.openings[0]).to.deep.equal({ a: [2.55, 2.5], b: [3.45, 2.5], kind: 'door', floor: 'eg' });
