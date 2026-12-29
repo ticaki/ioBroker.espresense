@@ -868,5 +868,6 @@
     "prDoorSilent": "Fell silent shortly after the door was closed. Counts as away in a moment.",
     "lgArea": "Lies here in about 9 of 10 cases",
     "lgUncertainty": "Uncertainty of the position",
-    "fpAreaHint": "The dashed line encloses the area where the device lies in about 9 of 10 cases, judged by what was learned. \"From position\" is the distance between the calculated position and the receiver."
+    "fpAreaHint": "The dashed line encloses the area where the device lies in about 9 of 10 cases, judged by what was learned. \"From position\" is the distance between the calculated position and the receiver.",
+    "lgOutside": "Sounds like outside: fits the recordings \"Not at home\" better than any room"
 }

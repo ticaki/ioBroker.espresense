@@ -590,6 +590,7 @@ export default abstract class PlanBase extends ConfigGeneric<ConfigGenericProps,
                 room: shown === NOT_HOME ? this.tr('prAway') : shown,
                 floor: this.floorOfDevice(text('roomId'), roomName, room),
                 distances,
+                outside: this.state.learn?.outside?.includes(id),
             };
         });
     }

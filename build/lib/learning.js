@@ -61,6 +61,7 @@ const recognised = (result) => {
   const parts = still && carried;
   return `${percent(learned)} of the time${parts ? ` (lying ${percent(still.learned)}, carried ${percent(carried.learned)})` : ""}`;
 };
+const OUTSIDE_MS = 1e4;
 const CHECK_POINTS = 60;
 const CHECK_CELL_SIZE = 0.75;
 const WALL_REACH = 0.3;
@@ -267,6 +268,8 @@ class Learning {
   };
   /** points and walks together, made when it is needed */
   everything;
+  /** devices that sound like the walks outside, since when */
+  outsideSince = /* @__PURE__ */ new Map();
   /** the same and the places of the walks outside, only for fitsNotHome; null: there are none */
   outside;
   /** the learned points alone are enough to compare rooms */
@@ -526,16 +529,31 @@ class Learning {
    * @returns undefined if the learned points are not used
    */
   decide(device, byDistance) {
-    var _a, _b;
+    var _a, _b, _c;
     if (this.built && (this.openFloor || this.withoutPoints && !this.pointsEnough) && this.tracker.receiverIds.length !== this.modelReceivers) {
       this.rebuild();
     }
     const from = this.usedFor(device);
     const state = from && this.evaluate(device, byDistance, from);
-    if (((_a = this.walking) == null ? void 0 : _a.device) === device) {
-      this.noteDecision(this.walking, (_b = state == null ? void 0 : state.room) != null ? _b : byDistance, (state == null ? void 0 : state.learned) ? 1 : 0);
+    if (from && byDistance !== import_room_assignment.NOT_HOME && this.fitsNotHome(device)) {
+      this.outsideSince.set(device, (_a = this.outsideSince.get(device)) != null ? _a : this.host.now());
+    } else {
+      this.outsideSince.delete(device);
+    }
+    if (((_b = this.walking) == null ? void 0 : _b.device) === device) {
+      this.noteDecision(this.walking, (_c = state == null ? void 0 : state.room) != null ? _c : byDistance, (state == null ? void 0 : state.learned) ? 1 : 0);
     }
     return state;
+  }
+  /**
+   * The device is received, but has been sounding like the walks outside for a while: at a window it does for a moment.
+   *
+   * @param device cleaned device id
+   * @returns true if it does; only for showing it
+   */
+  soundsOutside(device) {
+    const since = this.outsideSince.get(device);
+    return since !== void 0 && this.host.now() - since >= OUTSIDE_MS;
   }
   noteDecision(walking, room, learned) {
     const { decisions, start, end } = walking;
@@ -625,6 +643,7 @@ class Learning {
    */
   forget(device) {
     this.rooms.delete(device);
+    this.outsideSince.delete(device);
   }
   /**
    * Explain the current decision for the log.
@@ -653,7 +672,7 @@ class Learning {
   areaOf(device) {
     var _a;
     const from = this.usedFor(device);
-    const result = from && this.host.roomByDistance(device) !== import_room_assignment.NOT_HOME ? this.modelFor(device, from).match(this.tracker.signals(device)) : void 0;
+    const result = from && this.host.roomByDistance(device) !== import_room_assignment.NOT_HOME && !this.soundsOutside(device) ? this.modelFor(device, from).match(this.tracker.signals(device)) : void 0;
     if (!result || (0, import_fingerprint.trustOf)(result.rooms[0].deviation) === 0) {
       return void 0;
     }
@@ -1699,6 +1718,7 @@ class Learning {
       useWalks: data.useWalks === true,
       walkPlaces: this.checked.walkPoints.length,
       devices: this.deviceStates(device),
+      outside: [...this.outsideSince.keys()].filter((id) => this.soundsOutside(id)),
       usable: this.chosen.enough,
       testable: this.recordedRooms().size >= import_fingerprint.MIN_ROOMS,
       needed: { points: import_fingerprint.MIN_POINTS, rooms: import_fingerprint.MIN_ROOMS, receivers: import_fingerprint.MIN_RECEIVERS },

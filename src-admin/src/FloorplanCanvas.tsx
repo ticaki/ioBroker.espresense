@@ -17,7 +17,7 @@ import {
     middleOfWall,
 } from './geometry';
 import { formatNumber, type Translate } from './learn';
-import PlanLegend, { PLAN_COLORS, qualityColor } from './PlanLegend';
+import PlanLegend, { OutsideIcon, PLAN_COLORS, qualityColor } from './PlanLegend';
 import { insidePolygon, nearestOnLine, roomCentre } from '../../src/lib/house-plan';
 import { smoothPath } from './smooth-path';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
@@ -40,6 +40,8 @@ export interface CanvasDevice {
     pos?: Vec3;
     quality?: number;
     room?: string;
+    /** it is received, but sounds like the recordings outside */
+    outside?: boolean;
     /** distanceConverted per node id, empty if the position does not come from distances */
     distances: Record<string, number>;
 }
@@ -931,7 +933,16 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                             {d.room ? ` (${d.room})` : ''}
                         </text>
                     )}
-                    <title>{`${d.name}${d.room ? ` (${d.room})` : ''}`}</title>
+                    {d.outside && (
+                        // like the warning at a point, at the upper right of the device
+                        <g
+                            data-testid={`device-outside-${d.id}`}
+                            transform={`translate(${x + (selected ? 12 : 10)} ${y - (selected ? 12 : 10)})`}
+                        >
+                            <OutsideIcon />
+                        </g>
+                    )}
+                    <title>{`${d.name}${d.room ? ` (${d.room})` : ''}${d.outside ? `\n${t('lgOutside')}` : ''}`}</title>
                 </g>
             );
         });

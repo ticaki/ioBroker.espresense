@@ -868,5 +868,6 @@
     "prDoorSilent": "Ha enmudecido poco después de cerrarse la puerta. Enseguida cuenta como fuera.",
     "lgArea": "Está aquí en unos 9 de cada 10 casos",
     "lgUncertainty": "Incertidumbre de la posición",
-    "fpAreaHint": "La línea discontinua rodea la zona donde está el dispositivo en unos 9 de cada 10 casos, según lo aprendido. «Desde la posición» es la distancia entre la posición calculada y el receptor."
+    "fpAreaHint": "La línea discontinua rodea la zona donde está el dispositivo en unos 9 de cada 10 casos, según lo aprendido. «Desde la posición» es la distancia entre la posición calculada y el receptor.",
+    "lgOutside": "Parece estar fuera: encaja mejor con las grabaciones «Fuera de casa» que con una habitación"
 }

@@ -868,5 +868,6 @@
     "prDoorSilent": "Ist kurz nach dem Schließen der Tür verstummt. Gilt gleich als abwesend.",
     "lgArea": "Liegt in etwa 9 von 10 Fällen hier",
     "lgUncertainty": "Unsicherheit der Position",
-    "fpAreaHint": "Die gestrichelte Linie umschließt den Bereich, in dem das Gerät nach dem Gelernten in etwa 9 von 10 Fällen liegt. „Aus Position“ ist der Abstand zwischen der berechneten Position und dem Empfänger."
+    "fpAreaHint": "Die gestrichelte Linie umschließt den Bereich, in dem das Gerät nach dem Gelernten in etwa 9 von 10 Fällen liegt. „Aus Position“ ist der Abstand zwischen der berechneten Position und dem Empfänger.",
+    "lgOutside": "Klingt nach draußen: passt besser zu den Aufnahmen „Nicht zu Hause“ als zu einem Raum"
 }

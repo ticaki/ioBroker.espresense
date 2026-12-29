@@ -868,5 +868,6 @@
     "prDoorSilent": "Zamilkło krótko po zamknięciu drzwi. Zaraz będzie uznane za nieobecne.",
     "lgArea": "Znajduje się tu w około 9 na 10 przypadków",
     "lgUncertainty": "Niepewność pozycji",
-    "fpAreaHint": "Przerywana linia otacza obszar, w którym według wyuczonych danych urządzenie znajduje się w około 9 na 10 przypadków. „Z pozycji” to odległość między obliczoną pozycją a odbiornikiem."
+    "fpAreaHint": "Przerywana linia otacza obszar, w którym według wyuczonych danych urządzenie znajduje się w około 9 na 10 przypadków. „Z pozycji” to odległość między obliczoną pozycją a odbiornikiem.",
+    "lgOutside": "Wygląda na zewnątrz: pasuje lepiej do nagrań „Poza domem” niż do pomieszczenia"
 }

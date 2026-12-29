@@ -169,6 +169,8 @@ export interface LearnStatus {
     /** walks where the device is still received but nobody is at home; the room is NOT_HOME */
     notHome: WalkInfo[];
     routes: Route[];
+    /** devices that are received, but have been sounding like the walks outside for some seconds */
+    outside?: string[];
     /** walk in progress, times in seconds */
     walking?: {
         room: string;

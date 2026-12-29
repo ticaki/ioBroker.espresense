@@ -868,5 +868,6 @@
     "prDoorSilent": "Viel stil kort na het sluiten van de deur. Geldt zo als afwezig.",
     "lgArea": "Ligt hier in ongeveer 9 van de 10 gevallen",
     "lgUncertainty": "Onzekerheid van de positie",
-    "fpAreaHint": "De stippellijn omsluit het gebied waar het apparaat volgens het geleerde in ongeveer 9 van de 10 gevallen ligt. \"Vanuit positie\" is de afstand tussen de berekende positie en de ontvanger."
+    "fpAreaHint": "De stippellijn omsluit het gebied waar het apparaat volgens het geleerde in ongeveer 9 van de 10 gevallen ligt. \"Vanuit positie\" is de afstand tussen de berekende positie en de ontvanger.",
+    "lgOutside": "Klinkt als buiten: past beter bij de opnamen \"Niet thuis\" dan bij een kamer"
 }

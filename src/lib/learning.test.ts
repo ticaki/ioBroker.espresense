@@ -2707,6 +2707,36 @@ describe('walks outside (not_home)', () => {
         expect(w.learning.fitsNotHome('phone')).to.equal(undefined);
     });
 
+    it('shown after some seconds outside, not for a moment at the window; then there is no area', () => {
+        const w = world();
+        walk(w, 'not_home', 'outside');
+        const stay = (place: string, seconds: number): void => {
+            for (let i = 0; i < seconds; i++) {
+                w.stay(place, 1);
+                w.learning.decide('phone', w.byDistance);
+            }
+        };
+        const area = (): unknown => (w.learning.command('learnArea', { device: 'phone' }) as { area?: object }).area;
+        w.byDistance = 'flur';
+        stay('flur', 30);
+        expect(w.send('learnGet').outside).to.deep.equal([]);
+        expect(area()).to.not.equal(undefined);
+        stay('outside', 5);
+        expect(w.send('learnGet').outside).to.deep.equal([]);
+        stay('flur', 2);
+        stay('outside', 8);
+        expect(w.send('learnGet').outside).to.deep.equal([]);
+        stay('outside', 5);
+        expect(w.send('learnGet').outside).to.deep.equal(['phone']);
+        expect(area()).to.equal(undefined);
+        stay('flur', 2);
+        expect(w.send('learnGet').outside).to.deep.equal([]);
+        stay('outside', 15);
+        w.byDistance = 'not_home';
+        stay('outside', 1);
+        expect(w.send('learnGet').outside).to.deep.equal([]);
+    });
+
     it('asked although learned rooms are switched off: signals are collected for it', () => {
         const w = world();
         walk(w, 'not_home', 'outside');

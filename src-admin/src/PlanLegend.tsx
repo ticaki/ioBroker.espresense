@@ -22,6 +22,32 @@ export const qualityColor = (share: number): string =>
 
 const SIZE = 16;
 
+/** An open door with an arrow leading out, 16 x 16 around 0,0 */
+export function OutsideIcon(): React.JSX.Element {
+    return (
+        <>
+            <rect
+                x={-7.5}
+                y={-7.5}
+                width={15}
+                height={15}
+                rx={3}
+                fill="#ffca28"
+                stroke="#212121"
+                strokeWidth={1}
+            />
+            <path
+                d="M 0 -4.5 H -4.5 V 4.5 H 0 M -2 0 H 4.5 M 2 -2.5 L 4.5 0 L 2 2.5"
+                fill="none"
+                stroke="#212121"
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+            />
+        </>
+    );
+}
+
 /** Explains only the symbols that can be seen on the plan right now. */
 export default function PlanLegend(props: {
     canvas: Pick<
@@ -125,6 +151,9 @@ export default function PlanLegend(props: {
             ),
             t(canvas.area ? 'lgArea' : 'lgUncertainty'),
         ]);
+    }
+    if (placed.some(d => d.outside)) {
+        entries.push(['outside', symbol(<OutsideIcon />), t('lgOutside')]);
     }
     if (canvas.live) {
         entries.push(['live', picture(canvas.live.icon), t('lgLive')]);

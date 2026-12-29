@@ -284,6 +284,9 @@ export type LearnError =
     | 'testRunning'
     | 'notHeard';
 
+/** So long a device has to sound like outside before it is shown */
+const OUTSIDE_MS = 10_000;
+
 export type LearningHost = {
     log: Pick<ioBroker.Logger, 'debug' | 'info' | 'warn'>;
     now(): number;
@@ -658,6 +661,8 @@ export class Learning {
     };
     /** points and walks together, made when it is needed */
     private everything: Comparison | undefined;
+    /** devices that sound like the walks outside, since when */
+    private readonly outsideSince = new Map<string, number>();
     /** the same and the places of the walks outside, only for fitsNotHome; null: there are none */
     private outside: Pick<Comparison, 'points' | 'models'> | null | undefined;
     /** the learned points alone are enough to compare rooms */
@@ -970,10 +975,26 @@ export class Learning {
         }
         const from = this.usedFor(device);
         const state = from && this.evaluate(device, byDistance, from);
+        if (from && byDistance !== NOT_HOME && this.fitsNotHome(device)) {
+            this.outsideSince.set(device, this.outsideSince.get(device) ?? this.host.now());
+        } else {
+            this.outsideSince.delete(device);
+        }
         if (this.walking?.device === device) {
             this.noteDecision(this.walking, state?.room ?? byDistance, state?.learned ? 1 : 0);
         }
         return state;
+    }
+
+    /**
+     * The device is received, but has been sounding like the walks outside for a while: at a window it does for a moment.
+     *
+     * @param device cleaned device id
+     * @returns true if it does; only for showing it
+     */
+    private soundsOutside(device: string): boolean {
+        const since = this.outsideSince.get(device);
+        return since !== undefined && this.host.now() - since >= OUTSIDE_MS;
     }
 
     private noteDecision(walking: Walking, room: string, learned: 0 | 1): void {
@@ -1071,6 +1092,7 @@ export class Learning {
      */
     forget(device: string): void {
         this.rooms.delete(device);
+        this.outsideSince.delete(device);
     }
 
     /**
@@ -1103,7 +1125,7 @@ export class Learning {
     private areaOf(device: string): { floor?: string; outlines: Point[][] } | undefined {
         const from = this.usedFor(device);
         const result =
-            from && this.host.roomByDistance(device) !== NOT_HOME
+            from && this.host.roomByDistance(device) !== NOT_HOME && !this.soundsOutside(device)
                 ? this.modelFor(device, from).match(this.tracker.signals(device))
                 : undefined;
         if (!result || trustOf(result.rooms[0].deviation) === 0) {
@@ -2239,6 +2261,7 @@ export class Learning {
             useWalks: data.useWalks === true,
             walkPlaces: this.checked.walkPoints.length,
             devices: this.deviceStates(device),
+            outside: [...this.outsideSince.keys()].filter(id => this.soundsOutside(id)),
             usable: this.chosen.enough,
             testable: this.recordedRooms().size >= MIN_ROOMS,
             needed: { points: MIN_POINTS, rooms: MIN_ROOMS, receivers: MIN_RECEIVERS },
