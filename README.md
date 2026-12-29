@@ -859,6 +859,9 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (ticaki) Settings on small screens: the bar of the tabs stays readable, and all headings have their widths (Responsive Design Initiative)
+
 ### 2.2.0 (2026-12-28)
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`
 - (ticaki) The protocol tells what was open for a second firmware: the share of listening as a hint, behaviour after a lost connection, the median, the own beacon on older Bluetooth controllers. fixed #247

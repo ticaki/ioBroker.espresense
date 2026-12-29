@@ -1,6 +1,9 @@
 {
     "i18n": true,
     "type": "tabs",
+    "tabsStyle": {
+        "width": "calc(100% - 100px)"
+    },
     "items": {
         "_setup": {
             "type": "panel",
@@ -103,7 +106,12 @@
                     "type": "header",
                     "text": "panelsAccessHeader",
                     "size": 2,
-                    "hidden": "!data.panelsEnabled"
+                    "hidden": "!data.panelsEnabled",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "panelsAccessInfo": {
                     "type": "staticText",
@@ -244,7 +252,12 @@
                     "type": "header",
                     "text": "panelsScannerHeader",
                     "size": 2,
-                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "panelsScanner": {
                     "type": "checkbox",
@@ -293,7 +306,12 @@
                     "type": "header",
                     "text": "panelsSearchHeader",
                     "size": 2,
-                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "_panelSearchComponent": {
                     "type": "custom",
@@ -315,7 +333,12 @@
                     "type": "header",
                     "text": "panelsRoomsHeader",
                     "size": 2,
-                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "panelsRoomsInfo": {
                     "type": "staticText",
@@ -395,7 +418,12 @@
                     "type": "header",
                     "text": "panelsAdvancedHeader",
                     "size": 2,
-                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)"
+                    "hidden": "!(data.panelsEnabled || data.panelsOwnFirmware)",
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "panelsIrks": {
                     "type": "password",
@@ -494,7 +522,12 @@
                     "newLine": true,
                     "type": "header",
                     "text": "roomHeader",
-                    "size": 2
+                    "size": 2,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "roomHysteresis": {
                     "type": "number",
@@ -549,7 +582,12 @@
                             "newLine": true,
                             "type": "header",
                             "text": "presenceHeader",
-                            "size": 2
+                            "size": 2,
+                            "xs": 12,
+                            "sm": 12,
+                            "md": 12,
+                            "lg": 12,
+                            "xl": 12
                         },
                         "prOldHint": {
                             "type": "staticText",
@@ -670,7 +708,12 @@
                     "newLine": true,
                     "type": "header",
                     "text": "nodeTuningHeader",
-                    "size": 2
+                    "size": 2,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "nodeTuning": {
                     "type": "select",
@@ -774,7 +817,12 @@
                     "newLine": true,
                     "type": "header",
                     "text": "stateHeader",
-                    "size": 2
+                    "size": 2,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "stateDetails": {
                     "type": "select",
@@ -842,7 +890,12 @@
                     "newLine": true,
                     "type": "header",
                     "text": "panelsOwnHeader",
-                    "size": 2
+                    "size": 2,
+                    "xs": 12,
+                    "sm": 12,
+                    "md": 12,
+                    "lg": 12,
+                    "xl": 12
                 },
                 "panelsOwnFirmware": {
                     "type": "checkbox",
