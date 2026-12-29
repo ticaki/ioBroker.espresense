@@ -187,7 +187,7 @@ Nodes are named after themselves, not necessarily after a room of your ioBroker.
 room from `enum.rooms.*`; the assignment then identifies the room, whatever the receiver is called.
 
 - **Where:** in the tab *Setup*, step *Teach rooms*, tap the room (*Name and walks*), in the table of the tab
-  *Floorplan / Calibration* and, for panels, in the tab *NSPanels*, or directly in the state
+  *Floorplan / Calibration* and, for panels, in the tab *Scanners / NSPanels*, or directly in the state
   `rooms.<receiver>.roomEnum` (full id, e.g. `enum.rooms.living_room`; the state offers all rooms for selection). It is the same
   value and takes effect at once. An id that does not exist is refused and the old value is written back. Empty = no room.
 - **Filled automatically** until you choose something: from the room in which the object `espresense.<n>.rooms.<receiver>` is a
@@ -511,7 +511,7 @@ Then select the device in the tab *Setup*, step *Devices*.
 
 ## NSPanels as receivers
 
-This part is optional and only for those who have NSPanels anyway; the adapter does not need them. Its tab *NSPanels* is
+This part is optional and only for those who have NSPanels anyway; the adapter does not need them. Its tab *Scanners / NSPanels* is
 only shown when the adapter nspanel-lovelace-ui is installed, or when
 [receivers with their own firmware](#protocol-for-receivers-with-their-own-firmware) are switched on in the tab *Advanced*.
 
@@ -521,7 +521,7 @@ The panels need a special Tasmota firmware with the BLE driver. If you want to u
 NSPanels running a Tasmota image with the BLE driver (`nlui-ble`) can be used as receivers next to or instead of
 additional ESPresense nodes. Every panel becomes a room. The panels only deliver raw values; the adapter recognises the
 devices and calculates the distance, with the same device ids as the ESPresense nodes. This is a second, optional MQTT
-connection (tab *NSPanels*, off by default). The first connection stays required, the device list and the keys of
+connection (tab *Scanners / NSPanels*, off by default). The first connection stays required, the device list and the keys of
 enrolled phones come from there.
 
 1. Enable *Connect to the NSPanels*, save. In the settings of the NSPanel adapter press the button for the MQTT access,
@@ -849,7 +849,7 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
   It stands for itself, with all fields, the behaviour expected of the device, test vectors and a checklist, so that a
   firmware can be written from it alone, by a person or by an AI.
 - **Switching it on:** tab *Advanced* > *Receivers with their own firmware*. The devices connect to the same broker as the
-  ESPresense nodes. Their settings (scanner, rooms, device search) are in the tab *NSPanels*, their states below
+  ESPresense nodes. Their settings (scanner, rooms, device search) are in the tab *Scanners / NSPanels*, their states below
   `scanners.<mac>`. The scanner must be switched on there, else the adapter only listens.
 - If your firmware can identify the devices itself, you do not need this: publish in the format of ESPresense
   (`espresense/devices/<device id>/<node>`), that works with every version.
@@ -865,6 +865,7 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
 - (ticaki) Floorplan: a tap on a device with learned positions shows a dashed line around the area in which it lies in about 9 of 10 cases. The circles and values of measured distances, which had no part in its position, are gone there
 - (ticaki) Floorplan: a device that sounds like the recordings *Not at home* gets a small icon with an open door
 - (ticaki) Floorplan: the table of the receivers tells what each one is: ESPresense node, NSPanel or the model of another firmware
+- (ticaki) The tab *NSPanels* is called *Scanners / NSPanels*, as receivers with their own firmware are set up there too
 
 ### 2.2.0 (2026-12-28)
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`
