@@ -72,7 +72,8 @@ export default class Presence extends PlanBase {
             <DialogSelectID
                 imagePrefix={oContext.imagePrefix ?? '../..'}
                 title={title}
-                dialogName={`admin.${oContext.adapterName}`}
+                // the dialog remembers its search by this name: that for a door hides every position
+                dialogName={`admin.${oContext.adapterName}.${only ?? 'state'}`}
                 themeType={oContext.themeType}
                 theme={oContext.theme}
                 socket={this.socket}

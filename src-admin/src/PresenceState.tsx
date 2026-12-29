@@ -222,10 +222,11 @@ function ChooseState(props: {
 }): React.JSX.Element {
     const { model: m, deviceKey } = props;
     const { t } = m;
-    const [kind, setKind] = React.useState<StateKind>('boolean');
+    // chosen first: the dialog only offers states of this kind
+    const [kind, setKind] = React.useState<StateKind | null>(null);
     const [incomplete, setIncomplete] = React.useState(false);
     const pick = async (id: string): Promise<void> => {
-        if (kind === 'boolean') {
+        if (kind !== 'gps') {
             props.onPick(id);
             return;
         }
@@ -260,21 +261,25 @@ function ChooseState(props: {
                     </ToggleButton>
                 ))}
             </ToggleButtonGroup>
-            <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{ mt: 0.5 }}
-            >
-                {t(kind === 'gps' ? 'prKindGpsText' : 'prKindBooleanText')}
-            </Typography>
-            <StateButton
-                key={kind}
-                model={m}
-                label={t('prChooseState')}
-                only={kind}
-                onPick={id => void pick(id)}
-                testId={`home-state-pick-${deviceKey}`}
-            />
+            {kind && (
+                <>
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{ mt: 0.5 }}
+                    >
+                        {t(kind === 'gps' ? 'prKindGpsText' : 'prKindBooleanText')}
+                    </Typography>
+                    <StateButton
+                        key={kind}
+                        model={m}
+                        label={t('prChooseState')}
+                        only={kind}
+                        onPick={id => void pick(id)}
+                        testId={`home-state-pick-${deviceKey}`}
+                    />
+                </>
+            )}
             {incomplete && (
                 <Alert
                     severity="warning"
