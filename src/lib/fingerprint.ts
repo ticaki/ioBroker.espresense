@@ -558,7 +558,22 @@ export class FingerprintModel {
                 const own = spots.filter(s => s.point.room === room);
                 return this.finish(estimate && own.length ? this.follow(estimate, own) : estimate);
             },
-            likely: sharpness => this.likely(all, rooms, receivers, sharpness),
+            likely: sharpness => {
+                const places = this.likely(all, rooms, receivers, sharpness);
+                // as the position does: a device that fits a learned point is most likely there, but not surely. Of 34
+                // points left out once 6 fitted another one well that was 1 to 2.7 m away
+                const share = SAME_SPOT_SHARE * Math.min(best?.match ?? 0, 1);
+                const total = spots.reduce((sum, s) => sum + s.match ** 2, 0);
+                return [
+                    ...places.map(p => ({ ...p, weight: p.weight * (1 - share) })),
+                    ...spots.map(({ point: { room, x, y }, match }) => ({
+                        room,
+                        x,
+                        y,
+                        weight: (share * match ** 2) / total,
+                    })),
+                ];
+            },
         };
     }
 

@@ -28,6 +28,7 @@ const STEP = 0.125;
 const REACH_ROOM = 0.35;
 const REACH_OPEN = 0.7;
 const MIN_AREA = 0.6;
+const MIN_PART = 0.08;
 const CORNER_DISTANCE = 0.4;
 const MIN_CORNERS = 8;
 const MAX_CELLS = 16e4;
@@ -184,7 +185,9 @@ function likelyArea(places, share, outlineOf = () => void 0) {
   if (!field) {
     return [];
   }
-  return outlines(likeliest(field, share), 0.5).filter((loop) => areaOf(loop) >= MIN_AREA).map(even);
+  const loops = outlines(likeliest(field, share), 0.5).map((loop) => ({ loop, area: areaOf(loop) }));
+  const least = Math.max(MIN_AREA, MIN_PART * loops.reduce((sum, l) => sum + l.area, 0));
+  return loops.filter((l) => l.area >= least).map((l) => even(l.loop));
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

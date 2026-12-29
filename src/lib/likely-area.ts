@@ -14,6 +14,8 @@ const REACH_ROOM = 0.35;
 const REACH_OPEN = 0.7;
 /** Smaller spots and holes only disturb (m²) */
 const MIN_AREA = 0.6;
+/** Several areas are fine, but each has to matter: at least this share of all of them, so there are never many */
+const MIN_PART = 0.08;
 /** Distance of the corners of an outline (m), the admin draws curves through them: a large area looks as calm as a small one */
 const CORNER_DISTANCE = 0.4;
 const MIN_CORNERS = 8;
@@ -206,7 +208,7 @@ export function likelyArea(
     if (!field) {
         return [];
     }
-    return outlines(likeliest(field, share), 0.5)
-        .filter(loop => areaOf(loop) >= MIN_AREA)
-        .map(even);
+    const loops = outlines(likeliest(field, share), 0.5).map(loop => ({ loop, area: areaOf(loop) }));
+    const least = Math.max(MIN_AREA, MIN_PART * loops.reduce((sum, l) => sum + l.area, 0));
+    return loops.filter(l => l.area >= least).map(l => even(l.loop));
 }

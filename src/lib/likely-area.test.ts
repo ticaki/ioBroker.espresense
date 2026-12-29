@@ -30,6 +30,17 @@ describe('likely area', () => {
         expect(likelyArea([...spot(0, 0), ...spot(9, 0, 0.02)], 0.9)).to.have.length(1);
     });
 
+    it('a small area counts beside a small one, but not beside a large one', () => {
+        const small = { x: 20, y: 0, weight: 0.5 };
+        expect(likelyArea([...spot(0, 0), small], 0.95)).to.have.length(2);
+        const large = Array.from({ length: 400 }, (_, i) => ({
+            x: (i % 20) / 2 - 5,
+            y: Math.floor(i / 20) / 2 - 5,
+            weight: 1,
+        }));
+        expect(likelyArea([...large, { ...small, weight: 5 }], 0.95)).to.have.length(1);
+    });
+
     it('a ring has a hole', () => {
         const ring = Array.from({ length: 60 }, (_, i) => {
             const a = (i * Math.PI) / 30;

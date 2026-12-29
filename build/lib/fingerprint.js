@@ -379,7 +379,21 @@ class FingerprintModel {
         const own = spots.filter((s) => s.point.room === room);
         return this.finish(estimate && own.length ? this.follow(estimate, own) : estimate);
       },
-      likely: (sharpness) => this.likely(all, rooms, receivers, sharpness)
+      likely: (sharpness) => {
+        var _a;
+        const places = this.likely(all, rooms, receivers, sharpness);
+        const share = SAME_SPOT_SHARE * Math.min((_a = best == null ? void 0 : best.match) != null ? _a : 0, 1);
+        const total = spots.reduce((sum, s) => sum + s.match ** 2, 0);
+        return [
+          ...places.map((p) => ({ ...p, weight: p.weight * (1 - share) })),
+          ...spots.map(({ point: { room, x, y }, match }) => ({
+            room,
+            x,
+            y,
+            weight: share * match ** 2 / total
+          }))
+        ];
+      }
     };
   }
   /**

@@ -284,6 +284,20 @@ describe('fingerprint', () => {
         model.uncertaintyScale = 0;
         expect(at(lying).uncertainty).to.be.closeTo(0.3, 0.001);
         model.uncertaintyScale = 1;
+        // the outline follows as well, but keeps room for a point that only fits by chance
+        const near = (from: FingerprintModel): number =>
+            from
+                .match(lying)!
+                .likely(0.6)
+                .reduce((sum, p) => sum + (Math.hypot(p.x - 9, p.y - 10) < 0.5 ? p.weight : 0), 0);
+        expect(near(model)).to.be.within(0.6, 0.86);
+        expect(near(without)).to.equal(0);
+        expect(
+            model
+                .match(lying)!
+                .likely()
+                .reduce((sum, p) => sum + p.weight, 0),
+        ).to.be.closeTo(1, 1e-6);
         // similar, but not this place
         expect(at(heard([-80, -78, -86, -77, null])).y).to.be.lessThan(8);
     });
