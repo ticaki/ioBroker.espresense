@@ -274,20 +274,10 @@ export default function PresencePage(props: { model: PresenceModel }): React.JSX
                         position: 'sticky',
                         bottom: 0,
                         zIndex: 2,
-                        alignItems: 'center',
+                        py: 0,
                         border: '1px solid',
                         borderColor: 'info.main',
                     }}
-                    action={
-                        <Button
-                            variant="contained"
-                            sx={BIG}
-                            onClick={m.save}
-                            data-testid="presence-save"
-                        >
-                            {t('suSave')}
-                        </Button>
-                    }
                     data-testid="presence-unsaved"
                 >
                     {t('prUnsaved')}

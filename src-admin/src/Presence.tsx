@@ -107,7 +107,6 @@ export default class Presence extends PlanBase {
             settings: (this.props.data ?? {}) as Record<string, unknown>,
             saved: (this.props.originalData ?? {}) as Record<string, unknown>,
             change: (name, value) => void this.onChange(name, value),
-            save: this.saveSettings,
             devices: this.selectedDevices.map(d => ({
                 id: d.id,
                 key: cleanId(d.id),

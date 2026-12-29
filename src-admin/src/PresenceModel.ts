@@ -18,7 +18,6 @@ export interface PresenceModel {
     /** what the adapter uses */
     saved: Record<string, unknown>;
     change: (name: PresenceSetting, value: unknown) => void;
-    save: () => void;
     /** ids as the receivers send them and as in ioBroker */
     devices: { id: string; key: string; name: string }[];
     look: (key: string) => Look;
