@@ -339,6 +339,15 @@ then; walk around there once more, too. A test is a sample at one place: two roo
 receivers hang close together can pass and still be mixed up elsewhere. If more walks do not help, move a receiver or add one, or
 give both rooms the same ioBroker room.
 
+### What the floorplan shows
+
+Tap a device that uses learned rooms in the tab *Floorplan / Calibration*:
+
+- The **dashed line** encloses the area in which it lies in about 9 of 10 cases, judged by what was learned. It can consist of
+  several parts. The line is small at a learned point and large where nothing was recorded nearby.
+- A **yellow icon with an open door** at a device means that it has sounded more like the recordings *Not at home* than like any
+  room for at least 10 s. It needs such a recording, is only a hint and changes neither room nor presence. There is no line then.
+
 ### Single points
 
 Only with a map: points at known places refine what was learned, especially the position. Press *Record single points* in the tab
@@ -467,7 +476,8 @@ default is used again. This only works for devices for which ESPresense has publ
 
 ### Calibration button `calibrate2m`
 
-In the *Floorplan* tab select a device and press *Calibrate 2 m*: a window shows the countdown, the number of values and the
+In the *Floorplan* tab select a device and press *Calibrate 2 m* (not offered for a device that uses learned rooms, its
+position does not depend on it): a window shows the countdown, the number of values and the
 result or the reason of a failure. For NSPanels you can choose what is corrected:
 
 - **the device** (`rssi@1m`): how loud it is. Counts for all receivers, so do it once per device.
@@ -860,13 +870,12 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
     ### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
-- (ticaki) Settings on small screens: the bar of the tabs stays readable, and all headings have their widths (Responsive Design Initiative)
-- (ticaki) Floor plan from 3D Home: buildings drawn as very thick walls (a neighbouring house, a garage) no longer make the plan unreadable, they are left out
-- (ticaki) Floorplan: a tap on a device with learned positions shows a dashed line around the area in which it lies in about 9 of 10 cases. The circles and values of measured distances, which had no part in its position, are gone there
-- (ticaki) Floorplan: a device that sounds like the recordings *Not at home* gets a small icon with an open door
-- (ticaki) Floorplan: the table of the receivers tells what each one is: ESPresense node, NSPanel or the model of another firmware
-- (ticaki) The tab *NSPanels* is called *Scanners / NSPanels*, as receivers with their own firmware are set up there too
-- (ticaki) Floorplan: devices are drawn on top of the receivers, only a selected receiver lies above them
+- (ticaki) Floorplan: a tap on a device that uses learned rooms shows a dashed line around the area in which it lies in about 9 of 10 cases, instead of circles that had no part in its position
+- (ticaki) Floorplan: a small icon with an open door marks a device that sounds like the recordings *Not at home*
+- (ticaki) Floorplan: devices lie on top of the receivers, and the table of the receivers tells what each one is (ESPresense node, NSPanel or the model of another firmware)
+- (ticaki) The tab *NSPanels* is called *Scanners / NSPanels*: receivers with their own firmware are set up there too
+- (ticaki) Fixed: buildings drawn as very thick walls in 3D Home (a neighbouring house, a garage) made the floor plan unreadable
+- (ticaki) Fixed: headings and the bar of the tabs in the settings on small screens
 
 ### 2.2.0 (2026-12-28)
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`
