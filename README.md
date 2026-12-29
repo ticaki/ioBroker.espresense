@@ -869,7 +869,7 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.2.1 (2026-12-29)
 - (ticaki) Floorplan: a tap on a device that uses learned rooms shows a dashed line around the area in which it lies in about 9 of 10 cases, instead of circles that had no part in its position
 - (ticaki) Floorplan: a small icon with an open door marks a device that sounds like the recordings *Not at home*
 - (ticaki) Floorplan: devices lie on top of the receivers, and the table of the receivers tells what each one is (ESPresense node, NSPanel or the model of another firmware)
@@ -930,9 +930,6 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
 - (ticaki) Dependencies updated, @iobroker/testing 6 (fixed #228), Node.js 26 added to the tests (fixed #222)
 - (ticaki) Removed obsolete pull_request_target workflow (fixed #225), npm release via trusted publishing (fixed #133)
 - (ticaki) English documentation in the README
-
-### 0.6.3 (2025-02-06)
-* (ticaki) Position quality added. 0 is best value
 
 [Older changelogs can be found there](CHANGELOG_OLD.md)
 

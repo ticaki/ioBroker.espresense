@@ -1,4 +1,7 @@
 # Older changes
+## 0.6.3 (2025-02-06)
+* (ticaki) Position quality added. 0 is best value
+
 ## 0.6.1 (2025-02-06)
 * (ticaki) downgrade level to 8.0.1
 
