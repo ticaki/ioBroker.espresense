@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 import { Learning, parseLearnData, RECORD_MS, summarize, type LearnData, type LearnRoom } from './learning';
-import { placeHouse, readHouse, roomAt, suggestPlaces, type House } from './house-plan';
+import { insidePolygon, placeHouse, readHouse, roomAt, suggestPlaces, type House } from './house-plan';
 import { testPlan } from './house-plan.test';
 import type { HouseOptions } from './house-source';
 import { roomId } from './panel-bridge';
@@ -378,6 +378,26 @@ describe('learning', () => {
         delete w.floors.flur;
         const { rooms } = w.send('learnRoomSave', { name: 'Flur', planRoom: room.id });
         expect(rooms[0]).to.include({ id: 'flur', receiver: true, planRoom: room.id });
+    });
+
+    it('the area of a device is only told while its position comes from the learned points', () => {
+        const w = new World();
+        w.learnAll();
+        const area = (): any => (w.learning.command('learnArea', { device: 'phone' }) as any).area;
+        w.send('learnEnable', { enabled: true });
+        w.stay('flur2', 32);
+        const { outlines } = area();
+        const { x, y } = w.data.points[2];
+        const xs = outlines.flat().map((p: number[]) => p[0]);
+        const ys = outlines.flat().map((p: number[]) => p[1]);
+        expect(x).to.be.within(Math.min(...xs), Math.max(...xs));
+        expect(y).to.be.within(Math.min(...ys), Math.max(...ys));
+        w.byDistance = 'not_home';
+        expect(area()).to.equal(undefined);
+        w.byDistance = 'flur';
+        expect(area()).to.not.equal(undefined);
+        w.send('learnEnable', { enabled: false });
+        expect(area()).to.equal(undefined);
     });
 
     it('a learned point is recorded again at the same or another place, or deleted', () => {
@@ -1665,6 +1685,21 @@ describe('walks: learning without a floor plan', () => {
         }
         return w;
     };
+
+    it('walked rooms have an area without any plan, as soon as their receivers have a place', () => {
+        const w = world();
+        const area = (): any => (w.learning.command('learnArea', { device: 'phone' }) as any).area;
+        w.send('learnUseWalks', { on: true });
+        w.send('learnEnable', { enabled: true });
+        w.stay('flur', 90);
+        expect(area()).to.equal(undefined);
+        w.positions = { kueche: [9, 6], flur: [1, 1], schlafen: [9, 1] };
+        w.restart();
+        w.stay('flur', 90);
+        const [outline] = area().outlines;
+        expect(insidePolygon([1, 1], outline)).to.equal(true);
+        expect(insidePolygon([9, 6], outline)).to.equal(false);
+    });
 
     it('the walks alone recognise the rooms once they are used and switched on', () => {
         const w = world();

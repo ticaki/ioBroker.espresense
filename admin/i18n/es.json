@@ -865,5 +865,8 @@
     "suPress": "Pulsa «{button}».",
     "suPressBack": "Cuando vuelvas al punto, pulsa «{button}».",
     "suSpoiled": "Desde este recorrido la prueba ya no encaja aquí: {rooms}. Casi siempre ayuda recorrer también esa habitación una vez más.",
-    "prDoorSilent": "Ha enmudecido poco después de cerrarse la puerta. Enseguida cuenta como fuera."
+    "prDoorSilent": "Ha enmudecido poco después de cerrarse la puerta. Enseguida cuenta como fuera.",
+    "lgArea": "Está aquí en unos 9 de cada 10 casos",
+    "lgUncertainty": "Incertidumbre de la posición",
+    "fpAreaHint": "La línea discontinua rodea la zona donde está el dispositivo en unos 9 de cada 10 casos, según lo aprendido. «Desde la posición» es la distancia entre la posición calculada y el receptor."
 }

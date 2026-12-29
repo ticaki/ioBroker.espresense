@@ -865,5 +865,8 @@
     "suPress": "Druk op ‘{button}’.",
     "suPressBack": "Ben je terug bij het punt, druk dan op ‘{button}’.",
     "suSpoiled": "Sinds deze rondgang klopt de test hier niet meer: {rooms}. Meestal helpt het om ook daar nog eens rond te lopen.",
-    "prDoorSilent": "Viel stil kort na het sluiten van de deur. Geldt zo als afwezig."
+    "prDoorSilent": "Viel stil kort na het sluiten van de deur. Geldt zo als afwezig.",
+    "lgArea": "Ligt hier in ongeveer 9 van de 10 gevallen",
+    "lgUncertainty": "Onzekerheid van de positie",
+    "fpAreaHint": "De stippellijn omsluit het gebied waar het apparaat volgens het geleerde in ongeveer 9 van de 10 gevallen ligt. \"Vanuit positie\" is de afstand tussen de berekende positie en de ontvanger."
 }

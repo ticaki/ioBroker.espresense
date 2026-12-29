@@ -349,7 +349,12 @@ class FingerprintModel {
     }
     if (!this.places.length) {
       this.floorFirst(rooms, receivers, live, limits);
-      return { rooms, receivers, estimate: (room) => this.finish(this.estimate(all, room, receivers)) };
+      return {
+        rooms,
+        receivers,
+        estimate: (room) => this.finish(this.estimate(all, room, receivers)),
+        likely: (sharpness) => this.likely(all, rooms, receivers, sharpness)
+      };
     }
     this.addUp(all, rooms, receivers);
     const spots = this.points.filter((p) => !excluded(p) && !p.walk).map((point) => ({ point, match: this.sameSpot(point, live, limits) })).filter((s) => s.match > 0.05);
@@ -373,7 +378,8 @@ class FingerprintModel {
         const estimate = this.estimate(all, room, receivers);
         const own = spots.filter((s) => s.point.room === room);
         return this.finish(estimate && own.length ? this.follow(estimate, own) : estimate);
-      }
+      },
+      likely: (sharpness) => this.likely(all, rooms, receivers, sharpness)
     };
   }
   /**
@@ -540,6 +546,41 @@ class FingerprintModel {
     for (const entry of rooms) {
       entry.deviation = Math.sqrt(Math.max(entry.deviation ** 2 - shift, 0));
     }
+  }
+  /**
+   * Share of every place: first of its room, then inside the room.
+   *
+   * @param all references with their deviation, best first
+   * @param rooms rooms, best first
+   * @param receivers number of compared receivers
+   * @param sharpness how much a better fit counts
+   * @returns the places with their share
+   */
+  likely(all, rooms, receivers, sharpness = 1) {
+    var _a;
+    const evidence = receivers * SHARPNESS * sharpness / 2;
+    const result = [];
+    for (const { room, deviation } of rooms) {
+      const share = Math.exp(-evidence * (deviation ** 2 - rooms[0].deviation ** 2));
+      const known = all.filter((a) => a.reference.room === room);
+      const own = known.filter((a) => !a.reference.vague && !a.reference.placeless);
+      const even = own.filter((a) => !a.reference.dense);
+      const places = even.length ? even : own;
+      if (!places.length) {
+        const near = (_a = known.find((a) => !a.reference.placeless)) == null ? void 0 : _a.reference;
+        const { x, y } = near != null ? near : { x: 0, y: 0 };
+        result.push({ room, x, y, weight: share, rough: near ? "near" : "unknown" });
+        continue;
+      }
+      const best = places[0].deviation ** 2;
+      const weights = places.map((p) => Math.exp(-evidence * (p.deviation ** 2 - best)));
+      const total2 = weights.reduce((sum, w) => sum + w, 0);
+      places.forEach(
+        ({ reference: { x, y } }, i) => result.push({ room, x, y, weight: share * weights[i] / total2 })
+      );
+    }
+    const total = result.reduce((sum, p) => sum + p.weight, 0);
+    return result.map((p) => ({ ...p, weight: p.weight / total }));
   }
   /**
    * Position inside a room: mean of its learned and interpolated points, weighted by how well they fit.

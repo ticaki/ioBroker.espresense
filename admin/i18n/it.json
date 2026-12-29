@@ -865,5 +865,8 @@
     "suPress": "Premi «{button}».",
     "suPressBack": "Quando sei di nuovo al punto, premi «{button}».",
     "suSpoiled": "Da questo percorso il test non va più bene qui: {rooms}. Di solito aiuta fare un altro percorso anche lì.",
-    "prDoorSilent": "Ha taciuto poco dopo la chiusura della porta. Tra poco vale come fuori casa."
+    "prDoorSilent": "Ha taciuto poco dopo la chiusura della porta. Tra poco vale come fuori casa.",
+    "lgArea": "Si trova qui in circa 9 casi su 10",
+    "lgUncertainty": "Incertezza della posizione",
+    "fpAreaHint": "La linea tratteggiata racchiude l'area in cui si trova il dispositivo in circa 9 casi su 10, in base a quanto appreso. \"Dalla posizione\" è la distanza tra la posizione calcolata e il ricevitore."
 }

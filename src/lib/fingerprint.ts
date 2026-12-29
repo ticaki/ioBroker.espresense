@@ -103,6 +103,21 @@ export type FingerprintResult = {
     receivers: number;
     /** position if the device is in this room; undefined if the room has no comparable point with a known place */
     estimate(room: string): Estimate | undefined;
+    /**
+     * How likely the device is at every compared place, over all rooms; together 1. Only for showing it.
+     *
+     * @param sharpness how much a better fit counts, 1 = as for the position
+     */
+    likely(sharpness?: number): LikelyPlace[];
+};
+
+export type LikelyPlace = {
+    room: string;
+    x: number;
+    y: number;
+    weight: number;
+    /** only the room was recognised: roughly its place, or not even that */
+    rough?: 'near' | 'unknown';
 };
 
 /** Expected deviation of a signal strength from the learned one: posture, body, furniture, doors (dB). */
@@ -510,7 +525,12 @@ export class FingerprintModel {
         }
         if (!this.places.length) {
             this.floorFirst(rooms, receivers, live, limits);
-            return { rooms, receivers, estimate: room => this.finish(this.estimate(all, room, receivers)) };
+            return {
+                rooms,
+                receivers,
+                estimate: room => this.finish(this.estimate(all, room, receivers)),
+                likely: sharpness => this.likely(all, rooms, receivers, sharpness),
+            };
         }
         this.addUp(all, rooms, receivers);
         const spots = this.points
@@ -538,6 +558,7 @@ export class FingerprintModel {
                 const own = spots.filter(s => s.point.room === room);
                 return this.finish(estimate && own.length ? this.follow(estimate, own) : estimate);
             },
+            likely: sharpness => this.likely(all, rooms, receivers, sharpness),
         };
     }
 
@@ -722,6 +743,47 @@ export class FingerprintModel {
         for (const entry of rooms) {
             entry.deviation = Math.sqrt(Math.max(entry.deviation ** 2 - shift, 0));
         }
+    }
+
+    /**
+     * Share of every place: first of its room, then inside the room.
+     *
+     * @param all references with their deviation, best first
+     * @param rooms rooms, best first
+     * @param receivers number of compared receivers
+     * @param sharpness how much a better fit counts
+     * @returns the places with their share
+     */
+    private likely(
+        all: { reference: Reference; deviation: number }[],
+        rooms: RoomMatch[],
+        receivers: number,
+        sharpness = 1,
+    ): LikelyPlace[] {
+        const evidence = (receivers * SHARPNESS * sharpness) / 2;
+        const result: LikelyPlace[] = [];
+        for (const { room, deviation } of rooms) {
+            const share = Math.exp(-evidence * (deviation ** 2 - rooms[0].deviation ** 2));
+            const known = all.filter(a => a.reference.room === room);
+            const own = known.filter(a => !a.reference.vague && !a.reference.placeless);
+            // places spread over the room are even, those of walks lie close together where somebody walked
+            const even = own.filter(a => !a.reference.dense);
+            const places = even.length ? even : own;
+            if (!places.length) {
+                const near = known.find(a => !a.reference.placeless)?.reference;
+                const { x, y } = near ?? { x: 0, y: 0 };
+                result.push({ room, x, y, weight: share, rough: near ? 'near' : 'unknown' });
+                continue;
+            }
+            const best = places[0].deviation ** 2;
+            const weights = places.map(p => Math.exp(-evidence * (p.deviation ** 2 - best)));
+            const total = weights.reduce((sum, w) => sum + w, 0);
+            places.forEach(({ reference: { x, y } }, i) =>
+                result.push({ room, x, y, weight: (share * weights[i]) / total }),
+            );
+        }
+        const total = result.reduce((sum, p) => sum + p.weight, 0);
+        return result.map(p => ({ ...p, weight: p.weight / total }));
     }
 
     /**

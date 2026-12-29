@@ -865,5 +865,8 @@
     "suPress": "Naciśnij „{button}”.",
     "suPressBack": "Gdy wrócisz do punktu, naciśnij „{button}”.",
     "suSpoiled": "Od tego obchodu test już tu nie pasuje: {rooms}. Zwykle pomaga jeszcze jeden obchód także tam.",
-    "prDoorSilent": "Zamilkło krótko po zamknięciu drzwi. Zaraz będzie uznane za nieobecne."
+    "prDoorSilent": "Zamilkło krótko po zamknięciu drzwi. Zaraz będzie uznane za nieobecne.",
+    "lgArea": "Znajduje się tu w około 9 na 10 przypadków",
+    "lgUncertainty": "Niepewność pozycji",
+    "fpAreaHint": "Przerywana linia otacza obszar, w którym według wyuczonych danych urządzenie znajduje się w około 9 na 10 przypadków. „Z pozycji” to odległość między obliczoną pozycją a odbiornikiem."
 }

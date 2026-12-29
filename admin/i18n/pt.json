@@ -865,5 +865,8 @@
     "suPress": "Prima «{button}».",
     "suPressBack": "Quando voltar ao ponto, prima «{button}».",
     "suSpoiled": "Desde este percurso, o teste já não está certo aqui: {rooms}. Normalmente ajuda fazer também aí mais um percurso.",
-    "prDoorSilent": "Calou-se pouco depois do fecho da porta. Daqui a pouco conta como fora."
+    "prDoorSilent": "Calou-se pouco depois do fecho da porta. Daqui a pouco conta como fora.",
+    "lgArea": "Está aqui em cerca de 9 em cada 10 casos",
+    "lgUncertainty": "Incerteza da posição",
+    "fpAreaHint": "A linha tracejada envolve a área onde o dispositivo está em cerca de 9 em cada 10 casos, segundo o que foi aprendido. \"Da posição\" é a distância entre a posição calculada e o recetor."
 }

@@ -865,5 +865,8 @@
     "suPress": "Drück „{button}“.",
     "suPressBack": "Bist du zurück am Punkt, drück „{button}“.",
     "suSpoiled": "Seit diesem Rundgang passt der Test hier nicht mehr: {rooms}. Meistens hilft es, auch dort noch einmal herumzugehen.",
-    "prDoorSilent": "Ist kurz nach dem Schließen der Tür verstummt. Gilt gleich als abwesend."
+    "prDoorSilent": "Ist kurz nach dem Schließen der Tür verstummt. Gilt gleich als abwesend.",
+    "lgArea": "Liegt in etwa 9 von 10 Fällen hier",
+    "lgUncertainty": "Unsicherheit der Position",
+    "fpAreaHint": "Die gestrichelte Linie umschließt den Bereich, in dem das Gerät nach dem Gelernten in etwa 9 von 10 Fällen liegt. „Aus Position“ ist der Abstand zwischen der berechneten Position und dem Empfänger."
 }

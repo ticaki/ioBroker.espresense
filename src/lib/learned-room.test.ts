@@ -11,6 +11,7 @@ const result = (rooms: Record<string, number>): FingerprintResult => ({
         rooms[room] === undefined
             ? undefined
             : { x: 1, y: 2, uncertainty: 1, raw: 1, deviation: rooms[room], points: [] },
+    likely: () => [],
 });
 
 describe('learned-room', () => {

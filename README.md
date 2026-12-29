@@ -862,6 +862,8 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
 ### **WORK IN PROGRESS**
 - (ticaki) Settings on small screens: the bar of the tabs stays readable, and all headings have their widths (Responsive Design Initiative)
 - (ticaki) Floor plan from 3D Home: buildings drawn as very thick walls (a neighbouring house, a garage) no longer make the plan unreadable, they are left out
+- (ticaki) Floorplan: a tap on a device with learned positions shows a dashed line around the area in which it lies in about 9 of 10 cases. The circles and values of measured distances, which had no part in its position, are gone there
+- (ticaki) Floorplan: the table of the receivers tells what each one is: ESPresense node, NSPanel or the model of another firmware
 
 ### 2.2.0 (2026-12-28)
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`

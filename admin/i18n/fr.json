@@ -865,5 +865,8 @@
     "suPress": "Appuyez sur « {button} ».",
     "suPressBack": "De retour au point, appuyez sur « {button} ».",
     "suSpoiled": "Depuis ce parcours, le test ne convient plus ici : {rooms}. En général, il suffit d’y refaire aussi un parcours.",
-    "prDoorSilent": "Est devenu muet peu après la fermeture de la porte. Compte bientôt comme absent."
+    "prDoorSilent": "Est devenu muet peu après la fermeture de la porte. Compte bientôt comme absent.",
+    "lgArea": "Se trouve ici dans environ 9 cas sur 10",
+    "lgUncertainty": "Incertitude de la position",
+    "fpAreaHint": "La ligne en pointillés entoure la zone où se trouve l'appareil dans environ 9 cas sur 10, d'après ce qui a été appris. « De la position » est la distance entre la position calculée et le récepteur."
 }

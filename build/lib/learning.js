@@ -28,6 +28,7 @@ module.exports = __toCommonJS(learning_exports);
 var import_node_util = require("node:util");
 var import_fingerprint = require("./fingerprint");
 var import_extrapolate = require("./extrapolate");
+var import_likely_area = require("./likely-area");
 var import_wall_model = require("./wall-model");
 var import_house_plan = require("./house-plan");
 var import_route = require("./route");
@@ -643,6 +644,66 @@ class Learning {
     );
     return `${state.learned ? `room ${state.room}` : "not used"}, trust ${state.trust.toFixed(2)}; signals: ${heard.join(", ") || "none"}; rooms: ${(_c = rooms == null ? void 0 : rooms.join(", ")) != null ? _c : "not comparable"}; points: ${(_d = points == null ? void 0 : points.join(", ")) != null ? _d : "none"}`;
   }
+  /**
+   * Where the device lies in about 9 of 10 cases, for the plan of the admin.
+   *
+   * @param device cleaned device id
+   * @returns outlines on the likeliest floor; undefined if the position does not come from what was learned
+   */
+  areaOf(device) {
+    var _a;
+    const from = this.usedFor(device);
+    const result = from && this.host.roomByDistance(device) !== import_room_assignment.NOT_HOME ? this.modelFor(device, from).match(this.tracker.signals(device)) : void 0;
+    if (!result || (0, import_fingerprint.trustOf)(result.rooms[0].deviation) === 0) {
+      return void 0;
+    }
+    const floors = /* @__PURE__ */ new Map();
+    const known = /* @__PURE__ */ new Map();
+    const places = result.likely(import_likely_area.AREA_SHARPNESS).flatMap((p) => p.rough ? this.wholeRoom(p) : p);
+    if (places.reduce((sum, p) => sum + p.weight, 0) < 0.5) {
+      return void 0;
+    }
+    for (const place of places) {
+      if (!known.has(place.room)) {
+        known.set(place.room, this.floorOf(place.room));
+      }
+      const floor2 = known.get(place.room);
+      const entry = (_a = floors.get(floor2)) != null ? _a : { weight: 0, places: [] };
+      entry.weight += place.weight;
+      entry.places.push(place);
+      floors.set(floor2, entry);
+    }
+    if (!floors.size) {
+      return void 0;
+    }
+    const [floor, best] = [...floors].reduce((a, b) => b[1].weight > a[1].weight ? b : a);
+    const outlines = (0, import_likely_area.likelyArea)(best.places, import_likely_area.AREA_SHARE);
+    return outlines.length ? { floor, outlines } : void 0;
+  }
+  /**
+   * A room that was only walked: evenly around the place that is known of it, or its receiver, as large as it is said to be.
+   *
+   * @param place the room with its share
+   * @returns places with together the same share; none if nothing tells where the room is
+   */
+  wholeRoom(place) {
+    var _a, _b;
+    const same = this.belongsTo(place.room);
+    const at = place.rough === "near" ? [place.x, place.y] : (_a = this.host.receivers().find((r) => r.position && this.belongsTo(r.id) === same)) == null ? void 0 : _a.position;
+    if (!at) {
+      return [];
+    }
+    const size = (_b = this.data.rooms.find((r) => this.canonical(r.id) === place.room)) == null ? void 0 : _b.size;
+    const radius = size === "small" ? 1 : size === "large" ? 2.5 : 1.7;
+    const steps = [-1, -0.5, 0, 0.5, 1];
+    const spots = steps.flatMap((x) => steps.map((y) => [x, y])).filter(([x, y]) => Math.hypot(x, y) <= 1);
+    return spots.map(([x, y]) => ({
+      room: place.room,
+      x: at[0] + x * radius,
+      y: at[1] + y * radius,
+      weight: place.weight / spots.length
+    }));
+  }
   // ---------------------------------------------------------------- receivers
   /**
    * A receiver with this room id exists: a room learned without receiver has one now.
@@ -853,6 +914,8 @@ class Learning {
       error = "notReady";
     } else if (command === "learnSession") {
       error = this.setSession(msg);
+    } else if (command === "learnArea") {
+      return { area: this.areaOf(text(msg.device)) };
     } else if (command === "learnRoomSave") {
       error = this.saveRoom(msg);
     } else if (command === "learnRoomDelete") {

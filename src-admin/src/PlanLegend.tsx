@@ -29,6 +29,8 @@ export default function PlanLegend(props: {
         | 'points'
         | 'nodes'
         | 'devices'
+        | 'selectedDevice'
+        | 'area'
         | 'live'
         | 'marker'
         | 'onMoveMarker'
@@ -105,6 +107,24 @@ export default function PlanLegend(props: {
     // with many devices the names on the plan are enough
     for (const d of placed.slice(0, 6)) {
         entries.push([`device ${d.id}`, picture(d.icon), t('lgDevice', { device: d.name })]);
+    }
+    const selected = placed.find(d => d.id === canvas.selectedDevice);
+    if (selected && (canvas.area || selected.quality !== undefined)) {
+        entries.push([
+            'area',
+            symbol(
+                <circle
+                    r={6.5}
+                    fill={canvas.area ? 'none' : selected.color}
+                    fillOpacity={0.18}
+                    stroke={selected.color}
+                    strokeOpacity={canvas.area ? 1 : 0.6}
+                    strokeWidth={canvas.area ? 1.5 : 1}
+                    strokeDasharray={canvas.area ? '3 2' : undefined}
+                />,
+            ),
+            t(canvas.area ? 'lgArea' : 'lgUncertainty'),
+        ]);
     }
     if (canvas.live) {
         entries.push(['live', picture(canvas.live.icon), t('lgLive')]);

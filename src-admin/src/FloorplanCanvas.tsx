@@ -19,6 +19,7 @@ import {
 import { formatNumber, type Translate } from './learn';
 import PlanLegend, { PLAN_COLORS, qualityColor } from './PlanLegend';
 import { insidePolygon, nearestOnLine, roomCentre } from '../../src/lib/house-plan';
+import { smoothPath } from './smooth-path';
 import { rotationTo, scaleSketch, sketchCorners, type Sketch, type SketchPlacement } from './sketch';
 
 export interface CanvasNode {
@@ -39,7 +40,7 @@ export interface CanvasDevice {
     pos?: Vec3;
     quality?: number;
     room?: string;
-    /** distanceConverted per node id */
+    /** distanceConverted per node id, empty if the position does not come from distances */
     distances: Record<string, number>;
 }
 
@@ -122,6 +123,8 @@ export interface FloorplanCanvasProps {
     levelBetween?: (from: string, to: string) => number | undefined;
     selectedNode?: string;
     selectedDevice?: string;
+    /** outlines of the area in which the selected device most likely lies, instead of its circle */
+    area?: [number, number][][];
     placingNode?: string;
     /** lines between all receivers, otherwise only those of the selected one */
     showPairs: boolean;
@@ -801,9 +804,9 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 }
                 const pa = nodePos(a) as Vec3;
                 const pb = nodePos(b) as Vec3;
-                const geo = distance3(pa, pb);
-                // with levels nothing is compared: neutral colour, no rating
+                // with levels nothing is compared: neutral colour, no rating, the length as it is on the plan
                 const { levelBetween } = props;
+                const geo = levelBetween ? Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) : distance3(pa, pb);
                 const measured = levelBetween ? undefined : measuredBetween(a.id, b.id);
                 const cls = classifyDeviation(geo, measured);
                 const ab = levelBetween?.(a.id, b.id);
@@ -878,7 +881,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             const [x, y] = toScreen(d.pos![0], d.pos![1]);
             const selected = d.id === props.selectedDevice;
             const dimmed = !!selDev && !selected;
-            const r = d.quality !== undefined && (selected || !crowded) ? Math.max(d.quality * v.scale, 4) : 0;
+            const circle = d.quality !== undefined && (selected ? !props.area : !crowded);
+            const r = circle ? Math.max(d.quality! * v.scale, 4) : 0;
             return (
                 <g
                     key={`d_${d.id}`}
@@ -931,6 +935,18 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                 </g>
             );
         });
+
+    const areaEl = selDev?.pos && props.area && (
+        <path
+            data-testid="device-area"
+            d={props.area.map(loop => smoothPath(loop.map(([x, y]) => toScreen(x, y)))).join(' ')}
+            fill="none"
+            stroke={selDev.color}
+            strokeWidth={2}
+            strokeDasharray="5 4"
+            pointerEvents="none"
+        />
+    );
 
     const distanceCircles: React.JSX.Element[] = [];
     if (selDev) {
@@ -1789,6 +1805,7 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     }
                     opacity={onChangeSketch || props.onMoveHouse || props.locked ? 0.6 : 1}
                 >
+                    {areaEl}
                     {pairs}
                     {distanceCircles}
                     {deviceEls}

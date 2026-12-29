@@ -69,8 +69,10 @@ function NodeSwatch(props: { index: number }): React.JSX.Element {
 
 export default class Floorplan extends PlanBase {
     private readonly planRef = React.createRef<HTMLDivElement>();
+    private areaBusy = false;
 
     protected pollMore(): void {
+        void this.pollArea();
         if (this.state.calibrate || this.state.calibrations.some(c => c.status === 'running')) {
             void this.pollCalibrations();
         }
@@ -80,6 +82,53 @@ export default class Floorplan extends PlanBase {
         const mounted = super.componentDidMount();
         void this.pollCalibrations(true);
         await mounted;
+    }
+
+    /** The position of this device comes from what was learned, distances have no part in it. */
+    private learnedFor(device: string | undefined): boolean {
+        const { learn } = this.state;
+        return !!learn && !!device && (learn.enabled || learn.devices.some(d => d.on && d.device === device));
+    }
+
+    private async pollArea(): Promise<void> {
+        const device = this.state.selectedDevice;
+        if (!device || !this.props.alive || !this.learnedFor(device)) {
+            if (this.state.area) {
+                this.setState({ area: undefined });
+            }
+            return;
+        }
+        if (this.areaBusy) {
+            return;
+        }
+        this.areaBusy = true;
+        try {
+            const { area } = await ask<{ area?: { floor?: string; outlines: [number, number][][] } }>(
+                this.socket,
+                this.ns,
+                'learnArea',
+                { device },
+            );
+            if (this.mounted && this.state.selectedDevice === device) {
+                this.setState({ area: area && { ...area, device } });
+            }
+        } catch {
+            // the next request follows in a second
+        }
+        this.areaBusy = false;
+    }
+
+    /** What kind of receiver it is: an ESPresense node, an NSPanel or the model another firmware tells */
+    private modelOf(id: string): string | undefined {
+        const value = this.values[`${this.ns}.rooms.${id}.telemetry.firm`];
+        const firm = typeof value === 'string' ? value : '';
+        if (firm === 'nspanel') {
+            return 'NSPanel';
+        }
+        if (this.state.panelRooms.includes(id)) {
+            return !firm || firm === 'scanner' ? 'BLE-Scanner' : firm;
+        }
+        return firm ? `ESPresense · ${firm}` : undefined;
     }
 
     /** Lines between all receivers: they help to calibrate distances, with learned points they only cover the plan. */
@@ -794,6 +843,16 @@ export default class Floorplan extends PlanBase {
                                                     {t('fpPlace')}
                                                 </Button>
                                             )}
+                                            {this.modelOf(n.id) && (
+                                                <Typography
+                                                    variant="caption"
+                                                    color="text.secondary"
+                                                    component="div"
+                                                    data-testid={`node-model-${n.id}`}
+                                                >
+                                                    {this.modelOf(n.id)}
+                                                </Typography>
+                                            )}
                                         </TableCell>
                                         <TableCell data-label={t('frRoom')}>
                                             <RoomSelect
@@ -942,6 +1001,8 @@ export default class Floorplan extends PlanBase {
         // off: there are no states with single values, seldom: they may be some minutes old
         const details = (this.props.data?.stateDetails as string | undefined) ?? 'slow';
         const values = details !== 'off';
+        const learned = this.learnedFor(sel?.id);
+        const distances = values && !learned;
         return (
             <Paper
                 variant="outlined"
@@ -995,10 +1056,10 @@ export default class Floorplan extends PlanBase {
                             <TableHead>
                                 <TableRow>
                                     <TableCell>{t('fpNode')}</TableCell>
-                                    {values && <TableCell>{t('fpMeasured')}</TableCell>}
+                                    {distances && <TableCell>{t('fpMeasured')}</TableCell>}
                                     <TableCell>{t('fpFromPosition')}</TableCell>
                                     {values && <TableCell>RSSI (dBm)</TableCell>}
-                                    <TableCell />
+                                    {!learned && <TableCell />}
                                 </TableRow>
                             </TableHead>
                             <TableBody>
@@ -1021,31 +1082,35 @@ export default class Floorplan extends PlanBase {
                                                 <NodeSwatch index={index} />
                                                 {n.name}
                                             </TableCell>
-                                            {values && <TableCell>{metres(m)}</TableCell>}
+                                            {distances && <TableCell>{metres(m)}</TableCell>}
                                             <TableCell>{metres(fromPos)}</TableCell>
                                             {values && <TableCell>{rssi?.toFixed(0) ?? '–'}</TableCell>}
-                                            <TableCell>
-                                                <Tooltip title={t('fpCalibrate2mHint')}>
-                                                    <span>
-                                                        <Button
-                                                            size="small"
-                                                            variant="outlined"
-                                                            disabled={
-                                                                (values && m === undefined && !running) ||
-                                                                !this.props.alive
-                                                            }
-                                                            onClick={() =>
-                                                                this.setState({
-                                                                    calibrate: { device: sel.id, room: n.id },
-                                                                })
-                                                            }
-                                                            data-testid={`calibrate-${n.id}`}
-                                                        >
-                                                            {running ? `${running.remaining} s` : t('fpCalibrate2m')}
-                                                        </Button>
-                                                    </span>
-                                                </Tooltip>
-                                            </TableCell>
+                                            {!learned && (
+                                                <TableCell>
+                                                    <Tooltip title={t('fpCalibrate2mHint')}>
+                                                        <span>
+                                                            <Button
+                                                                size="small"
+                                                                variant="outlined"
+                                                                disabled={
+                                                                    (values && m === undefined && !running) ||
+                                                                    !this.props.alive
+                                                                }
+                                                                onClick={() =>
+                                                                    this.setState({
+                                                                        calibrate: { device: sel.id, room: n.id },
+                                                                    })
+                                                                }
+                                                                data-testid={`calibrate-${n.id}`}
+                                                            >
+                                                                {running
+                                                                    ? `${running.remaining} s`
+                                                                    : t('fpCalibrate2m')}
+                                                            </Button>
+                                                        </span>
+                                                    </Tooltip>
+                                                </TableCell>
+                                            )}
                                         </TableRow>
                                     );
                                 })}
@@ -1056,7 +1121,7 @@ export default class Floorplan extends PlanBase {
                             component="div"
                             sx={{ mt: 1 }}
                         >
-                            {t('fpFromPositionHint')} {t('fpCalibrate2mHint')}
+                            {learned ? t('fpAreaHint') : `${t('fpFromPositionHint')} ${t('fpCalibrate2mHint')}`}
                             {details === 'live' ? '' : ` ${t(values ? 'fpValuesSlow' : 'fpValuesOff')}`}
                         </Typography>
                     </Box>
@@ -1073,6 +1138,9 @@ export default class Floorplan extends PlanBase {
         const dark = this.props.oContext.themeType === 'dark';
         const { learn, calibrate } = this.state;
         const used = learnedUsed(learn);
+        const { area, selectedDevice } = this.state;
+        const shownArea =
+            area && area.device === selectedDevice && this.onFloor([area]).length ? area.outlines : undefined;
         return (
             <Box
                 sx={{ width: '100%' }}
@@ -1226,7 +1294,10 @@ export default class Floorplan extends PlanBase {
                             }
                             onChangeSketch={this.state.sketchDraft ? this.changeSketch : undefined}
                             nodes={this.onFloor(nodes)}
-                            devices={this.onFloor(devices)}
+                            devices={this.onFloor(devices).map(d =>
+                                this.learnedFor(d.id) ? { ...d, distances: {}, quality: undefined } : d,
+                            )}
+                            area={shownArea}
                             points={this.state.learnPointsVisible ? this.shownPoints(learn) : []}
                             roomQuality={
                                 learn && this.state.roomColors

@@ -117,6 +117,8 @@ export interface PlanState extends ConfigGenericState {
     calibrate?: { device: string; room: string; error?: string };
     /** receiver the user wants to remove */
     removeNode?: string;
+    /** where the selected device most likely lies, only if its position comes from what was learned */
+    area?: { device: string; floor?: string; outlines: [number, number][][] };
 }
 
 const POLL_MS = 1000;
@@ -148,7 +150,15 @@ function storedView(): ViewSwitches {
 }
 /** While the learning bar is closed the state of learning is only asked for with every so many polls */
 const CLOSED_POLL_EVERY = 5;
-const NODE_STATES = ['roomEnum', 'positionsArray', 'status', 'absorption', 'rx_offset_rssi', 'max_distance'];
+const NODE_STATES = [
+    'roomEnum',
+    'positionsArray',
+    'status',
+    'absorption',
+    'rx_offset_rssi',
+    'max_distance',
+    'telemetry.firm',
+];
 const DEVICE_STATES = ['position', 'positionQuality', 'room', 'roomId', 'roomName'];
 
 /** Middle of the range, a default for an empty plan. */
