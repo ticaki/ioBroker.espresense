@@ -866,6 +866,7 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
 - (ticaki) Floorplan: a device that sounds like the recordings *Not at home* gets a small icon with an open door
 - (ticaki) Floorplan: the table of the receivers tells what each one is: ESPresense node, NSPanel or the model of another firmware
 - (ticaki) The tab *NSPanels* is called *Scanners / NSPanels*, as receivers with their own firmware are set up there too
+- (ticaki) Floorplan: devices are drawn on top of the receivers, only a selected receiver lies above them
 
 ### 2.2.0 (2026-12-28)
 - (ticaki) Receivers with their own firmware: any device that delivers raw BLE readings can be a receiver now, over the normal MQTT connection of the adapter. Switch it on in the tab *Advanced*; the protocol is described in `docs/protocol-nlui-ble.md`

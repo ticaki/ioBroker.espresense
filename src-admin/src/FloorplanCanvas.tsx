@@ -876,6 +876,8 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     const placedDevices = devices.filter(d => d.pos);
     // with many devices only the selected one gets its uncertainty circle and label, else it gets unreadable
     const crowded = placedDevices.length > 8;
+    // below the receivers, otherwise nobody could tap those inside a circle
+    const deviceCircles: React.JSX.Element[] = [];
     const deviceEls = placedDevices
         // selected device last = on top
         .sort((a, b) => Number(a.id === props.selectedDevice) - Number(b.id === props.selectedDevice))
@@ -883,28 +885,33 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
             const [x, y] = toScreen(d.pos![0], d.pos![1]);
             const selected = d.id === props.selectedDevice;
             const dimmed = !!selDev && !selected;
-            const circle = d.quality !== undefined && (selected ? !props.area : !crowded);
-            const r = circle ? Math.max(d.quality! * v.scale, 4) : 0;
+            const tap = {
+                opacity: dimmed ? 0.35 : 1,
+                style: { cursor: 'pointer' },
+                onPointerDown: (e: React.PointerEvent) => e.stopPropagation(),
+                onClick: () => props.onSelectDevice(selected ? undefined : d.id),
+            };
+            if (d.quality !== undefined && (selected ? !props.area : !crowded)) {
+                deviceCircles.push(
+                    <circle
+                        key={`q_${d.id}`}
+                        {...tap}
+                        cx={x}
+                        cy={y}
+                        r={Math.max(d.quality * v.scale, 4)}
+                        fill={d.color}
+                        fillOpacity={selected ? 0.18 : 0.08}
+                        stroke={d.color}
+                        strokeOpacity={0.5}
+                    />,
+                );
+            }
             return (
                 <g
                     key={`d_${d.id}`}
                     data-device={d.id}
-                    opacity={dimmed ? 0.35 : 1}
-                    style={{ cursor: 'pointer' }}
-                    onPointerDown={e => e.stopPropagation()}
-                    onClick={() => props.onSelectDevice(selected ? undefined : d.id)}
+                    {...tap}
                 >
-                    {r > 0 && (
-                        <circle
-                            cx={x}
-                            cy={y}
-                            r={r}
-                            fill={d.color}
-                            fillOpacity={selected ? 0.18 : 0.08}
-                            stroke={d.color}
-                            strokeOpacity={0.5}
-                        />
-                    )}
                     <circle
                         cx={x}
                         cy={y}
@@ -996,100 +1003,104 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
     }
 
     // ---- nodes ----
-    const nodeEls = nodes
-        .filter(n => n.pos)
-        .map(n => {
-            const p = nodePos(n) as Vec3;
-            const [x, y] = toScreen(p[0], p[1]);
-            const selected = props.selectedNode === n.id;
-            const dragging = interaction?.kind === 'node' && interaction.id === n.id;
-            return (
-                <g
-                    key={`n_${n.id}`}
-                    data-node={n.id}
-                    data-drag={props.onMoveNode ? '' : undefined}
-                    style={{ cursor: !props.onMoveNode ? 'pointer' : dragging ? 'grabbing' : 'grab' }}
-                    pointerEvents={props.walkMarks ? 'none' : undefined}
-                    onPointerDown={e => onNodeDown(e, n)}
-                >
-                    <circle
-                        cx={x}
-                        cy={y}
-                        r={14}
-                        fill="transparent"
-                    />
-                    {selected && (
+    // the devices lie on top of the receivers, except on the one the user works with
+    const isFront = (n: CanvasNode): boolean =>
+        props.selectedNode === n.id || (interaction?.kind === 'node' && interaction.id === n.id);
+    const nodeElsOf = (front: boolean): React.JSX.Element[] =>
+        nodes
+            .filter(n => n.pos && isFront(n) === front)
+            .map(n => {
+                const p = nodePos(n) as Vec3;
+                const [x, y] = toScreen(p[0], p[1]);
+                const selected = props.selectedNode === n.id;
+                const dragging = interaction?.kind === 'node' && interaction.id === n.id;
+                return (
+                    <g
+                        key={`n_${n.id}`}
+                        data-node={n.id}
+                        data-drag={props.onMoveNode ? '' : undefined}
+                        style={{ cursor: !props.onMoveNode ? 'pointer' : dragging ? 'grabbing' : 'grab' }}
+                        pointerEvents={props.walkMarks ? 'none' : undefined}
+                        onPointerDown={e => onNodeDown(e, n)}
+                    >
                         <circle
                             cx={x}
                             cy={y}
-                            r={15}
-                            fill="none"
-                            stroke={nodeColor(n.id)}
-                            strokeWidth={1.5}
-                            opacity={0.6}
+                            r={14}
+                            fill="transparent"
                         />
-                    )}
-                    {/* beacon marker: coloured disc with a white broadcast symbol */}
-                    <circle
-                        cx={x}
-                        cy={y}
-                        r={11}
-                        fill={nodeColor(n.id)}
-                        stroke={bg}
-                        strokeWidth={2}
-                        opacity={n.online ? 1 : 0.55}
-                    />
-                    <g
-                        fill="none"
-                        stroke="#fff"
-                        strokeWidth={1.4}
-                        strokeLinecap="round"
-                        pointerEvents="none"
-                    >
+                        {selected && (
+                            <circle
+                                cx={x}
+                                cy={y}
+                                r={15}
+                                fill="none"
+                                stroke={nodeColor(n.id)}
+                                strokeWidth={1.5}
+                                opacity={0.6}
+                            />
+                        )}
+                        {/* beacon marker: coloured disc with a white broadcast symbol */}
                         <circle
                             cx={x}
-                            cy={y + 2.5}
-                            r={1.6}
-                            fill="#fff"
-                            stroke="none"
+                            cy={y}
+                            r={11}
+                            fill={nodeColor(n.id)}
+                            stroke={bg}
+                            strokeWidth={2}
+                            opacity={n.online ? 1 : 0.55}
                         />
-                        <path d={`M ${x - 3.6} ${y - 1.1} A 5 5 0 0 1 ${x + 3.6} ${y - 1.1}`} />
-                        <path d={`M ${x - 6.2} ${y - 3.4} A 8.5 8.5 0 0 1 ${x + 6.2} ${y - 3.4}`} />
-                    </g>
-                    <circle
-                        cx={x + 8}
-                        cy={y - 8}
-                        r={3.2}
-                        fill={n.online ? '#4caf50' : '#f44336'}
-                        stroke={bg}
-                        strokeWidth={1.2}
-                    />
-                    <text
-                        x={x}
-                        y={y + 24}
-                        fontSize={11}
-                        fontWeight={500}
-                        textAnchor="middle"
-                        fill={fg}
-                        {...halo}
-                    >
-                        {n.name}
-                    </text>
-                    {dragging && (
+                        <g
+                            fill="none"
+                            stroke="#fff"
+                            strokeWidth={1.4}
+                            strokeLinecap="round"
+                            pointerEvents="none"
+                        >
+                            <circle
+                                cx={x}
+                                cy={y + 2.5}
+                                r={1.6}
+                                fill="#fff"
+                                stroke="none"
+                            />
+                            <path d={`M ${x - 3.6} ${y - 1.1} A 5 5 0 0 1 ${x + 3.6} ${y - 1.1}`} />
+                            <path d={`M ${x - 6.2} ${y - 3.4} A 8.5 8.5 0 0 1 ${x + 6.2} ${y - 3.4}`} />
+                        </g>
+                        <circle
+                            cx={x + 8}
+                            cy={y - 8}
+                            r={3.2}
+                            fill={n.online ? '#4caf50' : '#f44336'}
+                            stroke={bg}
+                            strokeWidth={1.2}
+                        />
                         <text
                             x={x}
-                            y={y - 14}
+                            y={y + 24}
                             fontSize={11}
+                            fontWeight={500}
                             textAnchor="middle"
                             fill={fg}
                             {...halo}
                         >
-                            {`x ${metres(p[0])} · y ${metres(p[1])}`}
+                            {n.name}
                         </text>
-                    )}
-                </g>
-            );
-        });
+                        {dragging && (
+                            <text
+                                x={x}
+                                y={y - 14}
+                                fontSize={11}
+                                textAnchor="middle"
+                                fill={fg}
+                                {...halo}
+                            >
+                                {`x ${metres(p[0])} · y ${metres(p[1])}`}
+                            </text>
+                        )}
+                    </g>
+                );
+            });
 
     // ---- floor plan of home3d ----
     let houseEl: React.JSX.Element | null = null;
@@ -1819,8 +1830,10 @@ export default function FloorplanCanvas(props: FloorplanCanvasProps): React.JSX.
                     {areaEl}
                     {pairs}
                     {distanceCircles}
+                    {deviceCircles}
+                    {nodeElsOf(false)}
                     {deviceEls}
-                    {nodeEls}
+                    {nodeElsOf(true)}
                 </g>
                 {!onChangeSketch && !props.onMoveHouse && (
                     // while a receiver is being placed a tap on a point means the place, not the point
