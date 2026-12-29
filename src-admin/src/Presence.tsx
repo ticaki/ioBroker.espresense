@@ -1,6 +1,7 @@
 import type React from 'react';
 import { Box } from '@mui/material';
 import { DialogSelectID } from '@iobroker/gui-components';
+import { coordinates, gpsStates, isCoordinate } from '../../src/lib/home-gps';
 import { cleanId } from './geometry';
 import { ask } from './learn';
 import PlanBase from './PlanBase';
@@ -55,7 +56,17 @@ export default class Presence extends PlanBase {
         }
     };
 
-    private renderPicker: PresenceModel['renderPicker'] = (title, onPick, onClose) => {
+    private gpsStates: PresenceModel['gpsStates'] = async id => {
+        const folder = id.slice(0, id.lastIndexOf('.') + 1);
+        return gpsStates(id, Object.values(await this.socket.getObjectViewSystem('state', folder, `${folder}\u9999`)));
+    };
+
+    private homePosition: PresenceModel['homePosition'] = async () => {
+        const system = await this.socket.getObject('system.config');
+        return coordinates(system?.common?.latitude, system?.common?.longitude);
+    };
+
+    private renderPicker: PresenceModel['renderPicker'] = (title, onPick, onClose, only) => {
         const { oContext } = this.props;
         return (
             <DialogSelectID
@@ -65,7 +76,14 @@ export default class Presence extends PlanBase {
                 themeType={oContext.themeType}
                 theme={oContext.theme}
                 socket={this.socket}
-                types="state"
+                // the dialog takes either of them
+                {...(only
+                    ? {
+                          filterFunc: (obj: ioBroker.Object) =>
+                              obj?.type === 'state' &&
+                              (only === 'gps' ? isCoordinate(obj) : obj.common?.type === 'boolean'),
+                      }
+                    : { types: 'state' as const })}
                 onClose={onClose}
                 onOk={value => {
                     const id = Array.isArray(value) ? value[0] : value;
@@ -105,6 +123,8 @@ export default class Presence extends PlanBase {
             watch: this.watch,
             stateName: this.stateName,
             renderPicker: this.renderPicker,
+            gpsStates: this.gpsStates,
+            homePosition: this.homePosition,
             openSetup: openTab && (() => openTab('_setup', { step: 'rooms', notHome: true })),
         };
     }

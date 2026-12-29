@@ -1,6 +1,7 @@
 /** Who is at home: settings and answers of the adapter, see src/lib/home-presence.ts */
 
 import type { Entrance, HomeState, HomeStatus } from '../../src/lib/home-presence';
+import { radiusOf, type Gps } from '../../src/lib/home-gps';
 import { cleanId } from './geometry';
 import type { LearnStatus } from './learn';
 import { setupRooms } from './setup-state';
@@ -24,6 +25,14 @@ export type HomeInfo = { active: boolean; entrances: HomeStatus['entrances']; de
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && !!v;
 const text = (v: unknown): string => (typeof v === 'string' ? v : '');
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.map(text).filter(Boolean) : []);
+const gpsOf = (v: unknown): Gps | undefined =>
+    isObject(v)
+        ? {
+              ...(text(v.longitude) ? { longitude: text(v.longitude) } : {}),
+              ...(text(v.accuracy) ? { accuracy: text(v.accuracy) } : {}),
+              radius: radiusOf(v.radius),
+          }
+        : undefined;
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
 
 /** Entrances of the settings, also those that are not complete yet */
@@ -49,6 +58,7 @@ export const homeStatesOf = (settings: Record<string, unknown> | undefined): Hom
         state: text(s.state),
         away: s.away === 'require' || s.away === 'off' ? s.away : 'take',
         present: s.present === 'take' || s.present === 'require' ? s.present : 'off',
+        ...(isObject(s.gps) ? { gps: gpsOf(s.gps) } : {}),
     }));
 
 /** A room an entrance can lead from */

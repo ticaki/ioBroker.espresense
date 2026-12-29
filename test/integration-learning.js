@@ -951,6 +951,58 @@ tests.integration(path.join(__dirname, '..'), {
         const device = (ctx, id) => ctx.state(`devices.phone_tim.${id}`);
         const presence = ctx => ctx.logs().filter(l => l.startsWith('info: ') && l.includes('Presence phone_tim'));
 
+        const LAT = '0_userdata.0.espresense_phone_latitude';
+        const LON = '0_userdata.0.espresense_phone_longitude';
+        const go = async (ctx, lat, lon) => {
+            await set(ctx, LAT, lat);
+            await set(ctx, LON, lon);
+        };
+
+        learnSuite(
+            suite,
+            'presence: the coordinates of the phone',
+            {
+                data: stored(true),
+                native: {
+                    entrances: [{ name: 'Haustür', rooms: ['flur'], sensors: [DOOR] }],
+                    homeStates: [
+                        {
+                            device: 'phone:tim',
+                            state: LAT,
+                            away: 'take',
+                            present: 'take',
+                            gps: { longitude: LON, radius: 300 },
+                        },
+                    ],
+                },
+                prepare: async ctx => {
+                    await strangers(ctx);
+                    for (const id of [LAT, LON]) {
+                        const common = { name: id, type: 'number', role: 'value.gps', read: true, write: true };
+                        await ctx.harness.objects.setObjectAsync(id, { type: 'state', common, native: {} });
+                    }
+                    await go(ctx, 50.001, 7);
+                    const system = await ctx.harness.objects.getObjectAsync('system.config');
+                    Object.assign(system.common, { latitude: 50, longitude: 7 });
+                    await ctx.harness.objects.setObjectAsync('system.config', system);
+                },
+            },
+            ctx => {
+                it('outside of the radius = away, inside = at home', async function () {
+                    this.timeout(90000);
+                    ctx.place = 'kueche';
+                    await ctx.until(async () => (await device(ctx, 'room')) === 'kueche', 'kitchen');
+                    expect(await device(ctx, 'home')).to.equal(true);
+                    await go(ctx, 50.1, 7.1);
+                    await ctx.until(async () => (await device(ctx, 'home')) === false, 'away', 8000);
+                    expect((await ctx.send('presenceGet')).devices[0].state).to.deep.equal({ id: LAT, value: false });
+                    await go(ctx, 50.002, 7);
+                    await ctx.until(async () => (await device(ctx, 'home')) === true, 'home', 8000);
+                    expect(presence(ctx)).to.have.length(2);
+                });
+            },
+        );
+
         learnSuite(
             suite,
             'presence: leaving and coming home through a door with a sensor',

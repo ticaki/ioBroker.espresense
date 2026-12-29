@@ -241,6 +241,13 @@ entrance. It only counts for the presence, never for the rooms.
 device (`true` = at home). For *away* and *at home* you choose what it does: *Accept* = it decides at once, *Condition* = both
 have to say so, *Off* = ignored. By default only *away* is accepted.
 
+Instead of `true` / `false` it can be the **coordinates** of the phone, e.g. from the adapter icloud: choose a state
+with both (role `value.gps`, e.g. `49.8;7.4`), or its latitude or longitude (role `value.gps.latitude` or `value.gps.longitude`), the
+other one is found in the same folder. Within the **radius**
+around home (150 m, 50 to 10000 m) the device is at home. It is away if it is outside by more than the uncertainty of the position
+(a state with the role `value.gps.accuracy` in the same folder, else 100 m); in between nothing changes. Home is where the system settings of
+ioBroker say.
+
 **Buttons:** `devices.<id>.setHome` and `devices.<id>.setAway` count at once, whatever else is reported. After `setAway` the device can
 arrive again only after it was completely gone once.
 
@@ -869,6 +876,9 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
     Placeholder for the next version (at the beginning of the line):
     ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (ticaki) Tab *Presence*: the state *I am at home* can be the coordinates of a phone, e.g. from the adapter icloud, with a radius around home that can be chosen
+
 ### 2.2.1 (2026-12-29)
 - (ticaki) Floorplan: a tap on a device that uses learned rooms shows a dashed line around the area in which it lies in about 9 of 10 cases, instead of circles that had no part in its position
 - (ticaki) Floorplan: a small icon with an open door marks a device that sounds like the recordings *Not at home*

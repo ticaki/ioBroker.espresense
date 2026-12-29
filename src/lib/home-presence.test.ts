@@ -45,7 +45,10 @@ class Flat {
         values: { [id: string]: unknown } = {},
         private readonly inside?: number,
     ) {
-        for (const id of [...entrances.flatMap(e => e.sensors), ...states.map(s => s.state)]) {
+        for (const id of [
+            ...entrances.flatMap(e => e.sensors),
+            ...states.flatMap(s => [s.state, ...(s.gps?.longitude ? [s.gps.longitude] : [])]),
+        ]) {
             const val = id in values ? values[id] : false;
             this.values[id] = val === undefined ? undefined : { val, lc: this.now - 60 * MIN };
         }
@@ -75,6 +78,7 @@ class Flat {
                 },
                 roomDelayMs: () => this.delay,
                 staleMs: () => STALE,
+                position: { latitude: 50, longitude: 7 },
             },
             this.entrances,
             this.states,
@@ -454,6 +458,81 @@ describe('home presence', () => {
                 .wait(MIN)
                 .set('own', true);
             expect(passed.home.phone).to.equal(false);
+        });
+
+        describe('a position', () => {
+            const GPS: HomeState = { ...state('take', 'take'), state: 'lat', gps: { longitude: 'lon', radius: 150 } };
+            const HERE = { lat: 50.0001, lon: 7 };
+            const flatWith = (gps = GPS, at: { [id: string]: unknown } = HERE): Flat =>
+                new Flat([FRONT], [gps], at).is('phone', 'living').wait(MIN);
+            const go = (flat: Flat, lat: number, lon: number): Flat =>
+                flat
+                    .set('lat', lat)
+                    .set('lon', lon)
+                    .wait(5 * S);
+
+            it('far away = away, near = at home', () => {
+                const flat = flatWith();
+                expect(flat.home.phone).to.equal(true);
+                go(flat, 50.1, 7.1);
+                expect(flat.home.phone).to.equal(false);
+                go(flat, 50.0005, 7.0005);
+                expect(flat.events).to.deep.equal(['phone left', 'phone arrived']);
+            });
+
+            it('just outside of the radius nothing changes', () => {
+                // 222 m
+                expect(go(flatWith(), 50.002, 7).home.phone).to.equal(true);
+                const away = go(go(flatWith(), 50.1, 7), 50.002, 7);
+                expect(away.home.phone).to.equal(false);
+            });
+
+            it('a larger radius', () => {
+                const flat = flatWith({ ...GPS, gps: { longitude: 'lon', radius: 5000 } });
+                expect(go(flat, 50.04, 7).home.phone).to.equal(true);
+                expect(go(flat, 50.06, 7).home.phone).to.equal(false);
+            });
+
+            it('both coordinates are needed: one alone is not a place', () => {
+                const flat = go(flatWith(), 50.1, 7.1);
+                // from there to a place on the same latitude as home, its longitude comes a moment later
+                flat.set('lon', 7)
+                    .wait(S)
+                    .set('lat', 50.2)
+                    .wait(5 * S);
+                expect(flat.events).to.deep.equal(['phone left']);
+            });
+
+            it('both coordinates in one state; a latitude alone is ignored', () => {
+                const flat = flatWith({ ...GPS, gps: { radius: 150 } }, { lat: '50.0001;7' });
+                flat.set('lat', '50.1;7.1').wait(5 * S);
+                expect(flat.home.phone).to.equal(false);
+                flat.set('lat', '50;7').wait(5 * S);
+                expect(flat.events).to.deep.equal(['phone left', 'phone arrived']);
+                flat.set('lat', 80).wait(5 * S);
+                expect(flat.home.phone).to.equal(true);
+            });
+
+            it('a button counts until the position changes sides, also after a restart', () => {
+                const flat = go(flatWith(), 50.1, 7.1).press(true);
+                expect(flat.home.phone).to.equal(true);
+                // still away, a few metres further
+                go(flat, 50.1001, 7.1001);
+                flat.stop().start(flat.now);
+                flat.wait(MIN);
+                expect(flat.home.phone).to.equal(true);
+                go(flat, 50, 7);
+                go(flat, 50.1, 7.1);
+                expect(flat.home.phone).to.equal(false);
+            });
+
+            it('without a value it is ignored with one warning', () => {
+                const flat = flatWith(GPS, { lat: 0, lon: 0 });
+                go(flat, 0, 0);
+                expect(flat.home.phone).to.equal(true);
+                expect(flat.log.filter(l => l.startsWith('warn'))).to.have.length(1);
+                expect(go(flat, 50.1, 7.1).home.phone).to.equal(false);
+            });
         });
 
         it('12 a switch that decides alone', () => {
@@ -1359,6 +1438,18 @@ describe('home presence', () => {
                 away: 'require',
                 present: 'take',
             });
+        });
+
+        it('a position, its radius has limits', () => {
+            const parse = (gps: unknown): HomeState[] => parseHomeStates([{ device: 'a', state: 'lat', gps }]);
+            expect(parse({})[0].gps).to.deep.equal({ radius: 150 });
+            expect(parse({ longitude: 'lon', accuracy: 'acc', radius: '300' })[0].gps).to.deep.equal({
+                longitude: 'lon',
+                accuracy: 'acc',
+                radius: 300,
+            });
+            expect(parse({ longitude: 'lon' })[0].gps?.radius).to.equal(150);
+            expect(parse({ longitude: 'lon', radius: 1 })[0].gps?.radius).to.equal(50);
         });
 
         it('stored data', () => {

@@ -40,6 +40,7 @@ var import_positioning = require("./lib/positioning.js");
 var import_room_assignment = require("./lib/room-assignment.js");
 var import_presence = require("./lib/presence.js");
 var import_home_presence = require("./lib/home-presence.js");
+var import_home_gps = require("./lib/home-gps.js");
 var import_rssi_filter = require("./lib/rssi-filter.js");
 var import_ble_identify = require("./lib/ble-identify.js");
 var import_panel_access = require("./lib/panel-access.js");
@@ -658,6 +659,8 @@ class Espresense extends utils.Adapter {
     await this.subscribeStatesAsync("devices.*.setHome");
     await this.subscribeStatesAsync("devices.*.setAway");
     const clean = (id) => this.library.cleandp(id, false, true);
+    const homeStates = (0, import_home_presence.parseHomeStates)(this.config.homeStates, clean);
+    const system = homeStates.some((s) => s.gps) ? await this.getForeignObjectAsync("system.config") : void 0;
     const presence = new import_home_presence.HomePresence(
       {
         log: {
@@ -690,10 +693,11 @@ class Espresense extends utils.Adapter {
         },
         save: (data2) => this.homeFile.save(data2),
         roomDelayMs: () => Math.min(this.mqttHandleIntervalMs + 2 * ROOM_UPDATE_MS, 1e4),
-        staleMs: () => this.roomOptions.staleMs
+        staleMs: () => this.roomOptions.staleMs,
+        position: (0, import_home_gps.coordinates)(system == null ? void 0 : system.common.latitude, system == null ? void 0 : system.common.longitude)
       },
       entrances,
-      (0, import_home_presence.parseHomeStates)(this.config.homeStates, clean),
+      homeStates,
       (0, import_home_presence.insideMs)(this.config.insideSeconds)
     );
     let data;

@@ -29,6 +29,7 @@ import {
     type HomeData,
     type Place,
 } from './lib/home-presence.js';
+import { coordinates } from './lib/home-gps.js';
 import { rssiToDistance } from './lib/rssi-filter.js';
 import { maskIrk } from './lib/ble-identify.js';
 import { fetchPanelAccess } from './lib/panel-access.js';
@@ -719,6 +720,8 @@ export class Espresense extends utils.Adapter {
         await this.subscribeStatesAsync('devices.*.setHome');
         await this.subscribeStatesAsync('devices.*.setAway');
         const clean = (id: string): string => this.library.cleandp(id, false, true);
+        const homeStates = parseHomeStates(this.config.homeStates, clean);
+        const system = homeStates.some(s => s.gps) ? await this.getForeignObjectAsync('system.config') : undefined;
         const presence = new HomePresence(
             {
                 log: {
@@ -753,9 +756,10 @@ export class Espresense extends utils.Adapter {
                 save: data => this.homeFile.save(data),
                 roomDelayMs: () => Math.min(this.mqttHandleIntervalMs + 2 * ROOM_UPDATE_MS, 10_000),
                 staleMs: () => this.roomOptions.staleMs,
+                position: coordinates(system?.common.latitude, system?.common.longitude),
             },
             entrances,
-            parseHomeStates(this.config.homeStates, clean),
+            homeStates,
             insideMs(this.config.insideSeconds),
         );
         let data: HomeData | undefined;

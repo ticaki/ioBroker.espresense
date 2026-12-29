@@ -30,6 +30,7 @@ declare global {
                 state: string;
                 away: 'take' | 'require' | 'off';
                 present: 'take' | 'require' | 'off';
+                gps?: { longitude?: string; accuracy?: string; radius: number };
             }[];
             nodeTuning: '' | 'default' | 'balanced' | 'fast' | 'custom';
             nodeSkipMs: number;

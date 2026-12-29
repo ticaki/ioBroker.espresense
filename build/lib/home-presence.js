@@ -24,6 +24,7 @@ __export(home_presence_exports, {
   IDLE_MS: () => IDLE_MS,
   INSIDE_MS: () => INSIDE_MS,
   MEASURE_MS: () => MEASURE_MS,
+  POSITION_MS: () => POSITION_MS,
   RESTART_MS: () => RESTART_MS,
   SAVE_MS: () => SAVE_MS,
   homeButton: () => homeButton,
@@ -34,6 +35,7 @@ __export(home_presence_exports, {
   parseHomeStates: () => parseHomeStates
 });
 module.exports = __toCommonJS(home_presence_exports);
+var import_home_gps = require("./home-gps");
 const DOOR_MS = 6e4;
 const BEFORE_DOOR_MS = 1e4;
 const SECTION_MS = 1e4;
@@ -45,6 +47,7 @@ const RESTART_MS = 5 * 6e4;
 const MEASURE_MS = 1e3;
 const IDLE_MS = 5e3;
 const SAVE_MS = 6e4;
+const POSITION_MS = 2e3;
 const texts = (v) => Array.isArray(v) ? [...new Set(v.map((t) => typeof t === "string" ? t.trim() : "").filter(Boolean))] : [];
 function parseEntrances(raw) {
   return (Array.isArray(raw) ? raw : []).flatMap((e) => {
@@ -69,14 +72,24 @@ function parseHomeStates(raw, clean = (id) => id) {
   const weight = (v, missing) => v === "take" || v === "require" || v === "off" ? v : missing;
   const states = /* @__PURE__ */ new Map();
   for (const e of Array.isArray(raw) ? raw : []) {
-    const { device, state, away, present } = e != null ? e : {};
+    const { device, state, away, present, gps } = e != null ? e : {};
     if (typeof device === "string" && device.trim() && typeof state === "string" && state.trim()) {
+      const { longitude, accuracy, radius } = gps != null ? gps : {};
+      const [east] = texts([longitude]);
+      const [uncertain] = texts([accuracy]);
       const id = clean(device.trim());
       const own = {
         device: id,
         state: state.trim(),
         away: weight(away, "take"),
-        present: weight(present, "off")
+        present: weight(present, "off"),
+        ...gps ? {
+          gps: {
+            ...east ? { longitude: east } : {},
+            ...uncertain ? { accuracy: uncertain } : {},
+            radius: (0, import_home_gps.radiusOf)(radius)
+          }
+        } : {}
       };
       states.set(id, (_a = states.get(id)) != null ? _a : own);
     }
@@ -84,12 +97,16 @@ function parseHomeStates(raw, clean = (id) => id) {
   return [...states.values()];
 }
 function parseHomeData(raw) {
-  const { version, devices } = raw != null ? raw : {};
+  const { version, devices, positions } = raw != null ? raw : {};
   if (version !== 1 || typeof devices !== "object" || !devices) {
     return void 0;
   }
+  const located = Object.entries(positions != null ? positions : {}).flatMap(
+    ([key, p]) => typeof (p == null ? void 0 : p.home) === "boolean" && typeof p.at === "number" ? [[key, { home: p.home, at: p.at }]] : []
+  );
   return {
     version,
+    ...located.length ? { positions: Object.fromEntries(located) } : {},
     devices: Object.fromEntries(
       Object.entries(devices).flatMap(([id, d]) => {
         var _a, _b, _c;
@@ -129,6 +146,14 @@ function homeButton(id, state) {
   const [, device, button] = (_a = /^devices\.([^.]+)\.(setHome|setAway)$/.exec(id)) != null ? _a : [];
   return button ? { device, ...state.val === true && !state.ack ? { home: button === "setHome" } : {} } : void 0;
 }
+const keyOf = (s) => s.gps ? `${s.state} ${s.device}` : s.state;
+const idsOf = (s) => {
+  var _a, _b;
+  return [
+    s.state,
+    ...[(_a = s.gps) == null ? void 0 : _a.longitude, (_b = s.gps) == null ? void 0 : _b.accuracy].filter((id) => id !== void 0)
+  ];
+};
 class HomePresence {
   /**
    * @param host the adapter
@@ -146,7 +171,13 @@ class HomePresence {
   devices = /* @__PURE__ */ new Map();
   /** missing: there is no such state */
   sensors = /* @__PURE__ */ new Map();
+  /** by keyOf */
   states = /* @__PURE__ */ new Map();
+  /** parts of positions */
+  parts = /* @__PURE__ */ new Map();
+  /** positions that are written right now */
+  moving = /* @__PURE__ */ new Set();
+  located = /* @__PURE__ */ new Map();
   warned = /* @__PURE__ */ new Set();
   started;
   /** a door was opened or closed while the adapter was not running */
@@ -156,7 +187,7 @@ class HomePresence {
   saveDue = false;
   /** All states of others that are needed */
   get stateIds() {
-    return [.../* @__PURE__ */ new Set([...this.entrances.flatMap((e) => e.sensors), ...this.homeStates.map((s) => s.state)])];
+    return [.../* @__PURE__ */ new Set([...this.entrances.flatMap((e) => e.sensors), ...this.homeStates.flatMap(idsOf)])];
   }
   /** Devices that are at home for ioBroker or for the adapter itself */
   get present() {
@@ -170,15 +201,39 @@ class HomePresence {
    * @param stoppedAt until then the adapter was running
    */
   load(data, values, stoppedAt) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     for (const [id, stored] of Object.entries((_a = data == null ? void 0 : data.devices) != null ? _a : {})) {
       const window = ((_b = stored.marker) == null ? void 0 : _b.inside) === void 0 ? [] : new Array(MAJORITY).fill("inside");
       const shown = stored.home ? (_c = stored.shown) != null ? _c : this.host.before(id).shown : void 0;
       this.devices.set(id, { ...stored, shown, reason: "as before the start", window, measured: 0 });
     }
     this.saved = data ? JSON.stringify(this.data) : "";
-    for (const id of this.stateIds) {
+    const positions = this.homeStates.filter((s) => s.gps);
+    for (const s of positions) {
+      const key = keyOf(s);
+      const before = (_d = data == null ? void 0 : data.positions) == null ? void 0 : _d[key];
+      if (before) {
+        this.states.set(key, before.home);
+        this.located.set(key, before);
+      }
+      idsOf(s).forEach((id) => {
+        var _a2;
+        return this.parts.set(id, (_a2 = values[id]) == null ? void 0 : _a2.val);
+      });
+      const home = this.atHome(s);
+      if (home !== void 0) {
+        const at = Math.max((_f = (_e = values[s.state]) == null ? void 0 : _e.lc) != null ? _f : 0, (_j = (_i = values[(_h = (_g = s.gps) == null ? void 0 : _g.longitude) != null ? _h : ""]) == null ? void 0 : _i.lc) != null ? _j : 0);
+        values = { ...values, [key]: { val: home, lc: (before == null ? void 0 : before.home) === home ? before.at : at } };
+      } else if (before && this.states.has(key)) {
+        values = { ...values, [key]: { val: before.home, lc: before.at } };
+      }
+    }
+    const single = [...this.entrances.flatMap((e) => e.sensors), ...this.homeStates.map(keyOf)];
+    for (const id of new Set(single)) {
       const value = values[id];
+      if (!value && positions.some((s) => keyOf(s) === id)) {
+        continue;
+      }
       if (!value || value.val === null || value.val === void 0) {
         this.missing(id);
         continue;
@@ -189,7 +244,10 @@ class HomePresence {
         this.doorMeanwhile || (this.doorMeanwhile = value.lc > stoppedAt && value.lc <= this.started);
       }
       this.states.set(id, on);
-      for (const { device } of this.homeStates.filter((s) => s.state === id)) {
+      if (positions.some((s) => keyOf(s) === id)) {
+        this.located.set(id, { home: on, at: value.lc });
+      }
+      for (const { device } of this.homeStates.filter((s) => keyOf(s) === id)) {
         const d = this.devices.get(device);
         if ((d == null ? void 0 : d.pressed) && value.lc > d.pressed.at) {
           d.pressed = void 0;
@@ -206,13 +264,56 @@ class HomePresence {
    * @returns true if it is one that is needed here
    */
   state(id, val) {
-    var _a;
     if (!this.stateIds.includes(id)) {
       return false;
     }
+    for (const s of this.homeStates.filter((s2) => s2.gps && idsOf(s2).includes(id))) {
+      this.parts.set(id, val);
+      const key = keyOf(s);
+      if (!this.moving.has(key)) {
+        this.moving.add(key);
+        this.host.later(() => {
+          this.moving.delete(key);
+          const home = this.atHome(s);
+          if (home !== void 0) {
+            this.changed(key, home);
+          }
+        }, POSITION_MS);
+      }
+    }
+    if (this.entrances.some((e) => e.sensors.includes(id)) || this.homeStates.some((s) => keyOf(s) === id)) {
+      this.changed(id, val);
+    }
+    return true;
+  }
+  /**
+   * Is a position at home?
+   *
+   * @param s a state of the user with a position
+   * @returns undefined if it is not clear or there is no position
+   */
+  atHome(s) {
+    var _a, _b;
+    const { gps } = s;
+    const home = this.host.position;
+    const here = gps && (0, import_home_gps.positionOf)(gps, this.parts.get(s.state), this.parts.get((_a = gps.longitude) != null ? _a : ""));
+    if (!home || !here) {
+      this.missing(keyOf(s));
+      return void 0;
+    }
+    return (0, import_home_gps.homeByDistance)((0, import_home_gps.distanceM)(home, here), gps.radius, this.parts.get((_b = gps.accuracy) != null ? _b : ""));
+  }
+  /**
+   * What a door sensor or a state of the user says.
+   *
+   * @param id its id, or the key of a position
+   * @param val new value
+   */
+  changed(id, val) {
+    var _a;
     if (val === null || val === void 0) {
       this.missing(id);
-      return true;
+      return;
     }
     const now = this.host.now();
     const on = isOn(val);
@@ -220,7 +321,11 @@ class HomePresence {
     this.states.set(id, on);
     this.warned.delete(id);
     if (before === on) {
-      return true;
+      return;
+    }
+    if (this.homeStates.some((s) => s.gps && keyOf(s) === id)) {
+      this.located.set(id, { home: on, at: now });
+      this.store(true);
     }
     const doors = this.entrances.filter((e) => e.sensors.includes(id));
     const wereOpen = doors.filter((e) => this.isOpen(e));
@@ -234,7 +339,7 @@ class HomePresence {
       }
       wereOpen.filter((e) => !this.isOpen(e)).forEach((e) => this.closed(e, now));
     }
-    for (const { device } of this.homeStates.filter((s) => s.state === id)) {
+    for (const { device } of this.homeStates.filter((s) => keyOf(s) === id)) {
       const pressed = this.devices.get(device);
       if ((pressed == null ? void 0 : pressed.pressed) && pressed.pressed.value !== on) {
         pressed.pressed = void 0;
@@ -249,15 +354,15 @@ class HomePresence {
         this.host.changed(device);
       }
     }
-    return true;
   }
   missing(id) {
     this.sensors.delete(id);
     this.states.delete(id);
     if (!this.warned.has(id)) {
       this.warned.add(id);
+      const state = this.homeStates.find((s) => keyOf(s) === id);
       this.host.log.warn(
-        this.homeStates.some((s) => s.state === id) ? `The state ${id} does not exist or has no value, it is ignored for the presence` : `The door sensor ${id} does not exist or has no value. Without any other sensor its entrance is treated like one without sensor`
+        (state == null ? void 0 : state.gps) ? this.host.position ? `The position ${[state.state, state.gps.longitude].filter(Boolean).join(", ")} does not exist or has no value, it is ignored for the presence` : `The position ${state.state} is ignored for the presence: ioBroker does not know where home is, enter latitude and longitude in its system settings` : state ? `The state ${id} does not exist or has no value, it is ignored for the presence` : `The door sensor ${id} does not exist or has no value. Without any other sensor its entrance is treated like one without sensor`
       );
     }
   }
@@ -571,7 +676,7 @@ class HomePresence {
    */
   stateOf(device) {
     const state = this.homeStates.find((s) => s.device === device);
-    const value = state && this.states.get(state.state);
+    const value = state && this.states.get(keyOf(state));
     return state && value !== void 0 ? { ...state, value } : void 0;
   }
   /**
@@ -652,7 +757,7 @@ class HomePresence {
     d.window = [];
     d.waiting = void 0;
     d.roomFollows = void 0;
-    d.pressed = state && { at: now, value: this.states.get(state.state) };
+    d.pressed = state && { at: now, value: this.states.get(keyOf(state)) };
     d.untilGone = home ? void 0 : true;
     this.devices.set(device, d);
     this.store(true);
@@ -748,6 +853,7 @@ class HomePresence {
   get data() {
     return {
       version: 1,
+      ...this.located.size ? { positions: Object.fromEntries(this.located) } : {},
       devices: Object.fromEntries(
         [...this.devices].map(([id, { home, at, marker, shown, pressed, untilGone }]) => [
           id,
@@ -818,7 +924,7 @@ class HomePresence {
           ...d.heard === void 0 ? {} : { heard: ago(d.heard) },
           ...d.last ? { place: typeof d.last.place === "object" ? "room" : d.last.place } : {},
           ...d.room ? { room: d.room.room, roomAge: ago(d.room.at) } : {},
-          ...state ? { state: { id: state.state, value: (_a = this.states.get(state.state)) != null ? _a : null } } : {}
+          ...state ? { state: { id: state.state, value: (_a = this.states.get(keyOf(state))) != null ? _a : null } } : {}
         };
       })
     };
@@ -832,6 +938,7 @@ class HomePresence {
   IDLE_MS,
   INSIDE_MS,
   MEASURE_MS,
+  POSITION_MS,
   RESTART_MS,
   SAVE_MS,
   homeButton,
