@@ -23,51 +23,90 @@ __export(likely_area_exports, {
   likelyArea: () => likelyArea
 });
 module.exports = __toCommonJS(likely_area_exports);
-const STEP = 0.25;
-const BLUR = 0.7;
+var import_house_plan = require("./house-plan");
+const STEP = 0.125;
+const REACH_ROOM = 0.35;
+const REACH_OPEN = 0.7;
 const MIN_AREA = 0.6;
-const CORNERS = 0.6;
-const MAX_CELLS = 4e4;
-const AREA_SHARE = 0.9;
+const CORNER_DISTANCE = 0.4;
+const MIN_CORNERS = 8;
+const MAX_CELLS = 16e4;
+const AREA_SHARE = 0.95;
 const AREA_SHARPNESS = 0.6;
-function fieldOf(places) {
+function fieldOf(places, outlineOf) {
   const most = Math.max(0, ...places.map((p) => p.weight));
   const used = places.filter((p) => p.weight > most / 1e3);
   if (!used.length) {
     return void 0;
   }
-  const reach = 3 * BLUR;
-  const x0 = Math.min(...used.map((p) => p.x)) - reach - STEP;
-  const y0 = Math.min(...used.map((p) => p.y)) - reach - STEP;
-  const nx = Math.ceil((Math.max(...used.map((p) => p.x)) + reach + STEP - x0) / STEP) + 1;
-  const ny = Math.ceil((Math.max(...used.map((p) => p.y)) + reach + STEP - y0) / STEP) + 1;
+  const margin = 3 * REACH_OPEN + 3 * STEP;
+  const x0 = Math.min(...used.map((p) => p.x)) - margin;
+  const y0 = Math.min(...used.map((p) => p.y)) - margin;
+  const nx = Math.ceil((Math.max(...used.map((p) => p.x)) + margin - x0) / STEP) + 1;
+  const ny = Math.ceil((Math.max(...used.map((p) => p.y)) + margin - y0) / STEP) + 1;
   if (nx * ny > MAX_CELLS) {
     return void 0;
   }
   const values = new Float64Array(nx * ny);
+  const masks = /* @__PURE__ */ new Map();
+  const maskOf = (room) => {
+    if (!masks.has(room)) {
+      const outline = outlineOf(room);
+      masks.set(
+        room,
+        outline && Uint8Array.from(
+          values,
+          (_v, c) => Number((0, import_house_plan.insidePolygon)([x0 + c % nx * STEP, y0 + Math.floor(c / nx) * STEP], outline))
+        )
+      );
+    }
+    return masks.get(room);
+  };
   for (const p of used) {
+    const mask = p.room === void 0 ? void 0 : maskOf(p.room);
+    const reach = mask ? REACH_ROOM : REACH_OPEN;
     const [cx, cy] = [(p.x - x0) / STEP, (p.y - y0) / STEP];
-    const r = reach / STEP;
+    const r = 3 * reach / STEP;
+    const cells = [];
+    let sum = 0;
     for (let j = Math.ceil(cy - r); j <= cy + r; j++) {
       for (let i = Math.ceil(cx - r); i <= cx + r; i++) {
-        const d2 = ((i - cx) ** 2 + (j - cy) ** 2) * STEP ** 2;
-        values[j * nx + i] += p.weight * Math.exp(-d2 / (2 * BLUR ** 2));
+        const cell = j * nx + i;
+        if (!mask || mask[cell]) {
+          const d2 = ((i - cx) ** 2 + (j - cy) ** 2) * STEP ** 2;
+          const v = Math.exp(-d2 / (2 * reach ** 2));
+          cells.push([cell, v]);
+          sum += v;
+        }
       }
+    }
+    for (const [cell, v] of cells) {
+      values[cell] += p.weight * v / sum;
     }
   }
   return { x0, y0, nx, ny, values };
 }
-function levelOf(values, share) {
+function likeliest({ values, nx, ny, ...field }, share) {
   const sorted = Float64Array.from(values).sort().reverse();
   const total = sorted.reduce((sum2, v) => sum2 + v, 0);
+  let level = 0;
   let sum = 0;
   for (const v of sorted) {
     sum += v;
     if (sum >= share * total) {
-      return v;
+      level = v;
+      break;
     }
   }
-  return 0;
+  let cells = Float64Array.from(values, (v) => v > 0 && v >= level ? 1 : 0);
+  for (const step of [1, nx, 1, nx]) {
+    const before = cells;
+    cells = before.map((v, c) => {
+      var _a, _b;
+      return (((_a = before[c - step]) != null ? _a : 0) + 2 * v + ((_b = before[c + step]) != null ? _b : 0)) / 4;
+    });
+  }
+  return { ...field, nx, ny, values: cells };
 }
 function outlines({ x0, y0, nx, ny, values }, level) {
   const next = /* @__PURE__ */ new Map();
@@ -125,7 +164,7 @@ function even(loop) {
     return Math.hypot(b[0] - a[0], b[1] - a[1]);
   });
   const total = lengths.reduce((sum, l) => sum + l, 0);
-  const count = Math.max(Math.round(total / CORNERS), 6);
+  const count = Math.max(Math.round(total / CORNER_DISTANCE), MIN_CORNERS);
   const result = [];
   let i = 0;
   let passed = 0;
@@ -140,12 +179,12 @@ function even(loop) {
   }
   return result;
 }
-function likelyArea(places, share) {
-  const field = fieldOf(places);
+function likelyArea(places, share, outlineOf = () => void 0) {
+  const field = fieldOf(places, outlineOf);
   if (!field) {
     return [];
   }
-  return outlines(field, levelOf(field.values, share)).filter((loop) => areaOf(loop) >= MIN_AREA).map(even);
+  return outlines(likeliest(field, share), 0.5).filter((loop) => areaOf(loop) >= MIN_AREA).map(even);
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

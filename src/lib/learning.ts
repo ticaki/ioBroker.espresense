@@ -1130,7 +1130,7 @@ export class Learning {
             return undefined;
         }
         const [floor, best] = [...floors].reduce((a, b) => (b[1].weight > a[1].weight ? b : a));
-        const outlines = likelyArea(best.places, AREA_SHARE);
+        const outlines = likelyArea(best.places, AREA_SHARE, room => this.planRoomOf(room)?.points);
         return outlines.length ? { floor, outlines } : undefined;
     }
 

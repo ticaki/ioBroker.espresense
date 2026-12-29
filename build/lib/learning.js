@@ -677,7 +677,10 @@ class Learning {
       return void 0;
     }
     const [floor, best] = [...floors].reduce((a, b) => b[1].weight > a[1].weight ? b : a);
-    const outlines = (0, import_likely_area.likelyArea)(best.places, import_likely_area.AREA_SHARE);
+    const outlines = (0, import_likely_area.likelyArea)(best.places, import_likely_area.AREA_SHARE, (room) => {
+      var _a2;
+      return (_a2 = this.planRoomOf(room)) == null ? void 0 : _a2.points;
+    });
     return outlines.length ? { floor, outlines } : void 0;
   }
   /**

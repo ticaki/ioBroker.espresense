@@ -52,6 +52,53 @@ describe('likely area', () => {
         expect((4 * Math.PI * polygonArea(outline)) / length ** 2).to.be.greaterThan(0.7);
     });
 
+    it('the walls of a drawn room hold the area, a place in the next room takes it there', () => {
+        const rooms: Record<string, Point[]> = {
+            bath: [
+                [0, 0],
+                [2.5, 0],
+                [2.5, 2.4],
+                [0, 2.4],
+            ],
+            next: [
+                [2.5, 0],
+                [6, 0],
+                [6, 2.4],
+                [2.5, 2.4],
+            ],
+        };
+        const grid = (room: string, x0: number, x1: number, weight: number): WeightedPlace[] => {
+            const result: WeightedPlace[] = [];
+            for (let x = x0 + 0.25; x < x1; x += 0.5) {
+                for (let y = 0.25; y < 2.4; y += 0.5) {
+                    result.push({ room, x, y, weight });
+                }
+            }
+            return result;
+        };
+        const reach = (outlines: Point[][]): number => Math.max(...outlines.flat().map(p => p[0]));
+        const alone = likelyArea([...grid('bath', 0, 2.5, 1), ...grid('next', 2.5, 6, 0.01)], 0.95, r => rooms[r]);
+        expect(alone).to.have.length(1);
+        expect(reach(alone)).to.be.closeTo(2.5, 0.2);
+        expect(inside([1.2, 1.2], alone)).to.equal(true);
+        const both = likelyArea([...grid('bath', 0, 2.5, 1), ...grid('next', 2.5, 6, 0.7)], 0.95, r => rooms[r]);
+        // one area through the wall, not two
+        expect(both).to.have.length(1);
+        expect(reach(both)).to.be.greaterThan(5);
+    });
+
+    it('a larger area has more corners, equally far apart', () => {
+        const [small] = likelyArea(spot(0, 0), 0.5);
+        const [large] = likelyArea([...spot(0, 0), ...spot(3, 0), ...spot(6, 0), ...spot(9, 0)], 0.9);
+        expect(large.length).to.be.greaterThan(small.length * 1.8);
+        for (const outline of [small, large]) {
+            outline.forEach(([x, y], i) => {
+                const [u, v] = outline[(i + 1) % outline.length];
+                expect(Math.hypot(u - x, v - y)).to.be.within(0.2, 0.5);
+            });
+        }
+    });
+
     it('nothing to show without places', () => {
         expect(likelyArea([], 0.9)).to.deep.equal([]);
         expect(likelyArea([{ x: 1, y: 1, weight: 0 }], 0.9)).to.deep.equal([]);

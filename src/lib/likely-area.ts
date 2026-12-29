@@ -1,73 +1,111 @@
 /**
- * Outline of the area in which a device most likely lies: the places with their shares are blurred, so that no single
- * place makes an arm, and cut at the level that encloses the wanted share.
+ * Outline of the area in which a device most likely lies: the places with their shares fill their rooms, the most likely
+ * part that holds the wanted share is outlined. The shape is kept, only its corners are as far apart as a calm line needs.
  *
  * Pure logic without adapter dependencies so it can be unit tested.
  */
 
-import type { Point } from './house-plan';
+import { insidePolygon, type Point } from './house-plan';
 
 /** Distance of the grid (m) */
-const STEP = 0.25;
-/** Blur (m): about the distance of the places, smaller details are chance */
-const BLUR = 0.7;
+const STEP = 0.125;
+/** A place stands for its surroundings (m): with a floor plan they lie close and end at the walls, otherwise far apart */
+const REACH_ROOM = 0.35;
+const REACH_OPEN = 0.7;
 /** Smaller spots and holes only disturb (m²) */
 const MIN_AREA = 0.6;
-/** Distance of the corners of the outline (m), the admin draws curves through them */
-const CORNERS = 0.6;
-const MAX_CELLS = 40_000;
+/** Distance of the corners of an outline (m), the admin draws curves through them: a large area looks as calm as a small one */
+const CORNER_DISTANCE = 0.4;
+const MIN_CORNERS = 8;
+const MAX_CELLS = 160_000;
 
 /**
- * Found by leaving out each of 33 points of a real flat (112 m²) once: with these the place was inside the area in 94 % of
- * the cases, 85 % without the points next to it, median 30 m². A circle that is right as often needs about 120 m².
+ * Found by leaving out each of 33 points of a real flat (112 m²) once: the place was inside the area in 31 cases, without
+ * the points next to it in 28, without any point of its room in 32; median 26, 28 and 36 m². A circle that is right as
+ * often needs about 120 m².
  */
-export const AREA_SHARE = 0.9;
+export const AREA_SHARE = 0.95;
 export const AREA_SHARPNESS = 0.6;
 
-export type WeightedPlace = { x: number; y: number; weight: number };
+export type WeightedPlace = { x: number; y: number; weight: number; room?: string };
 
 type Field = { x0: number; y0: number; nx: number; ny: number; values: Float64Array };
 
-function fieldOf(places: WeightedPlace[]): Field | undefined {
+function fieldOf(places: WeightedPlace[], outlineOf: (room: string) => Point[] | undefined): Field | undefined {
     const most = Math.max(0, ...places.map(p => p.weight));
     const used = places.filter(p => p.weight > most / 1000);
     if (!used.length) {
         return undefined;
     }
-    const reach = 3 * BLUR;
-    const x0 = Math.min(...used.map(p => p.x)) - reach - STEP;
-    const y0 = Math.min(...used.map(p => p.y)) - reach - STEP;
-    const nx = Math.ceil((Math.max(...used.map(p => p.x)) + reach + STEP - x0) / STEP) + 1;
-    const ny = Math.ceil((Math.max(...used.map(p => p.y)) + reach + STEP - y0) / STEP) + 1;
+    const margin = 3 * REACH_OPEN + 3 * STEP;
+    const x0 = Math.min(...used.map(p => p.x)) - margin;
+    const y0 = Math.min(...used.map(p => p.y)) - margin;
+    const nx = Math.ceil((Math.max(...used.map(p => p.x)) + margin - x0) / STEP) + 1;
+    const ny = Math.ceil((Math.max(...used.map(p => p.y)) + margin - y0) / STEP) + 1;
     if (nx * ny > MAX_CELLS) {
         return undefined;
     }
     const values = new Float64Array(nx * ny);
+    // which cells belong to a room, found once per room
+    const masks = new Map<string, Uint8Array | undefined>();
+    const maskOf = (room: string): Uint8Array | undefined => {
+        if (!masks.has(room)) {
+            const outline = outlineOf(room);
+            masks.set(
+                room,
+                outline &&
+                    Uint8Array.from(values, (_v, c) =>
+                        Number(insidePolygon([x0 + (c % nx) * STEP, y0 + Math.floor(c / nx) * STEP], outline)),
+                    ),
+            );
+        }
+        return masks.get(room);
+    };
     for (const p of used) {
+        const mask = p.room === undefined ? undefined : maskOf(p.room);
+        const reach = mask ? REACH_ROOM : REACH_OPEN;
         const [cx, cy] = [(p.x - x0) / STEP, (p.y - y0) / STEP];
-        const r = reach / STEP;
+        const r = (3 * reach) / STEP;
+        const cells: [number, number][] = [];
+        let sum = 0;
         for (let j = Math.ceil(cy - r); j <= cy + r; j++) {
             for (let i = Math.ceil(cx - r); i <= cx + r; i++) {
-                const d2 = ((i - cx) ** 2 + (j - cy) ** 2) * STEP ** 2;
-                values[j * nx + i] += p.weight * Math.exp(-d2 / (2 * BLUR ** 2));
+                const cell = j * nx + i;
+                if (!mask || mask[cell]) {
+                    const d2 = ((i - cx) ** 2 + (j - cy) ** 2) * STEP ** 2;
+                    const v = Math.exp(-d2 / (2 * reach ** 2));
+                    cells.push([cell, v]);
+                    sum += v;
+                }
             }
+        }
+        // nothing of its share gets lost at a wall
+        for (const [cell, v] of cells) {
+            values[cell] += (p.weight * v) / sum;
         }
     }
     return { x0, y0, nx, ny, values };
 }
 
-// Level above which the wanted share lies
-function levelOf(values: Float64Array, share: number): number {
+// The cells that hold the wanted share as 1, the others as 0, with a soft edge so that the outline has no steps
+function likeliest({ values, nx, ny, ...field }: Field, share: number): Field {
     const sorted = Float64Array.from(values).sort().reverse();
     const total = sorted.reduce((sum, v) => sum + v, 0);
+    let level = 0;
     let sum = 0;
     for (const v of sorted) {
         sum += v;
         if (sum >= share * total) {
-            return v;
+            level = v;
+            break;
         }
     }
-    return 0;
+    let cells = Float64Array.from(values, v => (v > 0 && v >= level ? 1 : 0));
+    for (const step of [1, nx, 1, nx]) {
+        const before = cells;
+        cells = before.map((v, c) => ((before[c - step] ?? 0) + 2 * v + (before[c + step] ?? 0)) / 4);
+    }
+    return { ...field, nx, ny, values: cells };
 }
 
 // Closed outlines at a level (marching squares). The border of the field is always below it.
@@ -135,7 +173,7 @@ function even(loop: Point[]): Point[] {
         return Math.hypot(b[0] - a[0], b[1] - a[1]);
     });
     const total = lengths.reduce((sum, l) => sum + l, 0);
-    const count = Math.max(Math.round(total / CORNERS), 6);
+    const count = Math.max(Math.round(total / CORNER_DISTANCE), MIN_CORNERS);
     const result: Point[] = [];
     let i = 0;
     let passed = 0;
@@ -156,14 +194,19 @@ function even(loop: Point[]): Point[] {
  *
  * @param places places of one floor with their weight
  * @param share wanted share, 0..1
+ * @param outlineOf corners of a room if it is drawn: its places do not reach through the walls
  * @returns outlines; one inside another is a hole
  */
-export function likelyArea(places: WeightedPlace[], share: number): Point[][] {
-    const field = fieldOf(places);
+export function likelyArea(
+    places: WeightedPlace[],
+    share: number,
+    outlineOf: (room: string) => Point[] | undefined = () => undefined,
+): Point[][] {
+    const field = fieldOf(places, outlineOf);
     if (!field) {
         return [];
     }
-    return outlines(field, levelOf(field.values, share))
+    return outlines(likeliest(field, share), 0.5)
         .filter(loop => areaOf(loop) >= MIN_AREA)
         .map(even);
 }
