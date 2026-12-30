@@ -878,6 +878,7 @@ an enrolled phone such a receiver sees only devices with a fixed identity, e.g. 
 -->
 ### **WORK IN PROGRESS**
 - (ticaki) Tab *Presence*: the state *I am at home* can be the coordinates of a phone, e.g. from the adapter icloud, with a radius around home that can be chosen
+- (ticaki) Tab *Presence*: no save button of its own any more, the changes are saved with the buttons of ioBroker; a hint tells when something is not saved yet
 
 ### 2.2.1 (2026-12-29)
 - (ticaki) Floorplan: a tap on a device that uses learned rooms shows a dashed line around the area in which it lies in about 9 of 10 cases, instead of circles that had no part in its position
